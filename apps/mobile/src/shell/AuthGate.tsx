@@ -6,7 +6,8 @@ import { ApiError, friendlyMessage, setTokenGetter } from '../lib/api';
 import { queryClient, setQueryUser, useMe } from '../lib/queries';
 import type { Role } from '../lib/role';
 import { clearLocalSession, signOutAndClear } from '../lib/session';
-import { getLastUser, setLastUser } from '../lib/storage';
+import { clearDevice, clearTabletAsked, getLastUser, setLastUser } from '../lib/storage';
+import { finishWebVisitReset, takeFreshWebVisit } from '../lib/webSession';
 import { Button, ErrorState, Screen } from '../ui';
 import { OnboardingRoutes } from '../features/onboarding/OnboardingRoutes';
 import { AdminRoutes } from '../features/admin/AdminRoutes';
@@ -109,11 +110,24 @@ export function AuthGate() {
   getTokenRef.current = getToken;
   const [settled, setSettled] = useState<{ user: string | null } | null>(null);
 
+  const { signOut } = useClerk();
+  const signOutRef = useRef(signOut);
+  signOutRef.current = signOut;
+
   useEffect(() => {
     if (!isLoaded) return;
     let live = true;
     void (async () => {
       setTokenGetter(null);
+      // A new visit to the hosted web demo starts signed out, on Welcome (lib/webSession). Signing out changes
+      // `current`, which runs this effect again with nobody signed in.
+      if (takeFreshWebVisit()) {
+        await Promise.all([clearDevice(), clearTabletAsked()]);
+        // If Clerk can't sign out (offline), carry on as before rather than hang on the splash.
+        const signedOut = current ? await signOutAndClear(() => signOutRef.current(), queryClient) : false;
+        finishWebVisitReset();
+        if (signedOut) return;
+      }
       const last = await getLastUser();
       if ((last || null) !== current) {
         await clearLocalSession(queryClient);

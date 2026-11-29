@@ -14,7 +14,8 @@ import { AuthGate } from '../src/shell/AuthGate';
 import { AuthOpsProvider, type AuthOps } from '../src/features/onboarding/authOps';
 import { queryClient, qk } from '../src/lib/queries';
 import { setTokenGetter } from '../src/lib/api';
-import { getActingToken, getRolePref, setActingToken, setLastUser, setRolePref } from '../src/lib/storage';
+import { getActingToken, getDevice, getRolePref, setActingToken, setDevice, setLastUser, setRolePref } from '../src/lib/storage';
+import { noteWebVisit } from '../src/lib/webSession';
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const meFor = (name: string) => ({
@@ -100,6 +101,43 @@ describe('AuthGate account changes', () => {
     expect(await screen.findByRole('button', { name: /try again/i }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sign out/i })).toBeInTheDocument();
   }, 10_000);
+});
+
+describe('a new visit to the web demo starts signed out', () => {
+  it('signed in from an earlier visit: signs out, wipes the tablet registration, and shows Welcome', async () => {
+    const tab = { getItem: () => null, setItem: () => {} };
+    noteWebVisit(false, tab);
+    await setDevice({ orgId: 'o1', deviceId: 'd1' });
+    signOut.mockClear();
+    signOut.mockImplementationOnce(async () => {
+      auth.userId = null;
+    });
+    const { rerender } = render(tree());
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+    rerender(tree());
+    expect(await screen.findByRole('button', { name: /Try the demo/ })).toBeInTheDocument();
+    expect(await getDevice()).toBeNull();
+    expect(await getActingToken()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('a reload (not a new visit) keeps the person signed in', async () => {
+    signOut.mockClear();
+    render(tree());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('Welcome puts the demo first', () => {
+  it('signed out: a big "Try the demo" with a pointing finger sits above the parent and daycare doors', async () => {
+    auth.userId = null;
+    render(tree());
+    const demo = await screen.findByRole('button', { name: /Try the demo/ });
+    const parent = screen.getByRole('button', { name: /I'm a parent/ });
+    expect(demo.compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId('demo-pointer')).toBeInTheDocument();
+    expect(screen.getByText(/Start here/)).toBeInTheDocument();
+  });
 });
 
 describe('Signed in with no role yet (device test I-3)', () => {

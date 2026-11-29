@@ -28,11 +28,37 @@ export function Welcome({ signedIn = false, account }: { signedIn?: boolean; acc
       bg="sunGradient"
       footer={
         <div className="flex flex-col">
-          <Button size="lg" fullWidth variant="sun" haptic onClick={() => door('parent')}>
+          {signedIn ? null : (
+            // The demo comes first, with a finger pointing at it: a visitor (a judge) who skips the instructions
+            // should land in the ready-made demo, not in a sign-up form.
+            <div className="mb-4 flex flex-col items-center" data-testid="demo-cta">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[15px] font-semibold text-ink">
+                <fm.span
+                  aria-hidden="true"
+                  data-testid="demo-pointer"
+                  className="inline-block text-[26px] leading-none"
+                  animate={{ y: [0, 6, 0] }}
+                  transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+                >
+                  👇
+                </fm.span>
+                Start here, no sign-up needed
+              </div>
+              <Button size="lg" fullWidth variant="coral" haptic onClick={() => setDemo(true)} style={{ minHeight: 64 }}>
+                <span className="text-[20px] font-bold">✨ Try the demo</span>
+              </Button>
+              <div className="mt-4 flex w-full items-center gap-3 text-[13px] text-mutedText" aria-hidden="true">
+                <span className="h-px flex-1 bg-ink/15" />
+                or set up your own
+                <span className="h-px flex-1 bg-ink/15" />
+              </div>
+            </div>
+          )}
+          <Button size={signedIn ? 'lg' : 'md'} fullWidth variant="sun" haptic onClick={() => door('parent')}>
             {"👩‍👧  I'm a parent"}
           </Button>
           <div className="h-3" />
-          <Button size="lg" fullWidth variant="white" haptic onClick={() => door('daycare')}>
+          <Button size={signedIn ? 'lg' : 'md'} fullWidth variant="white" haptic onClick={() => door('daycare')}>
             {"🏫  I'm a daycare"}
           </Button>
           <div className="mt-2 flex flex-col items-center">
@@ -65,11 +91,6 @@ export function Welcome({ signedIn = false, account }: { signedIn?: boolean; acc
                 </button>
               </p>
             ) : null}
-            {signedIn ? null : (
-              <button type="button" onClick={() => setDemo(true)} className="min-h-[44px] rounded-btn px-3 text-[14px] font-medium text-mutedText underline underline-offset-4">
-                Try the demo ✨
-              </button>
-            )}
           </div>
         </div>
       }

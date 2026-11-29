@@ -81,6 +81,7 @@ export async function getTabletAsked(): Promise<boolean> {
   return (await read<boolean>(KEYS.tabletAsked)) === true;
 }
 export const setTabletAsked = () => write(KEYS.tabletAsked, true);
+export const clearTabletAsked = () => remove(KEYS.tabletAsked);
 
 /** Clerk user id the on-device state belongs to ('' = nobody). Lets the gate spot an account change across launches. */
 export async function getLastUser(): Promise<string | null> {
