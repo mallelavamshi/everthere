@@ -19,6 +19,12 @@ binding = "AI"
 [triggers]
 crons = ["*/2 * * * *", "0 8 * * *"]
 
+# Workers Logs: every request (time, path, status, country) is kept in the Cloudflare dashboard, so judge visits
+# during judging can be told apart from the two-minute cron. Free plan: 3 days of retention.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [vars]
 PUBLIC_API_BASE = "https://everthere-api.m-vamshikrishna22.workers.dev"
 NAPSTER_FLAG_FUNCTION_ID = "flag_concern"
