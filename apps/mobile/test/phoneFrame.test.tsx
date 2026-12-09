@@ -85,12 +85,13 @@ describe('PhoneFrame', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByText(CONTACT_EMAIL)).not.toBeInTheDocument();
   });
-  it('tells judges how to try it and links the APK, the source and the full-width view', () => {
+  it('tells visitors how to try it and links the full-width view, but not the (now private) GitHub repos', () => {
     window.history.pushState({}, '', '/');
     render(<PhoneFrame />);
     expect(screen.getByText(/Try the demo/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Android APK/ })).toHaveAttribute('href', 'https://github.com/mallelavamshi/everthere-app/releases/latest');
-    expect(screen.getByRole('link', { name: /Source code/ })).toHaveAttribute('href', 'https://github.com/mallelavamshi/everthere');
+    expect(screen.queryByRole('link', { name: /Android APK/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Source code/ })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href*="github.com"]')).toBeNull();
     expect(screen.getByRole('link', { name: /Classroom tablet view/ })).toHaveAttribute('href', '/?frame=0');
   });
 });

@@ -21,8 +21,6 @@ export function phoneScale(windowHeight: number): number {
   return Math.min(1, (windowHeight - 64) / (PHONE_H + BEZEL * 2));
 }
 
-const APK = 'https://github.com/mallelavamshi/everthere-app/releases/latest';
-const SOURCE = 'https://github.com/mallelavamshi/everthere';
 // Two of the (AI-generated) daycare scenes, faded into opposite corners so judges can picture where the app is used.
 export const SCENE_LEFT = '/scenes/daycare-tablet.webp';
 export const SCENE_RIGHT = '/scenes/daycare-phone.webp';
@@ -115,13 +113,8 @@ export function PhoneFrame() {
             <b>4.</b> Sign out, <b>Peek as a Parent</b>, and read the summary.
           </li>
         </ol>
+        {/* The GitHub repos (source and APK) are private since judging ended; the web app is the public way in. */}
         <div className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-base font-semibold">
-          <a className="underline decoration-2 underline-offset-4" href={APK} target="_blank" rel="noreferrer">
-            Android APK
-          </a>
-          <a className="underline decoration-2 underline-offset-4" href={SOURCE} target="_blank" rel="noreferrer">
-            Source code
-          </a>
           <a className="underline decoration-2 underline-offset-4" href="/?frame=0">
             Classroom tablet view
           </a>
