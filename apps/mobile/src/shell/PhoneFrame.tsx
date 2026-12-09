@@ -4,6 +4,7 @@
 // app is never framed, nor is a phone browser. ?frame=0 opens the full-width app (the classroom-tablet layout).
 import { useEffect, useState } from 'react';
 import { gradients } from '../theme/tokens';
+import { ContactButton } from './ContactButton';
 
 export const PHONE_W = 390;
 export const PHONE_H = 844;
@@ -90,6 +91,7 @@ export function PhoneFrame() {
     >
       <CornerScene src={SCENE_LEFT} corner="bottom left" width={sceneWidth(winW, scale)} />
       <CornerScene src={SCENE_RIGHT} corner="top right" width={sceneWidth(winW, scale)} />
+      <ContactButton className="absolute left-6 top-6" />
       <aside className="relative hidden max-w-[400px] min-[1000px]:block">
         <div className="flex items-center gap-3">
           <img src="/everthere-icon.svg" alt="" className="h-14 w-14 rounded-[16px] shadow-chunky" />

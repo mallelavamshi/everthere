@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { CONTACT_EMAIL } from '../src/shell/ContactButton';
+import { showContact } from '../src/features/onboarding/Welcome';
+
+describe('showContact (the Welcome screen’s contact pill)', () => {
+  it('shows on the web app opened directly, never in the native apps or inside the desktop phone frame', () => {
+    expect(showContact(false, true)).toBe(true);
+    expect(showContact(true, true)).toBe(false);
+    expect(showContact(false, false)).toBe(false);
+  });
+});
 import { PhoneFrame, phoneScale, SCENE_LEFT, SCENE_RIGHT, sceneWidth, shouldFrame } from '../src/shell/PhoneFrame';
 
 describe('shouldFrame (the web build on a wide screen shows the app inside a phone)', () => {
@@ -60,6 +70,20 @@ describe('PhoneFrame', () => {
       expect(s).toHaveAttribute('aria-hidden', 'true');
       expect(s.className).toContain('pointer-events-none');
     }
+  });
+  it('has a Contact button that reveals the maker’s email, with a mail link and a copy button', async () => {
+    window.history.pushState({}, '', '/');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<PhoneFrame />);
+    expect(screen.queryByText(CONTACT_EMAIL)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Contact/ }));
+    expect(screen.getByRole('link', { name: CONTACT_EMAIL })).toHaveAttribute('href', `mailto:${CONTACT_EMAIL}?subject=EverThere`);
+    fireEvent.click(screen.getByRole('button', { name: /Copy email/ }));
+    expect(writeText).toHaveBeenCalledWith('mallela247365@gmail.com');
+    expect(await screen.findByText(/Copied/)).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText(CONTACT_EMAIL)).not.toBeInTheDocument();
   });
   it('tells judges how to try it and links the APK, the source and the full-width view', () => {
     window.history.pushState({}, '', '/');

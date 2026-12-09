@@ -5,6 +5,16 @@ import { Button, Illustration, Screen } from '../../ui';
 import { motion } from '../../theme/motion';
 import { TryDemoSheet } from './TryDemoSheet';
 import { StepHeading, useOnbPath } from './Step';
+import { Capacitor } from '@capacitor/core';
+import { ContactButton } from '../../shell/ContactButton';
+
+/**
+ * The contact pill shows on the hosted web app opened directly (a phone browser, or ?frame=0). Not in the Android or
+ * iOS app, and not inside the desktop phone frame, whose outer page already has one.
+ */
+export function showContact(native = Capacitor.isNativePlatform(), isTop = window.self === window.top): boolean {
+  return !native && isTop;
+}
 
 /**
  * Welcome: two doors (parent / daycare), "Join here" for invite codes, and the demo. Signed-in people with no role
@@ -118,6 +128,7 @@ export function Welcome({ signedIn = false, account }: { signedIn?: boolean; acc
           Your face, your voice, your words — comforting your little one whenever they need you.
         </p>
       </fm.div>
+      {showContact() ? <ContactButton compact align="right" className="fixed right-3 top-[calc(var(--et-safe-top)+8px)]" /> : null}
       {signedIn ? null : <TryDemoSheet open={demo} onClose={() => setDemo(false)} />}
     </Screen>
   );
