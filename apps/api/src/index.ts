@@ -4,6 +4,8 @@ import type { AppEnv, Env } from './env';
 import { onError, onNotFound } from './http';
 import { authMiddleware, isPublicPath, type ProfileFetcher, type Verifier } from './auth/clerk';
 import { meRoutes } from './routes/me';
+import { accountRoutes } from './routes/account';
+import type { AuthUserDeleter } from './services/erase';
 import { inviteRoutes } from './routes/invites';
 import { familyRoutes } from './routes/families';
 import { childRoutes } from './routes/children';
@@ -39,6 +41,8 @@ export type CreateAppOptions = {
   meta?: Pick<MetaText, 'chat'>;
   /** Workers AI fallback for summaries; defaults to env.AI. */
   ai?: AiRunner | null;
+  /** Deletes the Clerk user at the end of DELETE /api/me; defaults to the Clerk Backend API. */
+  deleteAuthUser?: AuthUserDeleter;
   /** Clerk sign-in token minter for POST /api/demo/sign-in; defaults to the Clerk Backend API. */
   signInToken?: SignInTokenMinter;
   /** Tests only: mount extra routes after all middleware. */
@@ -65,6 +69,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   // Shared-tablet acting (X-Acting-Token): after auth; sets c.var.actingUserId only for a fully valid token.
   app.use('/api/*', actingMiddleware);
   app.route('/api', meRoutes);
+  app.route('/api', accountRoutes({ napsterDeleteSession: opts.napsterDeleteSession, napster: opts.napster, deleteAuthUser: opts.deleteAuthUser }));
   app.route('/api', inviteRoutes);
   app.route('/api', familyRoutes);
   app.route('/api', childRoutes({ napsterDeleteSession: opts.napsterDeleteSession }));

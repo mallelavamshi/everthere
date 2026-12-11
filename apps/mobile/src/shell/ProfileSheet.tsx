@@ -5,6 +5,7 @@ import type { MeResponse } from '@everthere/shared';
 import { Avatar, Badge, Button, Segmented, Sheet, toast } from '../ui';
 import { availableRoles, type Role } from '../lib/role';
 import { signOutAndClear } from '../lib/session';
+import { api, ApiError, friendlyMessage } from '../lib/api';
 import type { DeviceRegistration } from '../lib/storage';
 
 const LABELS: Record<Role, string> = { parent: 'Parent', admin: 'Daycare admin', caregiver: 'Caregiver' };
@@ -25,6 +26,26 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const roles = availableRoles(me, { device });
+
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  async function doDelete() {
+    setDeleting(true);
+    try {
+      await api('/me', { method: 'DELETE', json: { confirm: 'DELETE' } });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? friendlyMessage(err.code) : "We couldn't delete your account just now. Please try again.");
+      setDeleting(false);
+      return;
+    }
+    // The account is gone at the server: clear this device too (Clerk's own sign-out may fail, the user no longer exists).
+    await signOutAndClear(signOut, qc);
+    toast.success('Your account and its data have been deleted.');
+    setDeleting(false);
+    onClose();
+  }
 
   async function doSignOut() {
     setBusy(true);
@@ -61,6 +82,52 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
       <Button variant="white" fullWidth loading={busy} onClick={doSignOut}>
         Sign out
       </Button>
+
+      {/* Google Play requires an in-app way to delete the account. The shared demo account can't be deleted. */}
+      {me.user.isDemo ? null : confirming ? (
+        <div className="mt-5 rounded-[20px] border-2 border-danger/40 bg-danger/5 p-4" data-testid="delete-account-confirm">
+          <p className="text-[16px] font-semibold text-ink">Delete your account?</p>
+          <p className="mt-1 text-[14px] leading-snug text-mutedText">
+            This permanently erases your avatar, your children’s profiles and comfort sessions (unless another parent
+            shares them), and any daycare you run alone. It can’t be undone.
+          </p>
+          <label className="mt-3 block text-[14px] font-semibold text-ink" htmlFor="delete-confirm">
+            Type DELETE to confirm
+          </label>
+          <input
+            id="delete-confirm"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            autoCapitalize="characters"
+            autoComplete="off"
+            className="mt-1 min-h-[44px] w-full rounded-[14px] border-2 border-ink/20 bg-white px-3 text-[16px] text-ink"
+          />
+          <div className="mt-3 flex gap-3">
+            <Button variant="white" size="sm" fullWidth disabled={deleting} onClick={() => (setConfirming(false), setTyped(''))}>
+              Keep it
+            </Button>
+            <Button variant="coral" size="sm" fullWidth loading={deleting} disabled={typed.trim().toUpperCase() !== 'DELETE'} onClick={doDelete}>
+              Delete forever
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          className="mx-auto mt-4 block min-h-[44px] px-3 text-[14px] font-semibold text-danger underline underline-offset-4"
+        >
+          Delete account
+        </button>
+      )}
+      <a
+        href="https://everthere-web.m-vamshikrishna22.workers.dev/privacy"
+        target="_blank"
+        rel="noreferrer"
+        className="mx-auto mt-1 block w-fit min-h-[44px] px-3 py-3 text-[13px] text-mutedText underline underline-offset-4"
+      >
+        Privacy policy
+      </a>
     </Sheet>
   );
 }

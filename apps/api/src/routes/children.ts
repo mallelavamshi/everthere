@@ -9,6 +9,7 @@ import { defaultNapsterDeleteSession, type NapsterSessionDeleter } from '../naps
 import { ensureFamily } from './families';
 import { forbidDemo, forbidDemoChange } from '../auth/demo';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
+import { eraseChild } from '../services/erase';
 
 type ChildRow = { id: string; family_id: string; name: string; photo_key: string | null; birthday: string | null; timezone: string };
 
@@ -165,40 +166,8 @@ export function childRoutes(opts: { napsterDeleteSession?: NapsterSessionDeleter
     const userId = c.var.userId;
     const id = c.req.param('id');
     await requireParentOf(c.env, userId, id);
-    const child = await c.env.DB.prepare('SELECT photo_key FROM child WHERE id = ?').bind(id).first<{ photo_key: string | null }>();
-    if (!child) throw apiError('NOT_FOUND', 'Child not found');
-
-    const { results: sessions } = await c.env.DB
-      .prepare('SELECT id, napster_session_id FROM comfort_session WHERE child_id = ?')
-      .bind(id)
-      .all<{ id: string; napster_session_id: string | null }>();
-
     // Remote first: if Napster fails (other than 404) nothing is deleted locally and the call can be retried.
-    const deleteRemote = opts.napsterDeleteSession ?? defaultNapsterDeleteSession(c.env);
-    for (const s of sessions) {
-      if (!s.napster_session_id) continue;
-      try {
-        await deleteRemote(s.napster_session_id);
-      } catch (err) {
-        console.error(err);
-        throw apiError('INTERNAL', 'Could not delete session data at the voice provider; nothing was deleted');
-      }
-    }
-
-    const P = (sql: string, ...b: unknown[]) => c.env.DB.prepare(sql).bind(...b);
-    const sessionIds = `SELECT id FROM comfort_session WHERE child_id = ?`;
-    const flagIds = `SELECT id FROM session_flag WHERE session_id IN (${sessionIds})`;
-    await c.env.DB.batch([
-      P(`DELETE FROM alert WHERE ref_id IN (${sessionIds}) OR ref_id IN (${flagIds})`, id, id),
-      P(`DELETE FROM session_flag WHERE session_id IN (${sessionIds})`, id),
-      P('DELETE FROM comfort_session WHERE child_id = ?', id),
-      P('DELETE FROM comfort_plan WHERE child_id = ?', id),
-      P('DELETE FROM connection WHERE child_id = ?', id),
-      P('DELETE FROM classroom_child WHERE child_id = ?', id),
-      P(`UPDATE enrollment SET child_id = NULL, status = 'invited' WHERE child_id = ?`, id),
-      P('DELETE FROM child WHERE id = ?', id),
-    ]);
-    await deleteObject(c.env.MEDIA, child.photo_key);
+    await eraseChild(c.env, id, opts.napsterDeleteSession ?? defaultNapsterDeleteSession(c.env));
     return c.json({ ok: true });
   });
 

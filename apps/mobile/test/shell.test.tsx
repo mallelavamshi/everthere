@@ -77,6 +77,37 @@ describe('ProfileSheet', () => {
     expect(onRole).toHaveBeenCalledWith('parent');
   });
 
+  it('Delete account asks to type DELETE, calls DELETE /me, then signs out', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderSheet(me({ parent: true }));
+    await userEvent.click(screen.getByRole('button', { name: /delete account/i }));
+    const go = screen.getByRole('button', { name: /delete forever/i });
+    expect(go).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/type delete/i), 'delete');
+    expect(go).toBeEnabled();
+    await userEvent.click(go);
+    await waitFor(() => expect(signOut).toHaveBeenCalled());
+    const [url, init] = fetchSpy.mock.calls.find(([u]) => String(u).endsWith('/me'))!;
+    expect(String(url)).toMatch(/\/api\/me$/);
+    expect(init?.method).toBe('DELETE');
+    expect(JSON.parse(String(init?.body))).toEqual({ confirm: 'DELETE' });
+  });
+
+  it('a failed delete keeps the person signed in', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'x' } }), { status: 502 }));
+    renderSheet(me({ parent: true }));
+    await userEvent.click(screen.getByRole('button', { name: /delete account/i }));
+    await userEvent.type(screen.getByLabelText(/type delete/i), 'DELETE');
+    await userEvent.click(screen.getByRole('button', { name: /delete forever/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /delete forever/i })).toBeEnabled());
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it('the shared demo account has no Delete account button', () => {
+    renderSheet(me({ parent: true }, true));
+    expect(screen.queryByRole('button', { name: /delete account/i })).toBeNull();
+  });
+
   it('sign out clears the acting token, the role preference and the query cache', async () => {
     await setActingToken({ token: 'a', expiresAt: Date.now() + 60_000 });
     await setRolePref('admin');
