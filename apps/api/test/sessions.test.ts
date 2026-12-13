@@ -573,7 +573,6 @@ describe('context', () => {
     expect(res.status).toBe(200);
     const { systemMessage } = await json<{ systemMessage: string }>(res);
     expect(systemMessage).toContain('Mia');
-    expect(systemMessage).toContain('the dog');
     expect(systemMessage).not.toContain('old note');
     // Task 32: it opens with the situation and the plan for the reason.
     expect(systemMessage.split('\n')[0]).toBe('Right now: Mia is at A with their teacher, T, who called you because Mia is missing Mommy.');
@@ -581,6 +580,33 @@ describe('context', () => {
     for (const u of ['AD', 'P', 'OUT']) expect((await call(s, w.id(u), 'GET', path)).status, u).toBe(404);
     await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
     expect(await errCode(await call(s, w.id('T'), 'GET', path))).toBe('INVALID');
+  });
+
+  it("includes the child's stories and the profile's loves; it no longer reads comfort_plan.favorites", async () => {
+    const w = await world('seCp_');
+    await seedRows(env, {
+      child_profile: [{ child_id: w.id('C1'), loves: '["submarines"]', people: '["Nana Rose"]', comfort_things: '[]', words: '[]', never_topics: '["thunder"]', hard_things: 'bedtime', updated_at: NOW }],
+      child_memory: [
+        { id: w.id('m1'), child_id: w.id('C1'), text: 'Saw a whale', created_by: w.id('P'), created_at: NOW - 2000 },
+        { id: w.id('m2'), child_id: w.id('C1'), text: 'Ate pancakes', created_by: w.id('P'), created_at: NOW - 1000 },
+      ],
+      child_story: [{ id: w.id('s1'), child_id: w.id('C1'), title: 'Bear and Moon', body: 'Once a bear met the moon.', created_by: w.id('P'), created_at: NOW }],
+    });
+    const s = setup();
+    const { sessionId } = await started(s, w.id('T'), startBody(w));
+    const body = await json<{ systemMessage: string; stories: { id: string; title: string; body: string }[] }>(
+      await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}/context`),
+    );
+    expect(body.stories).toEqual([{ id: w.id('s1'), title: 'Bear and Moon', body: 'Once a bear met the moon.' }]);
+    expect(body.systemMessage).toContain('submarines');
+    expect(body.systemMessage).toContain('Nana Rose');
+    expect(body.systemMessage).toContain('thunder');
+    expect(body.systemMessage).toContain('Ate pancakes');
+    expect(body.systemMessage.indexOf('Ate pancakes')).toBeLessThan(body.systemMessage.indexOf('Saw a whale'));
+    expect(body.systemMessage).toContain('Bear and Moon');
+    expect(body.systemMessage).not.toContain('Once a bear met the moon');
+    expect(body.systemMessage).not.toContain('dinosaurs'); // comfort_plan.favorites
+    expect(body.systemMessage).not.toContain('the dog'); // comfort_plan.never_topics
   });
 
   it("returns the plan's song (title and lyrics) for the call's song button, also to a caregiver acting in the org", async () => {

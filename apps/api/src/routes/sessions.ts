@@ -43,6 +43,7 @@ import {
   type SessionNapster,
   type SessionRow,
 } from '../services/sessions';
+import { loadStories } from '../services/profile';
 
 type C = Context<AppEnv>;
 
@@ -184,7 +185,8 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     // Anyone who may read the context may get the song: the avatar sings it in the call anyway.
     const song = songOf(setup.plan);
     const situation = await loadCallSituation(c.env, s);
-    const view: SessionContextView = { systemMessage: buildSessionContext(setup.plan, situation), ...(song ? { song } : {}) };
+    const stories = await loadStories(c.env, s.child_id);
+    const view: SessionContextView = { systemMessage: buildSessionContext(setup.plan, situation), ...(song ? { song } : {}), stories };
     return c.json(view);
   });
 

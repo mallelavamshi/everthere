@@ -17,6 +17,7 @@ import { actingMiddleware, actingRoutes } from './auth/acting';
 import type { NapsterSessionDeleter } from './napster/sessions';
 import { avatarRoutes } from './routes/avatars';
 import { planRoutes } from './routes/plans';
+import { profileRoutes } from './routes/profile';
 import type { AvatarNapster } from './services/avatars';
 import type { SessionNapster } from './services/sessions';
 import { sessionRoutes } from './routes/sessions';
@@ -92,6 +93,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', childRoutes({ napsterDeleteSession: opts.napsterDeleteSession }));
   app.route('/api', avatarRoutes({ napster: opts.napster }));
   app.route('/api', planRoutes);
+  app.route('/api', profileRoutes);
   app.route('/api', sessionRoutes({ napster: opts.napster }));
   app.route('/api', caregiverRoutes);
   app.route('/api', orgRoutes);

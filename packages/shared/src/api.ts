@@ -103,7 +103,23 @@ export interface SessionsPage { items: SessionItem[]; nextCursor: string | null 
 /** "Our song" from the child's comfort plan: present only when the plan has a title (never for test calls). */
 export interface SessionSong { title: string; lyrics?: string }
 /** GET /api/sessions/:id/context: the system message for the agent, plus the song the call's song button sings. */
-export interface SessionContextView { systemMessage: string; song?: SessionSong }
+export interface SessionContextView {
+  systemMessage: string;
+  song?: SessionSong;
+  /** The parent's stories for the child (full text, for the Story button); the system message only names them. */
+  stories?: { id: string; title: string; body: string }[];
+}
+/** GET /api/children/:id/profile. */
+export interface ChildProfileView {
+  loves: string[];
+  people: string[];
+  comfortThings: string[];
+  words: string[];
+  neverTopics: string[];
+  hardThings: string;
+  memories: { id: string; text: string; createdAt: number }[];
+  stories: { id: string; title: string; body: string }[];
+}
 
 export interface AlertView {
   id: string;

@@ -42,7 +42,7 @@ describe('comfort plans', () => {
 
   it('PUT upserts; either parent of the family can read it back', async () => {
     await world('p2');
-    const put = await request(url('p2'), j('p2m', 'PUT', { tone: 'calm', nicknames: ['Bug'], favorites: ['trains'], songTitle: 'Twinkle' }));
+    const put = await request(url('p2'), j('p2m', 'PUT', { tone: 'calm', nicknames: ['Bug'], favorites: ['trains'], neverTopics: ['x'], songTitle: 'Twinkle' }));
     expect(put.status).toBe(200);
     const put2 = await request(url('p2'), j('p2m', 'PUT', { tone: 'soothing', nicknames: ['Bug', 'Bee'] }));
     expect(put2.status).toBe(200);
@@ -106,12 +106,20 @@ describe('comfort plans', () => {
     expect((await request(url('p8'), j('p8m', 'PUT', { tone: 'calm', parentTitle: '   ' }))).status).toBe(400);
   });
 
+  it('PUT ignores favorites and neverTopics from old app builds (no error, columns untouched)', async () => {
+    await world('p9');
+    await env.DB.prepare("INSERT INTO comfort_plan (child_id, avatar_id, parent_title, favorites, never_topics) VALUES ('p9c','p9av','Mama','[\"old\"]','[\"oldn\"]')").run();
+    const res = await request(url('p9'), j('p9m', 'PUT', { tone: 'calm', favorites: ['new'], neverTopics: ['newn'] }));
+    expect(res.status).toBe(200);
+    const row = await env.DB.prepare('SELECT favorites, never_topics FROM comfort_plan WHERE child_id=?').bind('p9c').first();
+    expect(row).toEqual({ favorites: '["old"]', never_topics: '["oldn"]' });
+  });
+
   it('PUT validates bounds', async () => {
     await world('p7');
     const bad = [
       { tone: 'angry' },
       { tone: 'calm', nicknames: Array(13).fill('a') },
-      { tone: 'calm', favorites: ['x'.repeat(41)] },
       { tone: 'calm', songLyrics: 'x'.repeat(1501) },
       { tone: 'calm', todayNote: 'x'.repeat(121) },
     ];

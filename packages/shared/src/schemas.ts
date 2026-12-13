@@ -26,13 +26,33 @@ export const PlanBody = z.object({
   parentTitle: z.string().trim().min(1).max(20).optional(),
   tone: z.enum(['calm', 'playful', 'soothing']),
   nicknames: z.array(z.string().min(1).max(40)).max(12).default([]),
-  favorites: z.array(z.string().min(1).max(40)).max(12).default([]),
   phrases: z.array(z.string().min(1).max(40)).max(12).default([]),
   songTitle: z.string().max(120).optional(),
   songLyrics: z.string().max(1500).optional(),
-  neverTopics: z.array(z.string().min(1).max(40)).max(12).default([]),
   todayNote: z.string().max(120).optional(),
 });
+
+/** A list of short strings: trimmed, empties dropped, at most `max` items of `len` characters. */
+const shortList = (max: number, len: number) =>
+  z
+    .array(z.string().transform((v) => v.trim()))
+    .transform((a) => a.filter((v) => v.length > 0))
+    .pipe(z.array(z.string().max(len)).max(max))
+    .default([]);
+
+/** What the parent tells us about the child; shared by every avatar. */
+export const ProfileBody = z.object({
+  loves: shortList(12, 40),
+  people: shortList(12, 40),
+  comfortThings: shortList(8, 60),
+  words: shortList(12, 60),
+  neverTopics: shortList(12, 40),
+  hardThings: z.string().trim().max(300).default(''),
+});
+
+export const MemoryBody = z.object({ text: z.string().trim().min(1).max(300) });
+
+export const StoryBody = z.object({ title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(3000) });
 
 export const isoDate = z
   .string()

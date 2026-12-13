@@ -44,23 +44,24 @@ planRoutes.put('/children/:childId/plans/:avatarId', async (c) => {
   const now = Date.now();
   const note = b.todayNote?.trim() || null;
   const expires = note ? todayNoteExpiry(ctx.child.timezone, now) : null;
+  // favorites / never_topics now live in child_profile (routes/profile.ts); the old columns are left untouched.
   // No Napster call here: the agent only carries the persona and rules. Child specifics (this plan) are
   // sent per session in externalClientProfile, so saving a plan never needs to patch the agent.
   await c.env.DB
     .prepare(
-      `INSERT INTO comfort_plan (child_id, avatar_id, parent_title, nicknames, tone, favorites, phrases, song_title, song_lyrics,
-                                 never_topics, today_note, today_note_expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO comfort_plan (child_id, avatar_id, parent_title, nicknames, tone, phrases, song_title, song_lyrics,
+                                 today_note, today_note_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (child_id, avatar_id) DO UPDATE SET
          parent_title = COALESCE(?, comfort_plan.parent_title),
-         nicknames = excluded.nicknames, tone = excluded.tone, favorites = excluded.favorites, phrases = excluded.phrases,
-         song_title = excluded.song_title, song_lyrics = excluded.song_lyrics, never_topics = excluded.never_topics,
+         nicknames = excluded.nicknames, tone = excluded.tone, phrases = excluded.phrases,
+         song_title = excluded.song_title, song_lyrics = excluded.song_lyrics,
          today_note = excluded.today_note, today_note_expires_at = excluded.today_note_expires_at`,
     )
     .bind(
       ctx.child.id, ctx.avatar.id, b.parentTitle ?? ctx.avatar.parent_title,
-      JSON.stringify(b.nicknames), b.tone, JSON.stringify(b.favorites), JSON.stringify(b.phrases),
-      b.songTitle?.trim() || null, b.songLyrics?.trim() || null, JSON.stringify(b.neverTopics), note, expires,
+      JSON.stringify(b.nicknames), b.tone, JSON.stringify(b.phrases),
+      b.songTitle?.trim() || null, b.songLyrics?.trim() || null, note, expires,
       b.parentTitle ?? null,
     )
     .run();

@@ -3,6 +3,7 @@ import type { Env } from '../env';
 import type { NapsterClient } from '../napster/client';
 import { firstNameOf } from './avatars';
 import { loadPlan } from './plans';
+import { loadProfileInput } from './profile';
 
 type E = Pick<Env, 'DB'>;
 
@@ -89,8 +90,7 @@ export async function loadSessionSetup(env: E, childId: string, avatarId: string
     phrases: p.phrases,
     songTitle: p.songTitle ?? undefined,
     songLyrics: p.songLyrics ?? undefined,
-    // Task 8 replaces this with a real child_profile read.
-    profile: { loves: p.favorites, people: [], comfortThings: [], words: [], neverTopics: p.neverTopics, memories: [], storyTitles: [] },
+    profile: await loadProfileInput(env, childId),
     todayNote: p.todayNote ?? undefined, // planView already dropped an expired note
   };
   return { plan, agentId: r.napster_agent_id };
