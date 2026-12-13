@@ -14,7 +14,17 @@ export interface Env {
   DEV_ROUTES?: string;
   SPIKE_AGENT_ID?: string; // dev only: agent for POST /api/dev/napster-token (DEV_ROUTES=1)
   CLERK_AUTHORIZED_PARTIES?: string; // optional comma-separated azp allowlist
+  /** Comma-separated CORS origins; unset: the hackathon list in index.ts. */
+  APP_ORIGINS?: string;
+  /** '0' turns the demo off (production); unset or anything else: on. */
+  DEMO_ENABLED?: string;
+  /** '1': the avatar needs a trial/subscription (production); validated where used. */
+  AVATAR_NEEDS_TRIAL?: string;
   // secrets
+  /** Authorization header RevenueCat sends to the webhook; validated where used. */
+  REVENUECAT_WEBHOOK_AUTH?: string;
+  /** Firebase service account JSON for FCM push; validated where used. */
+  FCM_SERVICE_ACCOUNT?: string;
   NAPSTER_API_KEY: string;
   NAPSTER_WEBHOOK_SECRET: string;
   CLERK_SECRET_KEY: string;

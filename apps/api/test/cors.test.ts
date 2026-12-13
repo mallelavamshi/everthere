@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { env } from 'cloudflare:workers';
+import type { Env } from '../src/env';
+import { createApp } from '../src/index';
 import { makeApp } from './helpers';
 import prodWrangler from '../wrangler.toml?raw';
 import { APP_ORIGINS } from '../src/index';
@@ -33,6 +36,17 @@ describe('CORS for the Capacitor WebView', () => {
     });
     expect(res.status).toBe(204);
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://everthere-web.m-vamshikrishna22.workers.dev');
+  });
+
+  it('takes the allowed origins from env.APP_ORIGINS (comma-separated) when set', async () => {
+    const app = createApp();
+    const e = { ...(env as Env), APP_ORIGINS: 'https://app.example.com, capacitor://localhost' } as Env;
+    const ok = await app.request('/api/health', { headers: { Origin: 'https://app.example.com' } }, e);
+    expect(ok.headers.get('Access-Control-Allow-Origin')).toBe('https://app.example.com');
+    const listed = await app.request('/api/health', { headers: { Origin: 'capacitor://localhost' } }, e);
+    expect(listed.headers.get('Access-Control-Allow-Origin')).toBe('capacitor://localhost');
+    const no = await app.request('/api/health', { headers: { Origin: 'https://everthere-web.m-vamshikrishna22.workers.dev' } }, e);
+    expect(no.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 
   it('does not allow other origins', async () => {

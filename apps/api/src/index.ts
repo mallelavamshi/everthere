@@ -59,7 +59,20 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.notFound(onNotFound);
   // The Capacitor app is a WebView on https://localhost (Android) / capacitor://localhost (iOS): every API call is
   // cross-origin, so preflights must be answered before the auth guard. Bearer tokens only (no cookies/credentials).
-  app.use('/api/*', cors({ origin: [...APP_ORIGINS], allowHeaders: ['Authorization', 'Content-Type', 'X-Acting-Token'], maxAge: 600 }));
+  // Allowed origins: env.APP_ORIGINS (comma-separated) when set, else the hackathon list above.
+  app.use(
+    '/api/*',
+    cors({
+      origin: (origin, c) => {
+        const list = c.env?.APP_ORIGINS
+          ? c.env.APP_ORIGINS.split(',').map((o: string) => o.trim()).filter(Boolean)
+          : [...APP_ORIGINS];
+        return list.includes(origin) ? origin : null;
+      },
+      allowHeaders: ['Authorization', 'Content-Type', 'X-Acting-Token'],
+      maxAge: 600,
+    }),
+  );
   app.get('/api/health', (c) => c.json({ ok: true }));
 
   // Blanket guard on /api/*; only PUBLIC_PATHS and PUBLIC_PREFIXES (/api/admin/: X-Admin-Token) are exempt.

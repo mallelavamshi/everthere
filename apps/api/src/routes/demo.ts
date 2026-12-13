@@ -41,6 +41,8 @@ export function demoRoutes(opts: { signInToken?: SignInTokenMinter } = {}) {
   const r = new Hono<AppEnv>();
 
   r.post('/demo/sign-in', async (c) => {
+    // Production sets DEMO_ENABLED = "0": the demo does not exist there (checked before the rate limit).
+    if (c.env.DEMO_ENABLED === '0') throw apiError('NOT_FOUND', 'Not found');
     // Counted before anything else, so invalid requests use up the budget too.
     const ip = rateLimitIpKey(c.req.header('CF-Connecting-IP') || 'unknown');
     if (!(await hitRateLimit(c.env, `demo-sign-in:${ip}`, DEMO_SIGN_IN_LIMIT, DEMO_SIGN_IN_WINDOW_MS))) {

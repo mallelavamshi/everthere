@@ -32,3 +32,42 @@ CLERK_AUTHORIZED_PARTIES = "https://localhost,capacitor://localhost,https://ever
 DEV_ROUTES = "0"
 NAPSTER_FAQ_COLLECTION_ID = "78a5b1d6-6915-4225-84a6-951fdc5e6b15"
 NAPSTER_KNOWLEDGE_BASE_ID = "175aa4c2-ed4f-4c4e-9cf9-261c765abb7b"
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Production (`wrangler deploy --env production`). Wrangler environments do not inherit bindings, vars or triggers, so
+# everything is repeated here. The top-level config above stays the hackathon deployment (demo on).
+# Placeholders (REPLACE_WITH_*) are filled in at the production-deploy task (Task 21); never deploy with them.
+# ---------------------------------------------------------------------------------------------------------------------
+[env.production]
+name = "everthere-api-prod"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "everthere-prod"
+database_id = "REPLACE_WITH_PROD_D1_ID" # Task 21 creates the database and pastes its id here
+migrations_dir = "migrations"
+
+[[env.production.r2_buckets]]
+binding = "MEDIA"
+bucket_name = "everthere-media-prod"
+
+[env.production.ai]
+binding = "AI"
+
+[env.production.triggers]
+crons = ["*/2 * * * *", "0 8 * * *"]
+
+[env.production.observability]
+enabled = true
+head_sampling_rate = 1
+
+[env.production.vars]
+PUBLIC_API_BASE = "https://REPLACE_WITH_PROD_API_HOST"
+NAPSTER_FLAG_FUNCTION_ID = "flag_concern"
+APP_ORIGINS = "https://localhost,capacitor://localhost,https://REPLACE_WITH_DOMAIN"
+CLERK_AUTHORIZED_PARTIES = "https://localhost,capacitor://localhost,https://REPLACE_WITH_DOMAIN"
+DEV_ROUTES = "0"
+DEMO_ENABLED = "0"
+# Production Napster resources are created later; empty means "not attached".
+NAPSTER_FAQ_COLLECTION_ID = ""
+NAPSTER_KNOWLEDGE_BASE_ID = ""

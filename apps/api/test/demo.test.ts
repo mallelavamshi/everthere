@@ -337,6 +337,14 @@ describe('PUT /api/admin/seed', () => {
 });
 
 describe('POST /api/demo/sign-in', () => {
+  it('is 404 when DEMO_ENABLED is "0" (production), and mints no ticket', async () => {
+    const s = setup({ DEMO_ENABLED: '0' });
+    await seed(s);
+    const res = await signIn(s, 'parent', '10.0.9.9');
+    expect(res.status).toBe(404);
+    expect(s.signInToken).not.toHaveBeenCalled();
+  });
+
   it('mints a Clerk sign-in ticket for the seeded persona', async () => {
     const s = setup();
     await seed(s);
