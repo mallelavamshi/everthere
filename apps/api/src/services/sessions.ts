@@ -86,11 +86,11 @@ export async function loadSessionSetup(env: E, childId: string, avatarId: string
     parentFirstName: firstNameOf(r.owner_name ?? ''),
     nicknames: p.nicknames,
     tone: p.tone,
-    favorites: p.favorites,
     phrases: p.phrases,
     songTitle: p.songTitle ?? undefined,
     songLyrics: p.songLyrics ?? undefined,
-    neverTopics: p.neverTopics,
+    // Task 8 replaces this with a real child_profile read.
+    profile: { loves: p.favorites, people: [], comfortThings: [], words: [], neverTopics: p.neverTopics, memories: [], storyTitles: [] },
     todayNote: p.todayNote ?? undefined, // planView already dropped an expired note
   };
   return { plan, agentId: r.napster_agent_id };
