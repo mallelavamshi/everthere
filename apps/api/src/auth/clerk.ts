@@ -6,7 +6,8 @@ import { eq } from 'drizzle-orm';
 import { apiError } from '../http';
 import type { AppEnv, Env } from '../env';
 
-export type Claims = { sub: string; email?: string; name?: string };
+/** `iat`: issued-at, in seconds (JWT). */
+export type Claims = { sub: string; email?: string; name?: string; iat?: number };
 export type Verifier = (token: string) => Promise<Claims>;
 
 /**
@@ -26,13 +27,14 @@ export async function clerkVerify(token: string, env: Env, verify: typeof verify
   });
   const r = res as unknown as { errors?: unknown; data?: unknown; sub?: unknown };
   if (r.errors) throw new Error('invalid token');
-  const data = (r.data !== undefined && r.sub === undefined ? r.data : r) as { sub?: unknown; email?: unknown; name?: unknown } | undefined;
+  const data = (r.data !== undefined && r.sub === undefined ? r.data : r) as { sub?: unknown; email?: unknown; name?: unknown; iat?: unknown } | undefined;
   if (!data || typeof data.sub !== 'string' || !data.sub) throw new Error('invalid token');
   const extra = data;
   return {
     sub: data.sub,
     email: typeof extra.email === 'string' ? extra.email : undefined,
     name: typeof extra.name === 'string' ? extra.name : undefined,
+    iat: typeof extra.iat === 'number' && Number.isFinite(extra.iat) ? extra.iat : undefined,
   };
 }
 
@@ -61,23 +63,36 @@ async function tryFetch(env: Env, sub: string, fetchProfile?: ProfileFetcher): P
   }
 }
 
+export type AuthUser = {
+  user: schema.UserRow;
+  /** Nanny logins only: when her password last changed or she was removed (ms); tokens issued before are refused. */
+  nannyPasswordChangedAt: number | null;
+};
+
 /**
  * Create the user row on first sight (profile fetched then). An existing row that still holds
  * placeholder identity gets one profile retry per request; failure leaves it unchanged.
+ * The same lookup (one PK read, nanny_login joined on its PK) returns a nanny's password_changed_at.
  */
-export async function upsertUser(env: Env, claims: Claims, fetchProfile?: ProfileFetcher) {
+export async function upsertUser(env: Env, claims: Claims, fetchProfile?: ProfileFetcher): Promise<AuthUser> {
   const d = db(env);
-  const [existing] = await d.select().from(schema.user).where(eq(schema.user.id, claims.sub));
+  const [found] = await d
+    .select({ user: schema.user, changedAt: schema.nannyLogin.passwordChangedAt })
+    .from(schema.user)
+    .leftJoin(schema.nannyLogin, eq(schema.nannyLogin.userId, schema.user.id))
+    .where(eq(schema.user.id, claims.sub));
+  const existing = found?.user;
+  const nannyPasswordChangedAt = found?.changedAt ?? null;
   if (existing) {
     const stale = existing.name === PLACEHOLDER_NAME || hasPlaceholderEmail(existing.email);
-    if (!stale) return existing;
+    if (!stale) return { user: existing, nannyPasswordChangedAt };
     const p = await tryFetch(env, claims.sub, fetchProfile);
     const name = existing.name === PLACEHOLDER_NAME ? claims.name?.trim() || p.name : undefined;
     const email = hasPlaceholderEmail(existing.email) ? claims.email || p.email : undefined;
-    if (!name && !email) return existing;
+    if (!name && !email) return { user: existing, nannyPasswordChangedAt };
     const patch = { ...(name ? { name } : {}), ...(email ? { email } : {}) };
     await d.update(schema.user).set(patch).where(eq(schema.user.id, claims.sub));
-    return { ...existing, ...patch };
+    return { user: { ...existing, ...patch }, nannyPasswordChangedAt };
   }
   let name = claims.name?.trim() ?? '';
   let email = claims.email ?? '';
@@ -97,7 +112,8 @@ export async function upsertUser(env: Env, claims: Claims, fetchProfile?: Profil
     .onConflictDoNothing();
   const [row] = await d.select().from(schema.user).where(eq(schema.user.id, claims.sub));
   if (!row) throw new Error(`user row missing after insert: ${claims.sub}`);
-  return row;
+  // A nanny's user row is written with her login, before she can hold any token, so a new row is never a nanny.
+  return { user: row, nannyPasswordChangedAt: null };
 }
 
 /** Paths under /api that do not require a session. Everything else under /api/* is guarded. */
@@ -120,7 +136,12 @@ export function authMiddleware(verify?: Verifier, fetchProfile?: ProfileFetcher)
     } catch {
       throw apiError('UNAUTHENTICATED', 'Invalid or expired session');
     }
-    const me = await upsertUser(c.env, claims, fetchProfile);
+    const { user: me, nannyPasswordChangedAt } = await upsertUser(c.env, claims, fetchProfile);
+    // Tokens are verified offline, so after a nanny's password reset or removal an already-issued token would keep
+    // working until it expires: refuse any token issued (iat, seconds) before that moment. No iat: refused too.
+    if (nannyPasswordChangedAt != null && (claims.iat == null || claims.iat * 1000 < nannyPasswordChangedAt)) {
+      throw apiError('UNAUTHENTICATED', 'Invalid or expired session');
+    }
     c.set('userId', me.id);
     c.set('me', me);
     await next();

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { makeApp, authAs, seedRows } from './helpers';
 import { clerkAdmin, type ClerkAdmin } from '../src/auth/clerkAdmin';
-import { DUMMY_HASH } from '../src/services/nannies';
+import { DUMMY_HASH, REMOVED_HASH } from '../src/services/nannies';
 import { hashPassword, unb64, verifyPassword } from '../src/lib/password';
 import { hashPin, verifyPin } from '../src/auth/acting';
 
@@ -86,7 +86,8 @@ describe('nanny logins', () => {
     const body = (await res.json()) as Json;
     expect(body).toEqual({ userId: expect.any(String), username: 'Jess.Rivera1', name: 'Jess Rivera' });
     const id = body.userId as string;
-    expect(clerk.admin.createUser).toHaveBeenLastCalledWith({ username: 'jess.rivera1', firstName: 'Jess', lastName: 'Rivera' });
+    // Clerk gets '.' mapped to '_' (Clerk may refuse dots; ours never contain '_'). Our own username keeps the dot.
+    expect(clerk.admin.createUser).toHaveBeenLastCalledWith({ username: 'jess_rivera1', firstName: 'Jess', lastName: 'Rivera' });
 
     expect(await q('SELECT name, email FROM user WHERE id = ?', id)).toEqual([{ name: 'Jess Rivera', email: '' }]);
     const [login] = await q<Json>('SELECT * FROM nanny_login WHERE user_id = ?', id);
@@ -280,6 +281,30 @@ describe('nanny logins', () => {
     expect(await errCode(await send('POST', `/api/nannies/${id}/password`, f.parent, { password: 'short' }))).toBe('INVALID');
   });
 
+  it('a token issued before a password reset is rejected (UNAUTHENTICATED) and one issued after is accepted', async () => {
+    const f = await seedFamily('n11t');
+    const id = ((await (await createNanny(f.parent, f.fam, { name: 'Tia', username: 'tia.n11t', password: 'old-password', childIds: [f.c1] })).json()) as Json)
+      .userId as string;
+    const before = Math.floor(Date.now() / 1000) - 5;
+    const kids = (iat?: number) => send('GET', '/api/caregiver/children', null, undefined, authAs(id, iat));
+    // Before any reset (password_changed_at NULL), her tokens work.
+    expect((await kids(before)).status).toBe(200);
+    expect((await send('POST', `/api/nannies/${id}/password`, f.parent, { password: 'new-password' })).status).toBe(200);
+    const [row] = await q<{ password_changed_at: number }>('SELECT password_changed_at FROM nanny_login WHERE user_id = ?', id);
+    const changedS = row!.password_changed_at / 1000;
+
+    const old = await kids(before);
+    expect(old.status).toBe(401);
+    expect(await errCode(old)).toBe('UNAUTHENTICATED');
+    expect(await errCode(await kids(Math.floor(changedS) - 1))).toBe('UNAUTHENTICATED');
+    expect(await errCode(await kids())).toBe('UNAUTHENTICATED'); // no iat at all: refused once her password changed
+    const fresh = await kids(Math.ceil(changedS) + 1);
+    expect(fresh.status).toBe(200);
+    expect(((await fresh.json()) as Json).children.map((k: Json) => k.id)).toEqual([f.c1]);
+    // Parents are unaffected (no nanny_login): a parent token with an old iat still works.
+    expect((await send('GET', `/api/families/${f.fam}/nannies`, null, undefined, authAs(f.parent, before))).status).toBe(200);
+  });
+
   it('PUT children replaces her home connections (family children only), keeping transcript access on kept ones', async () => {
     const f = await seedFamily('n12');
     const other = await seedFamily('n12x');
@@ -301,11 +326,13 @@ describe('nanny logins', () => {
     expect(await q(`SELECT child_id FROM connection WHERE caregiver_user_id = ?`, id)).toEqual([{ child_id: f.c2 }]);
   });
 
-  it('removing a nanny deletes her connections and nanny_login, calls revokeSessions, and her next GET /api/caregiver/children returns []', async () => {
+  it('removing a nanny deletes her connections, marks her login removed, calls revokeSessions, and her access is gone', async () => {
     const f = await seedFamily('n13');
     const id = ((await (await createNanny(f.parent, f.fam, { name: 'Gus', username: 'gus.n13', password: 'password123', childIds: [f.c1, f.c2] })).json()) as Json)
       .userId as string;
-    expect(((await (await send('GET', '/api/caregiver/children', id)).json()) as Json).children).toHaveLength(2);
+    const issued = Math.floor(Date.now() / 1000) - 5;
+    const asHer = (iat?: number) => authAs(id, iat);
+    expect(((await (await send('GET', '/api/caregiver/children', null, undefined, asHer(issued))).json()) as Json).children).toHaveLength(2);
     clerk.admin.revokeSessions.mockClear();
     clerk.admin.deleteUser.mockClear();
 
@@ -314,12 +341,51 @@ describe('nanny logins', () => {
     expect(await res.json()).toEqual({ ok: true });
     expect(clerk.admin.revokeSessions).toHaveBeenCalledWith(id);
     expect(clerk.admin.deleteUser).toHaveBeenCalledWith(id);
-    expect(await q('SELECT 1 FROM nanny_login WHERE user_id = ?', id)).toHaveLength(0);
     expect(await q('SELECT 1 FROM connection WHERE caregiver_user_id = ?', id)).toHaveLength(0);
-    expect(await (await send('GET', '/api/caregiver/children', id)).json()).toEqual({ children: [] });
-    expect(await errCode(await signIn('gus.n13', 'password123', '10.13.0.1'))).toBe('UNAUTHENTICATED');
+    // The row stays, marked removed: she stays restricted and pre-removal tokens are refused.
+    const [login] = await q<Json>('SELECT password_hash, password_changed_at, username FROM nanny_login WHERE user_id = ?', id);
+    expect(login).toMatchObject({ password_hash: REMOVED_HASH, username: 'gus.n13' });
+    expect(login!.password_changed_at).toBeGreaterThanOrEqual(NOW);
+    expect(await verifyPassword('password123', REMOVED_HASH)).toBe(false);
+    expect(await verifyPassword('', REMOVED_HASH)).toBe(false);
+    // Removed: no longer manageable.
+    expect(await errCode(await send('DELETE', `/api/nannies/${id}`, f.parent))).toBe('NOT_FOUND');
+    expect(await errCode(await send('POST', `/api/nannies/${id}/password`, f.parent, { password: 'password999' }))).toBe('NOT_FOUND');
+    expect(await errCode(await send('PUT', `/api/nannies/${id}/children`, f.parent, { childIds: [f.c1] }))).toBe('NOT_FOUND');
+    expect(await q('SELECT 1 FROM connection WHERE caregiver_user_id = ?', id)).toHaveLength(0);
+    // Even a token minted after the removal (she can't get one, but) still sees nothing and is still restricted.
+    const later = Math.ceil(login!.password_changed_at / 1000) + 1;
+    expect(await (await send('GET', '/api/caregiver/children', null, undefined, asHer(later))).json()).toEqual({ children: [] });
+    expect(await errCode(await send('POST', '/api/families', null, {}, asHer(later)))).toBe('FORBIDDEN');
     // The username is free again.
     expect((await createNanny(f.parent, f.fam, { name: 'Gus', username: 'gus.n13', password: 'password123', childIds: [f.c1] })).status).toBe(200);
+  });
+
+  it("after removal, a pre-removal token gets UNAUTHENTICATED, sign-in fails, and the removed nanny doesn't count toward the 3-nanny cap or appear in the list", async () => {
+    const f = await seedFamily('n13c');
+    const ids: string[] = [];
+    for (const u of ['n13c.one', 'n13c.two', 'n13c.three']) {
+      ids.push(((await (await createNanny(f.parent, f.fam, { name: u, username: u, password: 'password123', childIds: [f.c1] })).json()) as Json).userId);
+    }
+    const issued = Math.floor(Date.now() / 1000) - 5;
+    const gone = ids[0]!;
+    expect((await send('GET', '/api/caregiver/children', null, undefined, authAs(gone, issued))).status).toBe(200);
+    expect((await send('DELETE', `/api/nannies/${gone}`, f.parent)).status).toBe(200);
+
+    const after = await send('GET', '/api/caregiver/children', null, undefined, authAs(gone, issued));
+    expect(after.status).toBe(401);
+    expect(await errCode(after)).toBe('UNAUTHENTICATED');
+    expect(await errCode(await send('GET', '/api/me', null, undefined, authAs(gone, issued)))).toBe('UNAUTHENTICATED');
+    expect(await errCode(await signIn('n13c.one', 'password123', '10.13.1.1'))).toBe('UNAUTHENTICATED');
+
+    const list = (await (await send('GET', `/api/families/${f.fam}/nannies`, f.parent)).json()) as Json;
+    expect(list.nannies.map((n: Json) => n.userId)).toEqual([ids[1], ids[2]]);
+    // The freed seat can be filled; then the cap applies again.
+    expect((await createNanny(f.parent, f.fam, { name: 'Four', username: 'n13c.four', password: 'password123', childIds: [f.c1] })).status).toBe(200);
+    const fifth = await createNanny(f.parent, f.fam, { name: 'Five', username: 'n13c.five', password: 'password123', childIds: [f.c1] });
+    expect(((await fifth.json()) as Json).error.message).toContain('up to 3 nannies');
+    // The other nannies' tokens are untouched by her removal.
+    expect((await send('GET', '/api/caregiver/children', null, undefined, authAs(ids[1]!, issued))).status).toBe(200);
   });
 
   it('a nanny cannot call POST /api/families/:id/nannies, PUT plans, POST /api/avatars (FORBIDDEN or NOT_FOUND)', async () => {

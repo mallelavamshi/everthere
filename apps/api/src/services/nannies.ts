@@ -24,6 +24,18 @@ export const WRONG_LOGIN = "That username or password isn't right";
  */
 export const DUMMY_HASH ='pbkdf2$100000$q83vEjRWeJCrze8SNFZ4kA==$7Zf0n4b3cXJ2cGxJ2lV0dO2c8yq9QvB3kHvK1mJx8aQ=';
 
+/**
+ * A removed nanny keeps her nanny_login row (so she stays restricted, and tokens issued before the removal are refused
+ * by password_changed_at in the auth middleware) with this unusable hash: pbkdf2Verify refuses anything not "pbkdf2$".
+ * Removed rows are ignored by the list, the cap and every management route.
+ */
+export const REMOVED_HASH = '!removed';
+/** SQL condition: this nanny_login row is live (not removed). Bind REMOVED_HASH for its `?`. */
+const LIVE = `password_hash <> ?`;
+
+/** Clerk may not accept '.' in usernames; ours never contain '_', so this mapping can't collide. */
+export const clerkUsername = (lc: string): string => lc.replace(/\./g, '_');
+
 const notFound = () => apiError('NOT_FOUND', 'Not found');
 const capReached = () => apiError('INVALID', `A family can have up to ${MAX_NANNIES_PER_FAMILY} nannies`);
 
@@ -41,9 +53,9 @@ export async function nannyFamilyFor(env: E, parentId: string, nannyId: string):
     .prepare(
       `SELECT n.family_id FROM nanny_login n
        JOIN family_member fm ON fm.family_id = n.family_id AND fm.user_id = ?
-       WHERE n.user_id = ?`,
+       WHERE n.user_id = ? AND n.${LIVE}`,
     )
-    .bind(parentId, nannyId)
+    .bind(parentId, nannyId, REMOVED_HASH)
     .first<{ family_id: string }>();
   if (!row) throw notFound();
   return row.family_id;
@@ -92,7 +104,10 @@ export async function createNanny(
   const lc = usernameKey(username);
   if (!NANNY_USERNAME_RE.test(lc)) throw apiError('INVALID', 'Usernames are 4 to 20 letters, numbers or dots');
 
-  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM nanny_login WHERE family_id = ?').bind(familyId).first<{ n: number }>();
+  const count = await env.DB
+    .prepare(`SELECT COUNT(*) AS n FROM nanny_login WHERE family_id = ? AND ${LIVE}`)
+    .bind(familyId, REMOVED_HASH)
+    .first<{ n: number }>();
   if ((count?.n ?? 0) >= MAX_NANNIES_PER_FAMILY) throw capReached();
   if (await usernameTaken(env, lc)) throw apiError('INVALID', 'That username is taken. Try another one.');
   const childIds = await familyChildren(env, familyId, b.childIds);
@@ -100,7 +115,7 @@ export async function createNanny(
 
   let userId: string;
   try {
-    ({ id: userId } = await admin.createUser({ username: lc, ...splitName(b.name) }));
+    ({ id: userId } = await admin.createUser({ username: clerkUsername(lc), ...splitName(b.name) }));
   } catch (e) {
     console.error('nanny create: Clerk createUser failed (is username sign-in enabled on the Clerk instance?)', e);
     throw apiError('INTERNAL', 'Could not make the login right now. Please try again.');
@@ -109,8 +124,8 @@ export async function createNanny(
   // One transaction. Every statement re-checks, at write time, that the caller is still a parent here and the family
   // is under the cap, so concurrent creates can never pass 3. A taken username fails the UNIQUE index (whole batch).
   const now = Date.now();
-  const G = `(SELECT COUNT(*) FROM nanny_login WHERE family_id = ?) < ? AND EXISTS (SELECT 1 FROM family_member WHERE family_id = ? AND user_id = ?)`;
-  const g = [familyId, MAX_NANNIES_PER_FAMILY, familyId, parentId];
+  const G = `(SELECT COUNT(*) FROM nanny_login WHERE family_id = ? AND ${LIVE}) < ? AND EXISTS (SELECT 1 FROM family_member WHERE family_id = ? AND user_id = ?)`;
+  const g = [familyId, REMOVED_HASH, MAX_NANNIES_PER_FAMILY, familyId, parentId];
   const P = (sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds);
   let results: D1Result[];
   try {
@@ -164,18 +179,18 @@ export async function listNannies(
     env.DB
       .prepare(
         `SELECT n.user_id, u.name, n.username FROM nanny_login n JOIN user u ON u.id = n.user_id
-         WHERE n.family_id = ? ORDER BY n.created_at, n.user_id`,
+         WHERE n.family_id = ? AND n.${LIVE} ORDER BY n.created_at, n.user_id`,
       )
-      .bind(familyId)
+      .bind(familyId, REMOVED_HASH)
       .all<{ user_id: string; name: string; username: string }>(),
     env.DB
       .prepare(
         `SELECT cn.caregiver_user_id AS user_id, cn.child_id FROM connection cn
          JOIN child c ON c.id = cn.child_id AND c.family_id = ?
-         JOIN nanny_login n ON n.user_id = cn.caregiver_user_id AND n.family_id = c.family_id
+         JOIN nanny_login n ON n.user_id = cn.caregiver_user_id AND n.family_id = c.family_id AND n.${LIVE}
          WHERE cn.kind = 'home' ORDER BY cn.child_id`,
       )
-      .bind(familyId)
+      .bind(familyId, REMOVED_HASH)
       .all<{ user_id: string; child_id: string }>(),
   ]);
   return {
@@ -193,8 +208,8 @@ export async function resetNannyPassword(env: E, admin: ClerkAdmin, parentId: st
   const familyId = await nannyFamilyFor(env, parentId, nannyId);
   const hash = await hashPassword(password);
   await env.DB
-    .prepare('UPDATE nanny_login SET password_hash = ?, password_changed_at = ? WHERE user_id = ? AND family_id = ?')
-    .bind(hash, Date.now(), nannyId, familyId)
+    .prepare(`UPDATE nanny_login SET password_hash = ?, password_changed_at = ? WHERE user_id = ? AND family_id = ? AND ${LIVE}`)
+    .bind(hash, Date.now(), nannyId, familyId, REMOVED_HASH)
     .run();
   try {
     await admin.revokeSessions(nannyId);
@@ -209,7 +224,7 @@ export async function setNannyChildren(env: E, parentId: string, nannyId: string
   const familyId = await nannyFamilyFor(env, parentId, nannyId);
   const ids = await familyChildren(env, familyId, childIds);
   // Each write re-checks that she is still this family's nanny, so a racing removal can't be undone.
-  const G = `EXISTS (SELECT 1 FROM nanny_login WHERE user_id = ? AND family_id = ?)`;
+  const G = `EXISTS (SELECT 1 FROM nanny_login WHERE user_id = ? AND family_id = ? AND ${LIVE})`;
   const P = (sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds);
   await env.DB.batch([
     P(
@@ -232,6 +247,7 @@ export async function setNannyChildren(env: E, parentId: string, nannyId: string
         familyId,
         nannyId,
         familyId,
+        REMOVED_HASH,
         nannyId,
       ),
     ),
@@ -239,9 +255,10 @@ export async function setNannyChildren(env: E, parentId: string, nannyId: string
 }
 
 /**
- * Removes her: sessions revoked first (on failure nothing has changed and the parent can retry), then her home
- * connections and login go in one batch, then the Clerk user is deleted so the username is free again. Her user row
- * stays, so past sessions still show who ran them.
+ * Removes her: sessions revoked first (on failure nothing has changed and the parent can retry), then in one batch her
+ * home connections go and her login is marked removed (REMOVED_HASH, password_changed_at = now, which refuses every
+ * token issued before; username_lc moved aside so the username is free again), then the Clerk user is deleted.
+ * Her user and nanny_login rows stay: she stays restricted, and past sessions still show who ran them.
  */
 export async function removeNanny(env: E, admin: ClerkAdmin, parentId: string, nannyId: string): Promise<void> {
   const familyId = await nannyFamilyFor(env, parentId, nannyId);
@@ -253,7 +270,9 @@ export async function removeNanny(env: E, admin: ClerkAdmin, parentId: string, n
   }
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM connection WHERE kind = 'home' AND caregiver_user_id = ?`).bind(nannyId),
-    env.DB.prepare('DELETE FROM nanny_login WHERE user_id = ? AND family_id = ?').bind(nannyId, familyId),
+    env.DB
+      .prepare('UPDATE nanny_login SET password_hash = ?, password_changed_at = ?, username_lc = ? WHERE user_id = ? AND family_id = ?')
+      .bind(REMOVED_HASH, Date.now(), `!removed:${nannyId}`, nannyId, familyId),
   ]);
   await bestEffortDelete(admin, nannyId, 'remove');
 }
