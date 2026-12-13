@@ -217,3 +217,31 @@ describe('createConnection tags', () => {
     expect(JSON.parse(init.body as string).tags).toEqual({ childId: 'abc', kind: 'child' });
   });
 });
+
+describe('napster digital twins', () => {
+  const body = { firstName: 'A', lastName: 'B', description: 'd', gender: 'female' as const, ethnicity: 'asian', externalClientId: 'probe', pictureUrl: 'https://x/p.png', videoUrl: 'https://x/v.mp4', version: 'v2' as const };
+
+  it('createDigitalTwin posts to /digital-twins with version v2', async () => {
+    const fetch = vi.fn(async () => json({ id: 't1' }));
+    const n = napster('k', { fetch: fetch as unknown as typeof globalThis.fetch });
+    expect(await n.createDigitalTwin(body)).toEqual({ id: 't1' });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://napster-api.napster.com/public/digital-twins');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toMatchObject({ videoUrl: 'https://x/v.mp4', version: 'v2' });
+  });
+
+  it('createDigitalTwin surfaces CompanionV2NotEnabled as NapsterError code', async () => {
+    const n = napster('k', { fetch: (async () => json([{ code: 'CompanionV2NotEnabled', description: 'x', type: 11 }], 400)) as unknown as typeof globalThis.fetch });
+    const e = await n.createDigitalTwin(body).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(NapsterError);
+    expect(e).toMatchObject({ status: 400, code: 'CompanionV2NotEnabled' });
+  });
+
+  it('listEthnicities normalizes strings, objects and {items}', async () => {
+    const mk = (b: unknown) => napster('k', { fetch: (async () => json(b)) as unknown as typeof globalThis.fetch }).listEthnicities();
+    expect(await mk(['a', 'b'])).toEqual(['a', 'b']);
+    expect(await mk([{ name: 'a' }, { value: 'b' }, { id: 'c' }])).toEqual(['a', 'b', 'c']);
+    expect(await mk({ items: ['a', { name: 'b' }] })).toEqual(['a', 'b']);
+  });
+});
