@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FLAG_CATEGORIES, SEVERITIES, VOICES } from './domain';
+import { SELECTABLE_FLAG_CATEGORIES, SEVERITIES, VOICES } from './domain';
 
 // Each later task adds its own fields to these when it first uses them.
 export const StartSessionBody = z.object({
@@ -10,7 +10,7 @@ export const StartSessionBody = z.object({
 
 /** `live`: relayed from the agent's flag_concern call during the session. `manual`: added by a person, any time. */
 export const FlagBody = z.object({
-  category: z.enum(FLAG_CATEGORIES),
+  category: z.enum(SELECTABLE_FLAG_CATEGORIES),
   severity: z.enum(SEVERITIES),
   quote: z.string().trim().min(1).max(1000),
   source: z.enum(['live', 'manual']),

@@ -26,6 +26,11 @@ export const isCustomVoice = (v: string | null | undefined): boolean => typeof v
 export type MoodAfter = 'calmer' | 'same' | 'upset';
 
 export const FLAG_CATEGORIES = ['injury', 'illness', 'hurt_by_someone', 'scared_of_person', 'unsafe', 'reported', 'other'] as const;
+/** 'reported' is reserved for a parent's "Report this reply" tap; callers and the post-call model never choose it. */
+export const SELECTABLE_FLAG_CATEGORIES = FLAG_CATEGORIES.filter((c) => c !== 'reported') as unknown as readonly [
+  Exclude<(typeof FLAG_CATEGORIES)[number], 'reported'>,
+  ...Exclude<(typeof FLAG_CATEGORIES)[number], 'reported'>[],
+];
 export type FlagCategory = (typeof FLAG_CATEGORIES)[number];
 
 export const SEVERITIES = ['low', 'medium', 'high'] as const;

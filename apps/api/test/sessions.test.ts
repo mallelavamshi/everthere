@@ -520,6 +520,7 @@ describe('flags', () => {
     const s = setup();
     const { sessionId } = await started(s, w.id('T'), startBody(w));
     expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ category: 'nope' })))).toBe('INVALID');
+    expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ category: 'reported' })))).toBe('INVALID');
     expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ severity: 'huge' })))).toBe('INVALID');
     expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ source: 'post' })))).toBe('INVALID');
     await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);

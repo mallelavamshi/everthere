@@ -22,7 +22,7 @@ CREATE TABLE `child_profile` (
   `comfort_things` text DEFAULT '[]' NOT NULL,
   `words` text DEFAULT '[]' NOT NULL,
   `never_topics` text DEFAULT '[]' NOT NULL,
-  `hard_things` text DEFAULT '[]' NOT NULL,
+  `hard_things` text DEFAULT '' NOT NULL,
   `updated_at` integer DEFAULT 0 NOT NULL
 );
 
@@ -126,7 +126,7 @@ SELECT
   '[]',
   '[]',
   (SELECT json_group_array(DISTINCT j.value) FROM comfort_plan n, json_each(n.never_topics) j WHERE n.child_id = p.child_id),
-  '[]',
+  '',
   CAST(strftime('%s', 'now') AS INTEGER) * 1000
 FROM comfort_plan p
 GROUP BY p.child_id;

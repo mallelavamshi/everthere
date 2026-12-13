@@ -29,6 +29,7 @@ describe('migration 0007 comfort_plan backfill', () => {
     expect(JSON.parse(row!.loves!)).toHaveLength(3);
     expect(new Set(JSON.parse(row!.never_topics!))).toEqual(new Set(['storms', 'dogs']));
     expect(JSON.parse(row!.people!)).toEqual([]);
+    expect(row!.hard_things).toBe('');
     const empty = await env.DB.prepare('SELECT loves FROM child_profile WHERE child_id = ?').bind('c-bf2').first<{ loves: string }>();
     expect(JSON.parse(empty!.loves)).toEqual([]);
   });

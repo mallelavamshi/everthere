@@ -86,6 +86,13 @@ describe('summarize', () => {
     expect(out).toEqual(FALLBACK_SUMMARY);
   });
 
+  it("never offers or accepts the reserved 'reported' category", async () => {
+    const meta = fakeMeta({ ...GOOD_SUMMARY, flags: [{ category: 'reported', quote: 'my knee hurts', severity: 'low' }] });
+    const out = await summarize(noAiEnv, ITEMS, CTX, { meta });
+    expect(out.flags).toEqual([]);
+    expect(JSON.stringify(meta.chat.mock.calls[0]![0])).not.toContain('reported');
+  });
+
   it('drops a flag whose quote is not in the transcript', async () => {
     const meta = fakeMeta({
       ...GOOD_SUMMARY,

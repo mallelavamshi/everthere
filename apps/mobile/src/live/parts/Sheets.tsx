@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { FLAG_CATEGORIES, type FlagCategory, type Severity } from '@everthere/shared';
+import { SELECTABLE_FLAG_CATEGORIES, type FlagCategory, type Severity } from '@everthere/shared';
 import { ApiError, friendlyMessage } from '../../lib/api';
 import { haptics } from '../../lib/native';
 import { Button, Field, Segmented, Sheet, toast } from '../../ui';
@@ -67,7 +67,7 @@ export function FlagSheet({ open, onClose, parentTitle, onSubmit }: { open: bool
     >
       <p className="mb-3 text-[15px] leading-relaxed text-mutedText">Only grown-ups see this. The call keeps going.</p>
       <div role="group" aria-label="What is it about?" className="mb-4 flex flex-wrap gap-x-1.5 gap-y-2.5">
-        {FLAG_CATEGORIES.map((c) => (
+        {SELECTABLE_FLAG_CATEGORIES.map((c) => (
           <button
             key={c}
             type="button"

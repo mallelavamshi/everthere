@@ -330,7 +330,7 @@ export const childProfile = sqliteTable('child_profile', {
   comfortThings: text('comfort_things').notNull().default('[]'),
   words: text('words').notNull().default('[]'),
   neverTopics: text('never_topics').notNull().default('[]'),
-  hardThings: text('hard_things').notNull().default('[]'),
+  hardThings: text('hard_things').notNull().default(''),
   updatedAt: integer('updated_at').notNull().default(0),
 });
 
