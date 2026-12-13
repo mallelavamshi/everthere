@@ -14,6 +14,7 @@ const CATEGORY: Record<FlagCategory, string> = {
   hurt_by_someone: 'Someone may have hurt them',
   scared_of_person: 'Scared of someone',
   unsafe: 'Something felt unsafe',
+  reported: 'Reported by your child',
   other: 'Something worth a look',
 };
 

@@ -17,6 +17,8 @@ describe('drizzle schema <-> migration SQL sync', () => {
         'connection', 'credit_guard', 'device', 'enrollment', 'family', 'family_member', 'invite_code', 'org',
         'org_member', 'pin_attempt', 'session_flag', 'staff_pin', 'usage_ledger', 'user', 'webhook_event',
         'rate_limit', 'demo_persona', 'demo_fixture',
+        'nanny_login', 'child_profile', 'child_memory', 'child_story', 'child_rules', 'family_subscription', 'minute_pack',
+        'usage_entry', 'push_token', 'revenuecat_event', 'upload',
       ].sort(),
     );
   });

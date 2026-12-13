@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, primaryKey, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // Keep in exact sync with migrations/*.sql (enforced by test/schema-sync.test.ts).
 // Timestamps: integer epoch ms. JSON: text. Booleans: integer 0/1.
@@ -10,6 +10,7 @@ export const user = sqliteTable('user', {
   avatarEmoji: text('avatar_emoji'),
   createdAt: integer('created_at').notNull(),
   isDemo: integer('is_demo').notNull().default(0),
+  parentConsentAt: integer('parent_consent_at'), // 0007
 });
 
 export const org = sqliteTable('org', {
@@ -76,6 +77,13 @@ export const avatar = sqliteTable(
     isSynthetic: integer('is_synthetic').notNull().default(0),
     parentTitle: text('parent_title').notNull().default(''),
     createdAt: integer('created_at').notNull().default(0),
+    // 0007
+    kind: text('kind', { enum: ['photo_stock', 'photo_voice', 'video'] }).notNull().default('photo_stock'),
+    sourceVideoKey: text('source_video_key'),
+    sourceVoiceKey: text('source_voice_key'),
+    rawDeleteAfter: integer('raw_delete_after'),
+    gender: text('gender'),
+    ethnicity: text('ethnicity'),
   },
   (t) => [index('avatar_user_idx').on(t.userId)],
 );
@@ -185,6 +193,7 @@ export const comfortSession = sqliteTable(
     transcriptJson: text('transcript_json'),
     napsterStatus: text('napster_status'),
     endedReason: text('ended_reason'),
+    maxCallMs: integer('max_call_ms'), // 0007: call-length rule frozen at call start
   },
   (t) => [
     index('comfort_session_child_idx').on(t.childId),
@@ -214,7 +223,7 @@ export const alert = sqliteTable(
   {
     id: text('id').primaryKey(),
     userId: text('user_id').notNull(),
-    kind: text('kind', { enum: ['summary', 'flag', 'invite', 'avatar_ready'] }).notNull(),
+    kind: text('kind', { enum: ['summary', 'flag', 'invite', 'avatar_ready', 'usage'] }).notNull(),
     refId: text('ref_id'),
     title: text('title').notNull(),
     body: text('body'),
@@ -298,5 +307,129 @@ export const demoFixture = sqliteTable('demo_fixture', {
   seededAt: integer('seeded_at').notNull(),
   firstSeededAt: integer('first_seeded_at'), // 0006: earliest seed time (reset cutoff); null = seeded_at
 });
+
+export const nannyLogin = sqliteTable(
+  'nanny_login',
+  {
+    userId: text('user_id').primaryKey(),
+    familyId: text('family_id').notNull(),
+    username: text('username').notNull(),
+    usernameLc: text('username_lc').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: integer('created_at').notNull(),
+    passwordChangedAt: integer('password_changed_at'),
+  },
+  (t) => [uniqueIndex('nanny_login_username_lc_unique').on(t.usernameLc), index('nanny_login_family_idx').on(t.familyId)],
+);
+
+export const childProfile = sqliteTable('child_profile', {
+  childId: text('child_id').primaryKey(),
+  loves: text('loves').notNull().default('[]'),
+  people: text('people').notNull().default('[]'),
+  comfortThings: text('comfort_things').notNull().default('[]'),
+  words: text('words').notNull().default('[]'),
+  neverTopics: text('never_topics').notNull().default('[]'),
+  hardThings: text('hard_things').notNull().default('[]'),
+  updatedAt: integer('updated_at').notNull().default(0),
+});
+
+export const childMemory = sqliteTable(
+  'child_memory',
+  {
+    id: text('id').primaryKey(),
+    childId: text('child_id').notNull(),
+    text: text('text').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('child_memory_child_idx').on(t.childId)],
+);
+
+export const childStory = sqliteTable(
+  'child_story',
+  {
+    id: text('id').primaryKey(),
+    childId: text('child_id').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('child_story_child_idx').on(t.childId)],
+);
+
+export const childRules = sqliteTable('child_rules', {
+  childId: text('child_id').primaryKey(),
+  maxCallMin: integer('max_call_min').notNull().default(10),
+  callsPerDay: integer('calls_per_day').default(3), // NULL = no limit
+  quietStart: text('quiet_start'), // 'HH:MM'
+  quietEnd: text('quiet_end'),
+  notifyOnStart: integer('notify_on_start').notNull().default(1),
+});
+
+export const familySubscription = sqliteTable('family_subscription', {
+  familyId: text('family_id').primaryKey(),
+  status: text('status', { enum: ['active', 'trial', 'grace', 'cancelled', 'expired'] }).notNull(),
+  isTrial: integer('is_trial').notNull().default(0),
+  subStartedAt: integer('sub_started_at'),
+  periodEnd: integer('period_end'),
+  productId: text('product_id'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const minutePack = sqliteTable(
+  'minute_pack',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull(),
+    minutes: integer('minutes').notNull(),
+    purchasedAt: integer('purchased_at').notNull(),
+    storeTxnId: text('store_txn_id').notNull(),
+  },
+  (t) => [uniqueIndex('minute_pack_store_txn_unique').on(t.storeTxnId), index('minute_pack_family_idx').on(t.familyId)],
+);
+
+export const usageEntry = sqliteTable(
+  'usage_entry',
+  {
+    sessionId: text('session_id').primaryKey(),
+    familyId: text('family_id').notNull(),
+    seconds: integer('seconds').notNull(),
+    windowStart: integer('window_start').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('usage_entry_family_window_idx').on(t.familyId, t.windowStart)],
+);
+
+export const pushToken = sqliteTable(
+  'push_token',
+  {
+    token: text('token').primaryKey(),
+    userId: text('user_id').notNull(),
+    platform: text('platform').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('push_token_user_idx').on(t.userId)],
+);
+
+export const revenuecatEvent = sqliteTable('revenuecat_event', {
+  eventId: text('event_id').primaryKey(),
+  receivedAt: integer('received_at').notNull(),
+});
+
+export const upload = sqliteTable(
+  'upload',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    key: text('key').notNull(),
+    r2UploadId: text('r2_upload_id'),
+    purpose: text('purpose').notNull(),
+    createdAt: integer('created_at').notNull(),
+    completedAt: integer('completed_at'),
+  },
+  (t) => [index('upload_user_idx').on(t.userId)],
+);
 
 export type UserRow = typeof user.$inferSelect;

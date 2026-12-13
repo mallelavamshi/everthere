@@ -25,7 +25,7 @@ export const isCustomVoice = (v: string | null | undefined): boolean => typeof v
 
 export type MoodAfter = 'calmer' | 'same' | 'upset';
 
-export const FLAG_CATEGORIES = ['injury', 'illness', 'hurt_by_someone', 'scared_of_person', 'unsafe', 'other'] as const;
+export const FLAG_CATEGORIES = ['injury', 'illness', 'hurt_by_someone', 'scared_of_person', 'unsafe', 'reported', 'other'] as const;
 export type FlagCategory = (typeof FLAG_CATEGORIES)[number];
 
 export const SEVERITIES = ['low', 'medium', 'high'] as const;

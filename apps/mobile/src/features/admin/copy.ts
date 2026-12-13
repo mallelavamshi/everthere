@@ -7,6 +7,7 @@ export const CATEGORY_LABEL: Record<FlagCategory, string> = {
   hurt_by_someone: 'Hurt by someone',
   scared_of_person: 'Scared of someone',
   unsafe: 'Unsafe situation',
+  reported: 'Reported by child',
   other: 'Other',
 };
 
