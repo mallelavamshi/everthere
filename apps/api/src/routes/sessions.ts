@@ -129,8 +129,13 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       conn = await napster.createConnection(setup.agentId, {
         channelType: 'webrtc',
         externalClientId,
-        externalClientProfile: buildClientProfile(setup.plan, situation),
-        initialSpeech: buildInitialSpeech(setup.plan, situation ?? b.reason),
+        // An avatar on its own Napster prompt gets neither: the agent's prompt alone decides who it is.
+        ...(setup.ownPrompt
+          ? {}
+          : {
+              externalClientProfile: buildClientProfile(setup.plan, situation),
+              initialSpeech: buildInitialSpeech(setup.plan, situation ?? b.reason),
+            }),
         tags: { childId: b.childId, caregiverId: actor, reason: b.reason, sessionId, kind: 'child' },
       });
     } catch (e) {
@@ -178,11 +183,16 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     if (!isSessionCaregiver(c, s)) throw notFound();
     if (!isActive(s)) throw apiError('INVALID', 'Session is not active');
     // Test calls never sing: they have no child and so no plan.
-    if (s.kind === 'test' || !s.child_id) return c.json({ systemMessage: TEST_SESSION_CONTEXT } satisfies SessionContextView);
+    if (s.kind === 'test' || !s.child_id) {
+      const own = await c.env.DB.prepare('SELECT own_prompt FROM avatar WHERE id = ?').bind(s.avatar_id).first<{ own_prompt: number }>();
+      return c.json({ systemMessage: own?.own_prompt === 1 ? '' : TEST_SESSION_CONTEXT } satisfies SessionContextView);
+    }
     const setup = await loadSessionSetup(c.env, s.child_id, s.avatar_id);
     if (!setup) throw notFound();
     // Anyone who may read the context may get the song: the avatar sings it in the call anyway.
     const song = songOf(setup.plan);
+    // An empty message is not sent by the app: the agent's own Napster prompt is all it gets.
+    if (setup.ownPrompt) return c.json({ systemMessage: '', ...(song ? { song } : {}) } satisfies SessionContextView);
     const situation = await loadCallSituation(c.env, s);
     const view: SessionContextView = { systemMessage: buildSessionContext(setup.plan, situation), ...(song ? { song } : {}) };
     return c.json(view);
