@@ -67,7 +67,7 @@ function wranglerVar(name: string): string {
 
 function d1Rows(): AgentRow[] {
   const sql =
-    'SELECT a.id AS avatarId, a.napster_agent_id AS agentId, a.parent_title AS parentTitle, u.name AS ownerName FROM avatar a LEFT JOIN user u ON u.id = a.user_id WHERE a.napster_agent_id IS NOT NULL AND a.own_prompt = 0';
+    'SELECT a.id AS avatarId, a.napster_agent_id AS agentId, a.parent_title AS parentTitle, u.name AS ownerName FROM avatar a LEFT JOIN user u ON u.id = a.user_id WHERE a.napster_agent_id IS NOT NULL';
   const r = spawnSync('pnpm', ['exec', 'wrangler', 'd1', 'execute', 'everthere', '--remote', '--json', '--command', `"${sql}"`], {
     cwd: API_DIR,
     shell: true,

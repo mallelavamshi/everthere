@@ -307,21 +307,6 @@ describe('avatars', () => {
     expect(sess).toMatchObject({ kind: 'test', avatar_id: id, caregiver_user_id: 'b6', child_id: null, napster_session_id: 'conn1' });
   });
 
-  it('test-session on an avatar that uses its own Napster prompt sends no opening line, and its context is empty', async () => {
-    const s = setup();
-    await seedRows(env, { user: [u('b6o', 'P')] });
-    const id = await ready(s, 'b6o');
-    await env.DB.prepare('UPDATE avatar SET own_prompt = 1 WHERE id = ?').bind(id).run();
-    const res = await s.request(`/api/avatars/${id}/test-session`, json('b6o', 'POST'));
-    expect(res.status).toBe(200);
-    const { sessionId } = (await res.json()) as { sessionId: string };
-    const [, opts] = s.f.createConnection.mock.calls[0] as unknown as [string, Record<string, any>];
-    expect(opts).not.toHaveProperty('initialSpeech');
-    const ctx = await s.request(`/api/sessions/${sessionId}/context`, { headers: authAs('b6o') });
-    expect(ctx.status).toBe(200);
-    expect(((await ctx.json()) as { systemMessage: string }).systemMessage).toBe('');
-  });
-
   it('test-session: Napster BUSY -> AVATARS_BUSY 503 and no dangling session row', async () => {
     const s = setup(fake({ conn: async () => { throw new NapsterError(409, 'BUSY'); } }));
     await seedRows(env, { user: [u('b7', 'P')] });

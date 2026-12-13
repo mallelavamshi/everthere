@@ -76,8 +76,6 @@ export const avatar = sqliteTable(
     isSynthetic: integer('is_synthetic').notNull().default(0),
     parentTitle: text('parent_title').notNull().default(''),
     createdAt: integer('created_at').notNull().default(0),
-    /** 1: calls use only the agent's own Napster prompt (no app profile, opening line or context). */
-    ownPrompt: integer('own_prompt').notNull().default(0),
   },
   (t) => [index('avatar_user_idx').on(t.userId)],
 );

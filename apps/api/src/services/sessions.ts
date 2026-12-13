@@ -65,19 +65,18 @@ export function ageYears(birthday: string | null, now: number): number {
   return Math.max(0, age);
 }
 
-/** ownPrompt: the avatar uses only its agent's own Napster prompt, so EverThere sends no profile, opening or context. */
-export type SessionSetup = { plan: PlanInput; agentId: string | null; ownPrompt: boolean };
+export type SessionSetup = { plan: PlanInput; agentId: string | null };
 
 /** Everything a child session needs from D1: the PlanInput (plan or defaults) and the avatar's agent id. */
 export async function loadSessionSetup(env: E, childId: string, avatarId: string, now = Date.now()): Promise<SessionSetup | null> {
   const r = await env.DB
     .prepare(
-      `SELECT c.name AS child_name, c.birthday, a.parent_title, a.napster_agent_id, a.own_prompt, u.name AS owner_name
+      `SELECT c.name AS child_name, c.birthday, a.parent_title, a.napster_agent_id, u.name AS owner_name
        FROM child c JOIN avatar a ON a.id = ? LEFT JOIN user u ON u.id = a.user_id
        WHERE c.id = ?`,
     )
     .bind(avatarId, childId)
-    .first<{ child_name: string; birthday: string | null; parent_title: string; napster_agent_id: string | null; own_prompt: number; owner_name: string | null }>();
+    .first<{ child_name: string; birthday: string | null; parent_title: string; napster_agent_id: string | null; owner_name: string | null }>();
   if (!r) return null;
   const p = await loadPlan(env, { childId, avatarId, parentTitle: r.parent_title }, now);
   const plan: PlanInput = {
@@ -94,7 +93,7 @@ export async function loadSessionSetup(env: E, childId: string, avatarId: string
     neverTopics: p.neverTopics,
     todayNote: p.todayNote ?? undefined, // planView already dropped an expired note
   };
-  return { plan, agentId: r.napster_agent_id, ownPrompt: r.own_prompt === 1 };
+  return { plan, agentId: r.napster_agent_id };
 }
 
 /**

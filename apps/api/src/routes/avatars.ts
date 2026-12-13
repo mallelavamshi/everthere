@@ -171,8 +171,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
         channelType: 'webrtc',
         externalClientId: await testClientId(a.id),
         // Task 32: the agent's instructions expect an upset child; a test call is with the grown-up who made it.
-        // An avatar on its own Napster prompt opens however that prompt says.
-        ...(a.own_prompt === 1 ? {} : { initialSpeech: TEST_CALL_OPENING }),
+        initialSpeech: TEST_CALL_OPENING,
         tags: { kind: 'test', avatarId: a.id },
       });
       await c.env.DB.prepare('UPDATE comfort_session SET napster_session_id = ? WHERE id = ?').bind(conn.connectionId, sessionId).run();

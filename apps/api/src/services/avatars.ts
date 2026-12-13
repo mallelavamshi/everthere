@@ -22,7 +22,6 @@ export type AvatarRow = {
   is_synthetic: number;
   parent_title: string;
   created_at: number;
-  own_prompt: number;
 };
 
 export const CREATE_TIMEOUT_MS = 30 * 60_000;

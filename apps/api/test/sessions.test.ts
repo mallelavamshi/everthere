@@ -193,19 +193,6 @@ describe('POST /api/sessions', () => {
     });
   });
 
-  it("an avatar set to use its own Napster prompt gets no app profile or opening line (tags stay)", async () => {
-    const w = await world('seOwn_');
-    await env.DB.prepare('UPDATE avatar SET own_prompt = 1 WHERE id = ?').bind(w.id('av1')).run();
-    const s = setup();
-    const res = await start(s, w.id('T'), startBody(w));
-    expect(res.status).toBe(200);
-    const [agentId, b] = s.f.createConnection.mock.calls[0] as unknown as [string, Record<string, any>];
-    expect(agentId).toBe('ag1');
-    expect(b).not.toHaveProperty('externalClientProfile');
-    expect(b).not.toHaveProperty('initialSpeech');
-    expect(b.tags).toMatchObject({ childId: w.id('C1'), kind: 'child' });
-  });
-
   it('validates the body and requires access (parent, outsider, other-org admin, unapproved avatar)', async () => {
     const w = await world('seV_');
     const s = setup();
@@ -593,20 +580,6 @@ describe('context', () => {
     for (const u of ['AD', 'P', 'OUT']) expect((await call(s, w.id(u), 'GET', path)).status, u).toBe(404);
     await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
     expect(await errCode(await call(s, w.id('T'), 'GET', path))).toBe('INVALID');
-  });
-
-  it('an avatar set to use its own Napster prompt gets an empty system message (the song button still works)', async () => {
-    const w = await world('seOwnC_');
-    await env.DB
-      .prepare('UPDATE comfort_plan SET song_title = ? WHERE child_id = ? AND avatar_id = ?')
-      .bind('Twinkle Twinkle', w.id('C1'), w.id('av1'))
-      .run();
-    await env.DB.prepare('UPDATE avatar SET own_prompt = 1 WHERE id = ?').bind(w.id('av1')).run();
-    const s = setup();
-    const { sessionId } = await started(s, w.id('T'), startBody(w));
-    const body = await json<{ systemMessage: string; song?: unknown }>(await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}/context`));
-    expect(body.systemMessage).toBe('');
-    expect(body.song).toEqual({ title: 'Twinkle Twinkle' });
   });
 
   it("returns the plan's song (title and lyrics) for the call's song button, also to a caregiver acting in the org", async () => {
