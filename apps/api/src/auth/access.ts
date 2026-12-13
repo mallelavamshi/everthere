@@ -1,4 +1,5 @@
-import type { Env } from '../env';
+import type { MiddlewareHandler } from 'hono';
+import type { AppEnv, Env } from '../env';
 import { apiError } from '../http';
 
 type E = Pick<Env, 'DB'>;
@@ -200,3 +201,17 @@ export async function requireReadTranscript(env: E, userId: string, sessionId: s
 export async function requireSeeSummary(env: E, userId: string, sessionId: string): Promise<void> {
   if (!(await canSeeSummary(env, userId, sessionId))) forbid('No access to this session');
 }
+
+/** A parent-made nanny login (has a nanny_login row). */
+export function isNanny(env: E, userId: string): Promise<boolean> {
+  return exists(env, 'SELECT 1 FROM nanny_login WHERE user_id = ? LIMIT 1', userId);
+}
+
+/**
+ * Refuses a nanny login (FORBIDDEN): she looks after the children she was given and nothing more, so she can't make a
+ * family, child, org or avatar, or redeem or send invites (which could make her a parent somewhere).
+ */
+export const forbidNanny: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (await isNanny(c.env, c.var.userId)) throw apiError('FORBIDDEN', "A nanny login can't do that");
+  await next();
+};

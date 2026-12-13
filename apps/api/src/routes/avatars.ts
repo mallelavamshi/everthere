@@ -3,6 +3,7 @@ import { AvatarCreateBody, AvatarPatchBody } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
 import { forbidDemo } from '../auth/demo';
+import { forbidNanny } from '../auth/access';
 import { newId } from '../lib/ids';
 import { testClientId } from '../lib/clientIds';
 import { TEST_CALL_OPENING } from '../services/sessions';
@@ -67,7 +68,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
   const client = (env: Env): AvatarNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
 
   // Demo accounts keep their seeded synthetic avatars: no new likeness, no photo or voice change.
-  r.post('/avatars', forbidDemo, async (c) => {
+  r.post('/avatars', forbidDemo, forbidNanny, async (c) => {
     const userId = c.var.userId;
     const b = AvatarCreateBody.parse(await readJson(c));
     assertPhotoKey(b.photoKey, userId);

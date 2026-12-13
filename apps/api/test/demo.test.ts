@@ -846,8 +846,8 @@ describe('fix round 1: demo photos, probing, seed guards, invites, cutoff, IPv6'
     expect(outOfDemo.status).toBe(400);
     expect(await errCode(outOfDemo)).toBe('INVITE_INVALID');
     expect(await one(`SELECT user_id FROM family_member WHERE family_id = 'iv_f' AND user_id = ?`, U.marcus)).toBeNull();
-    // Demo-to-demo still works.
-    const inv = await (await s.request('/api/invites', as(U.sarah, 'POST', { type: 'co_parent', familyId: FAM_J }))).json() as { code: string };
+    // Demo-to-demo still works (the Kims, not the Johnsons, who already have two parents).
+    const inv = await (await s.request('/api/invites', as(U.david, 'POST', { type: 'co_parent', familyId: FAM_K }))).json() as { code: string };
     expect((await s.request('/api/invites/redeem', as(U.jess, 'POST', { code: inv.code }))).status).toBe(200);
     await resetDemoWorld(s.e);
   });

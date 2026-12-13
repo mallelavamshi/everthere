@@ -2,12 +2,15 @@ import { Hono } from 'hono';
 import { InviteCodeBody, InviteCreateBody, InviteRedeemBody } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError } from '../http';
-import { isParentOf } from '../auth/access';
+import { forbidNanny, isParentOf } from '../auth/access';
 import { assertPinFormat, hashPin } from '../auth/acting';
 import { createInvite, loadLiveInvite, newId, normalizeCode, peekInvite } from '../lib/invites';
 import { hitRateLimit } from '../services/demo';
 
 export const inviteRoutes = new Hono<AppEnv>();
+
+/** Parents per family; a co_parent invite is refused once a family has this many. */
+const MAX_PARENTS = 2;
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
   try {
@@ -18,7 +21,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<u
 }
 
 // Parent-only creation of co_parent / home_caregiver invites. Staff and enrollment invites are admin-created (Task 10).
-inviteRoutes.post('/invites', async (c) => {
+inviteRoutes.post('/invites', forbidNanny, async (c) => {
   const userId = c.var.userId;
   const body = InviteCreateBody.parse(await readJson(c));
 
@@ -54,13 +57,13 @@ async function limitInviteTries(env: Env, userId: string): Promise<void> {
   }
 }
 
-inviteRoutes.post('/invites/peek', async (c) => {
+inviteRoutes.post('/invites/peek', forbidNanny, async (c) => {
   await limitInviteTries(c.env, c.var.userId);
   const { code } = InviteCodeBody.parse(await readJson(c));
   return c.json(await peekInvite(c.env, code));
 });
 
-inviteRoutes.post('/invites/redeem', async (c) => {
+inviteRoutes.post('/invites/redeem', forbidNanny, async (c) => {
   const userId = c.var.userId;
   await limitInviteTries(c.env, userId);
   const body = InviteRedeemBody.parse(await readJson(c));
@@ -72,6 +75,20 @@ inviteRoutes.post('/invites/redeem', async (c) => {
   const creator = await c.env.DB.prepare('SELECT is_demo FROM user WHERE id = ?').bind(inv.created_by).first<{ is_demo: number }>();
   if ((creator?.is_demo ?? 0) !== (c.var.me.isDemo ?? 0)) throw apiError('INVITE_INVALID', 'Invite code is not valid');
 
+  // A family has at most two parents. Checked here for the message, and again inside the claim (seat) so two people
+  // racing for the last seat can't both join; the loser's code stays unspent.
+  const familyId = String(inv.data.familyId ?? '');
+  const seat =
+    inv.type === 'co_parent'
+      ? {
+          sql: ` AND (EXISTS (SELECT 1 FROM family_member WHERE family_id = ? AND user_id = ?)
+                 OR (SELECT COUNT(*) FROM family_member WHERE family_id = ?) < ?)`,
+          binds: [familyId, userId, familyId, MAX_PARENTS],
+        }
+      : { sql: '', binds: [] };
+  const familyFull = async () => inv.type === 'co_parent' && !(await hasParentSeat(c.env, familyId, userId));
+  if (await familyFull()) throw apiError('INVITE_INVALID', 'This family already has two parents');
+
   const now = Date.now();
   // Every effect statement is guarded by "this user holds the claim", so they all no-op if the claim loses the race.
   // The per-request nonce identifies this request's claim even when another request (same user, same ms) lost it.
@@ -80,15 +97,31 @@ inviteRoutes.post('/invites/redeem', async (c) => {
   const g = [code, nonce];
   const claim = c.env.DB
     .prepare(
-      `UPDATE invite_code SET used_by = ?, used_at = ?, claim_nonce = ? WHERE code = ? AND used_at IS NULL AND expires_at > ?`,
+      `UPDATE invite_code SET used_by = ?, used_at = ?, claim_nonce = ? WHERE code = ? AND used_at IS NULL AND expires_at > ?${seat.sql}`,
     )
-    .bind(userId, now, nonce, code, now);
+    .bind(userId, now, nonce, code, now, ...seat.binds);
   const effects = await buildEffects(c.env, inv.type, inv.data, userId, body, G, g, now);
 
   const results = await c.env.DB.batch([claim, ...effects]);
-  if (results[0]?.meta.changes !== 1) throw apiError('INVITE_INVALID', 'Invite code is not valid');
+  if (results[0]?.meta.changes !== 1) {
+    if (await familyFull()) throw apiError('INVITE_INVALID', 'This family already has two parents');
+    throw apiError('INVITE_INVALID', 'Invite code is not valid');
+  }
   return c.json({ ok: true, type: inv.type });
 });
+
+
+/** The user is already a parent in the family, or it has fewer than two. */
+async function hasParentSeat(env: Env, familyId: string, userId: string): Promise<boolean> {
+  const row = await env.DB
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM family_member WHERE family_id = ? AND user_id = ?) AS mine,
+              (SELECT COUNT(*) FROM family_member WHERE family_id = ?) AS n`,
+    )
+    .bind(familyId, userId, familyId)
+    .first<{ mine: number; n: number }>();
+  return row != null && (row.mine === 1 || row.n < MAX_PARENTS);
+}
 
 async function buildEffects(
   env: Env,

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { EnrollmentBody, OrgBody, OrgPatchBody, todayNoteExpiry } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
-import { caregiverChildIds, requireAdminOf, requireMemberOf } from '../auth/access';
+import { caregiverChildIds, forbidNanny, requireAdminOf, requireMemberOf } from '../auth/access';
 import { createInvite } from '../lib/invites';
 import { readyAvatarsByChild, type ReadyAvatar } from '../lib/readyAvatars';
 import { newId } from '../lib/ids';
@@ -38,7 +38,7 @@ async function loadOrg(env: Env, orgId: string): Promise<OrgRow> {
 
 // ---- org ------------------------------------------------------------------------------------------------------
 
-orgRoutes.post('/orgs', async (c) => {
+orgRoutes.post('/orgs', forbidNanny, async (c) => {
   const body = OrgBody.parse(await readJson(c));
   const id = newId();
   // No logo on create: logo keys are logo/<orgId>/..., so the logo is uploaded and set with PATCH afterwards.

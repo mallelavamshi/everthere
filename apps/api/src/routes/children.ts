@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { ChildBody } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError } from '../http';
-import { caregiverChildIds, isParentOf, requireParentOf, requireViewChild } from '../auth/access';
+import { caregiverChildIds, forbidNanny, isParentOf, requireParentOf, requireViewChild } from '../auth/access';
 import { newId } from '../lib/ids';
 import { isOwnedKey } from '../lib/mediaKeys';
 import { defaultNapsterDeleteSession, type NapsterSessionDeleter } from '../napster/sessions';
@@ -112,7 +112,7 @@ export function childRoutes(opts: { napsterDeleteSession?: NapsterSessionDeleter
     });
   });
 
-  r.post('/children', async (c) => {
+  r.post('/children', forbidNanny, async (c) => {
     const userId = c.var.userId;
     const body = ChildBody.parse(await readJson(c));
     const fam = await ensureFamily(c.env, userId);

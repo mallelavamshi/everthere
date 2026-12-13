@@ -1,0 +1,293 @@
+import { MAX_NANNIES_PER_FAMILY, NANNY_USERNAME_RE } from '@everthere/shared';
+import type { Env } from '../env';
+import { apiError } from '../http';
+import { newId } from '../lib/ids';
+import { hashPassword, verifyPassword } from '../lib/password';
+import type { ClerkAdmin } from '../auth/clerkAdmin';
+import type { SignInTokenMinter } from '../auth/demo';
+import { hitRateLimit } from './demo';
+
+// Parent-made nanny logins. A nanny is a user with a nanny_login row: a Clerk user with no email or password of its
+// own, signed in with a username + password checked here, then a one-time Clerk ticket. Her access to children is
+// ordinary home connections (connection.kind = 'home'), so every existing caregiver check applies to her unchanged.
+// Only a parent (family_member) of the nanny's family may see or change her; anyone else gets NOT_FOUND.
+
+type E = Pick<Env, 'DB'>;
+
+export const NANNY_SIGN_IN_LIMIT = 5;
+export const NANNY_SIGN_IN_WINDOW_MS = 10 * 60_000;
+export const WRONG_LOGIN = "That username or password isn't right";
+
+/**
+ * Verified when the username has no login, so an unknown username costs the same PBKDF2 work as a wrong password
+ * (no timing oracle). Random bytes: no password matches it.
+ */
+export const DUMMY_HASH ='pbkdf2$100000$q83vEjRWeJCrze8SNFZ4kA==$7Zf0n4b3cXJ2cGxJ2lV0dO2c8yq9QvB3kHvK1mJx8aQ=';
+
+const notFound = () => apiError('NOT_FOUND', 'Not found');
+const capReached = () => apiError('INVALID', `A family can have up to ${MAX_NANNIES_PER_FAMILY} nannies`);
+
+export const usernameKey = (username: string): string => username.trim().toLowerCase();
+
+/** The caller is a parent in this family, or NOT_FOUND. */
+export async function requireFamilyParent(env: E, userId: string, familyId: string): Promise<void> {
+  const row = await env.DB.prepare('SELECT 1 FROM family_member WHERE family_id = ? AND user_id = ?').bind(familyId, userId).first();
+  if (!row) throw notFound();
+}
+
+/** The nanny's family when the caller is a parent in it; NOT_FOUND for a missing nanny or anyone else. */
+export async function nannyFamilyFor(env: E, parentId: string, nannyId: string): Promise<string> {
+  const row = await env.DB
+    .prepare(
+      `SELECT n.family_id FROM nanny_login n
+       JOIN family_member fm ON fm.family_id = n.family_id AND fm.user_id = ?
+       WHERE n.user_id = ?`,
+    )
+    .bind(parentId, nannyId)
+    .first<{ family_id: string }>();
+  if (!row) throw notFound();
+  return row.family_id;
+}
+
+/** De-duplicated child ids, every one a child of `familyId`, or INVALID (a missing child looks the same as another family's). */
+async function familyChildren(env: E, familyId: string, childIds: string[]): Promise<string[]> {
+  const ids = [...new Set(childIds)];
+  const row = await env.DB
+    .prepare('SELECT COUNT(*) AS n FROM child WHERE family_id = ? AND id IN (SELECT value FROM json_each(?))')
+    .bind(familyId, JSON.stringify(ids))
+    .first<{ n: number }>();
+  if ((row?.n ?? 0) !== ids.length) throw apiError('INVALID', 'Pick children from your own family');
+  return ids;
+}
+
+function splitName(name: string): { firstName: string; lastName?: string } {
+  const [first, ...rest] = name.split(/\s+/);
+  const last = rest.join(' ');
+  return { firstName: first ?? name, ...(last ? { lastName: last } : {}) };
+}
+
+async function usernameTaken(env: E, lc: string): Promise<boolean> {
+  return (await env.DB.prepare('SELECT 1 FROM nanny_login WHERE username_lc = ?').bind(lc).first()) != null;
+}
+
+async function bestEffortDelete(admin: ClerkAdmin, userId: string, why: string): Promise<void> {
+  try {
+    await admin.deleteUser(userId);
+  } catch (e) {
+    console.error(`nanny ${why}: could not delete Clerk user ${userId}`, e);
+  }
+}
+
+export type NannyCreate = { name: string; username: string; password: string; childIds: string[] };
+
+export async function createNanny(
+  env: E,
+  admin: ClerkAdmin,
+  parentId: string,
+  familyId: string,
+  b: NannyCreate,
+): Promise<{ userId: string; username: string; name: string }> {
+  await requireFamilyParent(env, parentId, familyId);
+  const username = b.username.trim();
+  const lc = usernameKey(username);
+  if (!NANNY_USERNAME_RE.test(lc)) throw apiError('INVALID', 'Usernames are 4 to 20 letters, numbers or dots');
+
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM nanny_login WHERE family_id = ?').bind(familyId).first<{ n: number }>();
+  if ((count?.n ?? 0) >= MAX_NANNIES_PER_FAMILY) throw capReached();
+  if (await usernameTaken(env, lc)) throw apiError('INVALID', 'That username is taken. Try another one.');
+  const childIds = await familyChildren(env, familyId, b.childIds);
+  const passwordHash = await hashPassword(b.password);
+
+  let userId: string;
+  try {
+    ({ id: userId } = await admin.createUser({ username: lc, ...splitName(b.name) }));
+  } catch (e) {
+    console.error('nanny create: Clerk createUser failed (is username sign-in enabled on the Clerk instance?)', e);
+    throw apiError('INTERNAL', 'Could not make the login right now. Please try again.');
+  }
+
+  // One transaction. Every statement re-checks, at write time, that the caller is still a parent here and the family
+  // is under the cap, so concurrent creates can never pass 3. A taken username fails the UNIQUE index (whole batch).
+  const now = Date.now();
+  const G = `(SELECT COUNT(*) FROM nanny_login WHERE family_id = ?) < ? AND EXISTS (SELECT 1 FROM family_member WHERE family_id = ? AND user_id = ?)`;
+  const g = [familyId, MAX_NANNIES_PER_FAMILY, familyId, parentId];
+  const P = (sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds);
+  let results: D1Result[];
+  try {
+    results = await env.DB.batch([
+      P(`INSERT INTO user (id, name, email, created_at) SELECT ?, ?, '', ? WHERE ${G}`, userId, b.name, now, ...g),
+      ...childIds.map((childId) =>
+        P(
+          `INSERT INTO connection (id, child_id, kind, org_id, caregiver_user_id, transcript_access)
+           SELECT ?, c.id, 'home', NULL, ?, 0 FROM child c WHERE c.id = ? AND c.family_id = ? AND ${G}`,
+          newId(),
+          userId,
+          childId,
+          familyId,
+          ...g,
+        ),
+      ),
+      P(
+        `INSERT INTO nanny_login (user_id, family_id, username, username_lc, password_hash, created_by, created_at, password_changed_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, NULL WHERE ${G}`,
+        userId,
+        familyId,
+        username,
+        lc,
+        passwordHash,
+        parentId,
+        now,
+        ...g,
+      ),
+    ]);
+  } catch (e) {
+    await bestEffortDelete(admin, userId, 'create');
+    if (await usernameTaken(env, lc)) throw apiError('INVALID', 'That username is taken. Try another one.');
+    console.error('nanny create: D1 batch failed', e);
+    throw apiError('INTERNAL', 'Could not make the login right now. Please try again.');
+  }
+  if (results[results.length - 1]?.meta.changes !== 1) {
+    await bestEffortDelete(admin, userId, 'create');
+    await requireFamilyParent(env, parentId, familyId);
+    throw capReached();
+  }
+  return { userId, username, name: b.name };
+}
+
+export async function listNannies(
+  env: E,
+  parentId: string,
+  familyId: string,
+): Promise<{ nannies: { userId: string; name: string; username: string; childIds: string[] }[] }> {
+  await requireFamilyParent(env, parentId, familyId);
+  const [{ results: rows }, { results: links }] = await Promise.all([
+    env.DB
+      .prepare(
+        `SELECT n.user_id, u.name, n.username FROM nanny_login n JOIN user u ON u.id = n.user_id
+         WHERE n.family_id = ? ORDER BY n.created_at, n.user_id`,
+      )
+      .bind(familyId)
+      .all<{ user_id: string; name: string; username: string }>(),
+    env.DB
+      .prepare(
+        `SELECT cn.caregiver_user_id AS user_id, cn.child_id FROM connection cn
+         JOIN child c ON c.id = cn.child_id AND c.family_id = ?
+         JOIN nanny_login n ON n.user_id = cn.caregiver_user_id AND n.family_id = c.family_id
+         WHERE cn.kind = 'home' ORDER BY cn.child_id`,
+      )
+      .bind(familyId)
+      .all<{ user_id: string; child_id: string }>(),
+  ]);
+  return {
+    nannies: rows.map((r) => ({
+      userId: r.user_id,
+      name: r.name,
+      username: r.username,
+      childIds: [...new Set(links.filter((l) => l.user_id === r.user_id).map((l) => l.child_id))],
+    })),
+  };
+}
+
+/** New password, then every Clerk session she has is revoked, so other phones are signed out. */
+export async function resetNannyPassword(env: E, admin: ClerkAdmin, parentId: string, nannyId: string, password: string): Promise<void> {
+  const familyId = await nannyFamilyFor(env, parentId, nannyId);
+  const hash = await hashPassword(password);
+  await env.DB
+    .prepare('UPDATE nanny_login SET password_hash = ?, password_changed_at = ? WHERE user_id = ? AND family_id = ?')
+    .bind(hash, Date.now(), nannyId, familyId)
+    .run();
+  try {
+    await admin.revokeSessions(nannyId);
+  } catch (e) {
+    console.error(`nanny password: revoking sessions failed for ${nannyId}`, e);
+    throw apiError('INTERNAL', "The password changed, but we couldn't sign her out on other phones. Please try again.");
+  }
+}
+
+/** Replaces the children she looks after; a kept child keeps its transcript-access setting. */
+export async function setNannyChildren(env: E, parentId: string, nannyId: string, childIds: string[]): Promise<void> {
+  const familyId = await nannyFamilyFor(env, parentId, nannyId);
+  const ids = await familyChildren(env, familyId, childIds);
+  // Each write re-checks that she is still this family's nanny, so a racing removal can't be undone.
+  const G = `EXISTS (SELECT 1 FROM nanny_login WHERE user_id = ? AND family_id = ?)`;
+  const P = (sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds);
+  await env.DB.batch([
+    P(
+      `DELETE FROM connection WHERE kind = 'home' AND caregiver_user_id = ?
+         AND child_id IN (SELECT id FROM child WHERE family_id = ?)
+         AND child_id NOT IN (SELECT value FROM json_each(?))`,
+      nannyId,
+      familyId,
+      JSON.stringify(ids),
+    ),
+    ...ids.map((childId) =>
+      P(
+        `INSERT INTO connection (id, child_id, kind, org_id, caregiver_user_id, transcript_access)
+         SELECT ?, c.id, 'home', NULL, ?, 0 FROM child c
+         WHERE c.id = ? AND c.family_id = ? AND ${G}
+           AND NOT EXISTS (SELECT 1 FROM connection x WHERE x.child_id = c.id AND x.kind = 'home' AND x.caregiver_user_id = ?)`,
+        newId(),
+        nannyId,
+        childId,
+        familyId,
+        nannyId,
+        familyId,
+        nannyId,
+      ),
+    ),
+  ]);
+}
+
+/**
+ * Removes her: sessions revoked first (on failure nothing has changed and the parent can retry), then her home
+ * connections and login go in one batch, then the Clerk user is deleted so the username is free again. Her user row
+ * stays, so past sessions still show who ran them.
+ */
+export async function removeNanny(env: E, admin: ClerkAdmin, parentId: string, nannyId: string): Promise<void> {
+  const familyId = await nannyFamilyFor(env, parentId, nannyId);
+  try {
+    await admin.revokeSessions(nannyId);
+  } catch (e) {
+    console.error(`nanny remove: revoking sessions failed for ${nannyId}`, e);
+    throw apiError('INTERNAL', "Couldn't remove her right now. Please try again.");
+  }
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM connection WHERE kind = 'home' AND caregiver_user_id = ?`).bind(nannyId),
+    env.DB.prepare('DELETE FROM nanny_login WHERE user_id = ? AND family_id = ?').bind(nannyId, familyId),
+  ]);
+  await bestEffortDelete(admin, nannyId, 'remove');
+}
+
+/**
+ * Username + password to a one-time Clerk ticket. Two budgets, both counted before any check: per client address and
+ * per username. Unknown username, malformed username and wrong password all get the same answer after the same work.
+ */
+export async function nannySignIn(
+  env: Env,
+  signInToken: SignInTokenMinter,
+  ipKey: string,
+  parseBody: () => { username: string; password: string },
+): Promise<string> {
+  const tooMany = () => apiError('RATE_LIMITED', 'Too many tries. Please wait a few minutes and try again.');
+  // The address budget is spent before the body is even read, so malformed requests use it up too.
+  if (!(await hitRateLimit(env, `nanny-signin:ip:${ipKey}`, NANNY_SIGN_IN_LIMIT, NANNY_SIGN_IN_WINDOW_MS))) throw tooMany();
+  const body = parseBody();
+  const lc = usernameKey(body.username);
+  if (!(await hitRateLimit(env, `nanny-signin:u:${lc}`, NANNY_SIGN_IN_LIMIT, NANNY_SIGN_IN_WINDOW_MS))) throw tooMany();
+
+  const row = NANNY_USERNAME_RE.test(lc)
+    ? await env.DB
+        .prepare('SELECT user_id, password_hash FROM nanny_login WHERE username_lc = ?')
+        .bind(lc)
+        .first<{ user_id: string; password_hash: string }>()
+    : null;
+  const ok = await verifyPassword(body.password, row?.password_hash ?? DUMMY_HASH);
+  if (!row || !ok) throw apiError('UNAUTHENTICATED', WRONG_LOGIN);
+
+  try {
+    return await signInToken(env, row.user_id);
+  } catch (e) {
+    console.error('nanny sign-in: Clerk sign-in token failed', e);
+    throw apiError('INTERNAL', "Couldn't sign in right now. Please try again.");
+  }
+}

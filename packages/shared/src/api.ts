@@ -227,3 +227,24 @@ export interface CaregiversView {
   home: { connectionId: string; userId: string; name: string; transcriptAccess: boolean }[];
 }
 
+
+/** One parent-made nanny login (GET /families/:familyId/nannies). */
+export interface NannyView {
+  userId: string;
+  name: string;
+  username: string;
+  childIds: string[];
+}
+export interface NannyListResponse {
+  nannies: NannyView[];
+}
+/** POST /families/:familyId/nannies */
+export interface NannyCreateResponse {
+  userId: string;
+  username: string;
+  name: string;
+}
+/** POST /nanny/sign-in: a one-time Clerk ticket (`signIn.create({ strategy: 'ticket', ticket })`). */
+export interface NannySignInResponse {
+  ticket: string;
+}

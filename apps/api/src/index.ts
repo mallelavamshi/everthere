@@ -26,6 +26,8 @@ import { demoRoutes } from './routes/demo';
 import { adminRoutes } from './routes/admin';
 import { devNapsterRoutes } from './routes/devNapster';
 import type { SignInTokenMinter } from './auth/demo';
+import type { ClerkAdmin } from './auth/clerkAdmin';
+import { nannyRoutes } from './routes/nannies';
 import { scheduled } from './cron';
 import type { NapsterClient } from './napster/client';
 import type { MetaText } from './meta/client';
@@ -45,6 +47,8 @@ export type CreateAppOptions = {
   deleteAuthUser?: AuthUserDeleter;
   /** Clerk sign-in token minter for POST /api/demo/sign-in; defaults to the Clerk Backend API. */
   signInToken?: SignInTokenMinter;
+  /** Clerk Backend API calls for nanny logins (create, revoke sessions, delete); defaults to the real API. */
+  clerkAdmin?: ClerkAdmin;
   /** Tests only: mount extra routes after all middleware. */
   extraRoutes?: (app: Hono<AppEnv>) => void;
 };
@@ -97,6 +101,9 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', alertRoutes);
   // Public (in PUBLIC_PATHS): rate-limited per IP; mints a Clerk ticket for a seeded demo persona.
   app.route('/api', demoRoutes({ signInToken: opts.signInToken }));
+  // Parent-made nanny logins. POST /api/nanny/sign-in is public (in PUBLIC_PATHS) and rate-limited; the rest are
+  // parent-only (NOT_FOUND for anyone else).
+  app.route('/api', nannyRoutes({ clerkAdmin: opts.clerkAdmin, signInToken: opts.signInToken }));
   // Public prefix /api/admin/ (no Clerk): X-Admin-Token only.
   app.route('/api', adminRoutes);
   // Dev only: 404 unless env.DEV_ROUTES === '1' (checked per request). Clerk-authenticated like other /api routes.

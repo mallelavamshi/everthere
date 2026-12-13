@@ -82,6 +82,34 @@ export const InviteRedeemBody = z.object({
   pin: z.string().optional(),
 });
 
+/** Nanny usernames, checked after trim + lowercase. */
+export const NANNY_USERNAME_RE = /^[a-z0-9.]{4,20}$/;
+export const MAX_NANNIES_PER_FAMILY = 3;
+
+const nannyPassword = z.string().min(8).max(128);
+const nannyChildIds = z.array(z.string().min(1).max(64)).min(1).max(20);
+
+/** `username` keeps the parent's spelling (trimmed); uniqueness and sign-in use its lowercase form. */
+export const NannyCreateBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  username: z
+    .string()
+    .trim()
+    .refine((u) => NANNY_USERNAME_RE.test(u.toLowerCase()), 'Usernames are 4 to 20 letters, numbers or dots'),
+  password: nannyPassword,
+  childIds: nannyChildIds,
+});
+
+/** Format is not checked here: a malformed username gets the same answer as a wrong one. */
+export const NannySignInBody = z.object({
+  username: z.string().max(200),
+  password: z.string().max(200),
+});
+
+export const NannyPasswordBody = z.object({ password: nannyPassword });
+
+export const NannyChildrenBody = z.object({ childIds: nannyChildIds });
+
 export const AvatarCreateBody = z.object({
   photoKey: z.string().min(1).max(200),
   voiceId: z.enum(VOICES),
