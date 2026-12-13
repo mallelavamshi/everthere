@@ -264,8 +264,8 @@ describe('CaregiversTab', () => {
   it('empty state offers both invites', async () => {
     stub({ caregivers: { home: [] } });
     mount();
-    expect(await screen.findByRole('button', { name: /Invite a nanny or grandparent/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Invite co-parent/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Add a nanny/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /other parent/ })).toBeInTheDocument();
   });
 
   it('shows an error state with retry', async () => {

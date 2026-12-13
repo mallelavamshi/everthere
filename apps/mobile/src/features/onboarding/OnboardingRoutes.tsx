@@ -8,6 +8,7 @@ import { DaycareStart } from './DaycareStart';
 import { ForgotPassword } from './ForgotPassword';
 import { useAuthTarget } from './flow';
 import { Join } from './Join';
+import { NannySignIn } from './NannySignIn';
 import { ParentStart } from './ParentStart';
 import { SignIn } from './SignIn';
 import { SignUp } from './SignUp';
@@ -50,6 +51,7 @@ export function OnboardingRoutes({ signedIn, guardHome = signedIn }: { signedIn:
       <Route index element={signedIn ? guardHome ? <SignedInIndex /> : <Welcome signedIn /> : <Welcome />} />
       <Route path="signup" element={signedIn ? <AlreadySignedIn /> : <SignUp />} />
       <Route path="signin" element={signedIn ? <AlreadySignedIn /> : <SignIn />} />
+      <Route path="nanny" element={signedIn ? <AlreadySignedIn /> : <NannySignIn />} />
       <Route path="forgot" element={signedIn ? <AlreadySignedIn /> : <ForgotPassword />} />
       <Route path="join" element={<Join signedIn={signedIn} />} />
       <Route path="parent/start" element={signedIn ? <ParentStart /> : needSignUp('parent')} />

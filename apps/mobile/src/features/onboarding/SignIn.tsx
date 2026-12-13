@@ -73,6 +73,9 @@ export function SignIn() {
           <Button variant="ghost" size="sm" fullWidth onClick={() => navigate(p('/signup') + carry(), { replace: true })}>
             New here? Create an account
           </Button>
+          <Button variant="ghost" size="sm" fullWidth onClick={() => navigate(p('/nanny'))}>
+            I&apos;m a nanny
+          </Button>
         </div>
       }
     >
