@@ -87,9 +87,17 @@ describe('summarize', () => {
   });
 
   it("never offers or accepts the reserved 'reported' category", async () => {
-    const meta = fakeMeta({ ...GOOD_SUMMARY, flags: [{ category: 'reported', quote: 'my knee hurts', severity: 'low' }] });
+    const meta = fakeMeta({
+      ...GOOD_SUMMARY,
+      flags: [
+        { category: 'reported', quote: 'my knee hurts', severity: 'low' },
+        { category: 'injury', quote: 'my knee hurts', severity: 'medium' },
+      ],
+    });
     const out = await summarize(noAiEnv, ITEMS, CTX, { meta });
-    expect(out.flags).toEqual([]);
+    expect(out.flags).toEqual([{ category: 'injury', quote: 'my knee hurts', severity: 'medium' }]);
+    expect(out.summary).toBe(GOOD_SUMMARY.summary);
+    expect(out.summary).not.toBe(FALLBACK_SUMMARY.summary);
     expect(JSON.stringify(meta.chat.mock.calls[0]![0])).not.toContain('reported');
   });
 
