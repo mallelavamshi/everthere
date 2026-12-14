@@ -1,29 +1,36 @@
 import { Hono } from 'hono';
-import { AvatarCreateBody, AvatarPatchBody } from '@everthere/shared';
+import { AvatarCreateBody, AvatarPatchBody, customVoice } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
 import { forbidDemo } from '../auth/demo';
 import { forbidNanny } from '../auth/access';
 import { newId } from '../lib/ids';
-import { testClientId } from '../lib/clientIds';
+import { testClientId, twinClientId } from '../lib/clientIds';
 import { TEST_CALL_OPENING } from '../services/sessions';
 import { isOwnedKey } from '../lib/mediaKeys';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
 import { napster as makeNapster, NapsterError } from '../napster/client';
 import * as creditGuard from '../services/creditGuard';
+import { hasActivePlan } from '../services/billing';
 import {
   advanceAvatar,
+  approveAvatar,
   companionDescription,
   firstNameOf,
+  lastNameOf,
   loadAvatar,
   pictureUrl,
+  releaseCreation,
+  reserveCreation,
   type AvatarNapster,
   type AvatarRow,
 } from '../services/avatars';
+import type { UploadPurpose } from '../lib/mediaKeys';
 
 async function view(env: Env, a: AvatarRow) {
   return {
     id: a.id,
+    kind: a.kind,
     status: a.status,
     voiceId: a.voice_id,
     photoKey: a.photo_key,
@@ -48,6 +55,34 @@ function assertPhotoKey(key: string, userId: string): void {
   if (!isOwnedKey(key, 'avatar', userId)) throw apiError('INVALID', 'photoKey is not valid for this user');
 }
 
+/**
+ * Napster refusals the parent can fix by trying again, with plain copy. Everything else is our problem: a generic
+ * INTERNAL. Codes as Napster documents them for companion and digital-twin creation.
+ */
+const RETRYABLE_CREATE_ERRORS: Record<string, string> = {
+  VideoTooShort: 'We need at least 90 seconds of you talking. Please record again.',
+  VideoMissingAudio: "We couldn't hear you in the video. Please record again somewhere quiet.",
+  VideoUnsupportedFormat: "That video didn't work on our side. Please record it again in the app.",
+  VideoValidationFailed: "We couldn't use that video. Please record again, facing the camera near a window.",
+  ImageValidationNoFaceDetected: "We couldn't see your face clearly. Try again near a window.",
+  ImageValidationMultipleFaceDetected: 'We could see more than one face. Please try again with only you in the picture.',
+};
+/** Account-level problems at Napster (twins not enabled, consent not on file): ops must fix them, not the parent. */
+const OPS_CREATE_ERRORS = new Set(['CompanionV2NotEnabled', 'DigitalTwinConsentRequired']);
+
+function createError(e: unknown, what: string): Error {
+  if (e instanceof NapsterError) {
+    const retry = RETRYABLE_CREATE_ERRORS[e.code];
+    if (retry) return apiError('INVALID', retry);
+    if (OPS_CREATE_ERRORS.has(e.code)) {
+      console.error(`OPS: Napster refused ${what} with ${e.code}: the Napster account needs digital twins enabled / consent on file`, e);
+      return apiError('INTERNAL', "We couldn't start your avatar right now. Please try again later.");
+    }
+  }
+  console.error(`${what} failed`, e);
+  return apiError('INTERNAL', 'Could not create the avatar right now');
+}
+
 async function newCompanion(napster: AvatarNapster, env: Env, photoKey: string, firstName: string, parentTitle: string): Promise<string> {
   try {
     const { id } = await napster.createCompanion({
@@ -58,30 +93,124 @@ async function newCompanion(napster: AvatarNapster, env: Env, photoKey: string, 
     });
     return id;
   } catch (e) {
-    console.error('createCompanion failed', e);
-    throw apiError('INTERNAL', 'Could not create the avatar right now');
+    throw createError(e, 'createCompanion');
   }
 }
+
+/**
+ * A part-by-part upload (Task 13) the caller finished: the key must have this purpose and owner AND an `upload` row
+ * of the caller with that key, purpose and a completed_at. Anything else is INVALID.
+ */
+async function assertFinishedUpload(env: Env, key: string, purpose: UploadPurpose, userId: string, field: string): Promise<void> {
+  const row = isOwnedKey(key, purpose, userId)
+    ? await env.DB
+        .prepare('SELECT 1 AS ok FROM upload WHERE key = ? AND user_id = ? AND purpose = ? AND completed_at IS NOT NULL LIMIT 1')
+        .bind(key, userId, purpose)
+        .first<{ ok: number }>()
+    : null;
+  if (!row) throw apiError('INVALID', `${field} is not a finished upload of yours`);
+}
+
+/** With AVATAR_NEEDS_TRIAL = '1', making an avatar needs the family on a trial or a plan. */
+async function assertPlanIfRequired(env: Env, userId: string): Promise<void> {
+  if (env.AVATAR_NEEDS_TRIAL !== '1') return;
+  const fam = await env.DB
+    .prepare('SELECT family_id FROM family_member WHERE user_id = ? ORDER BY family_id LIMIT 1')
+    .bind(userId)
+    .first<{ family_id: string }>();
+  if (!fam || !(await hasActivePlan(env, fam.family_id))) throw apiError('NO_SUBSCRIPTION', 'Start your free trial to make your avatar');
+}
+
+const ETHNICITIES_TTL_MS = 24 * 60 * 60_000;
 
 export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
   const r = new Hono<AppEnv>();
   const client = (env: Env): AvatarNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
 
+  // Napster's ethnicity list for the twin form, cached for a day (per isolate; the list rarely changes).
+  let ethnicities: { list: string[]; at: number } | null = null;
+  r.get('/avatars/ethnicities', async (c) => {
+    if (!ethnicities || Date.now() - ethnicities.at > ETHNICITIES_TTL_MS) {
+      try {
+        ethnicities = { list: await client(c.env).listEthnicities(), at: Date.now() };
+      } catch (e) {
+        console.error('listEthnicities failed', e);
+        throw apiError('INTERNAL', "We couldn't load this list right now. Please try again.");
+      }
+    }
+    c.header('Cache-Control', 'private, max-age=86400');
+    return c.json({ ethnicities: ethnicities.list });
+  });
+
   // Demo accounts keep their seeded synthetic avatars: no new likeness, no photo or voice change.
   r.post('/avatars', forbidDemo, forbidNanny, async (c) => {
     const userId = c.var.userId;
     const b = AvatarCreateBody.parse(await readJson(c));
-    assertPhotoKey(b.photoKey, userId);
-    const firstName = firstNameOf(c.var.me.name);
-    const companionId = await newCompanion(client(c.env), c.env, b.photoKey, firstName, b.parentTitle);
+    if (b.photoKey !== undefined) assertPhotoKey(b.photoKey, userId); // required by the schema except for `video`
+    if (b.kind === 'video') await assertFinishedUpload(c.env, b.videoKey, 'avatar-video', userId, 'videoKey');
+    if (b.kind === 'photo_voice') await assertFinishedUpload(c.env, b.voiceKey, 'avatar-voice', userId, 'voiceKey');
+    await assertPlanIfRequired(c.env, userId);
+
+    const napster = client(c.env);
     const id = newId();
+    const firstName = firstNameOf(c.var.me.name);
+    // Only creations Napster accepts count toward the monthly limit.
+    await reserveCreation(c.env, userId);
+    let companionId: string;
+    let voiceId: string;
+    try {
+      if (b.kind === 'photo_stock') {
+        companionId = await newCompanion(napster, c.env, b.photoKey, firstName, b.parentTitle);
+        voiceId = b.voiceId;
+      } else {
+        const twin = {
+          firstName,
+          lastName: lastNameOf(c.var.me.name) || lastNameOf(b.consentName) || firstName,
+          description: companionDescription(firstName, b.parentTitle),
+          gender: b.gender,
+          ethnicity: b.ethnicity,
+          externalClientId: await twinClientId(id),
+          tags: { avatarId: id },
+        };
+        try {
+          ({ id: companionId } = await napster.createDigitalTwin(
+            b.kind === 'video'
+              ? { ...twin, version: 'v2', videoUrl: await pictureUrl(c.env, b.videoKey) }
+              : { ...twin, version: 'v1', pictureUrl: await pictureUrl(c.env, b.photoKey), voiceUrl: await pictureUrl(c.env, b.voiceKey) },
+          ));
+        } catch (e) {
+          throw createError(e, `createDigitalTwin (${b.kind})`);
+        }
+        // The twin speaks with its own cloned voice: the agent gets no stock voiceId (the `custom:` case).
+        voiceId = customVoice(companionId);
+      }
+    } catch (e) {
+      await releaseCreation(c.env, userId);
+      throw e;
+    }
     const now = Date.now();
     await c.env.DB
       .prepare(
-        `INSERT INTO avatar (id, user_id, napster_companion_id, voice_id, photo_key, status, consent_name, consent_at, parent_title, created_at)
-         VALUES (?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?)`,
+        `INSERT INTO avatar (id, user_id, napster_companion_id, voice_id, photo_key, status, consent_name, consent_at, parent_title, created_at,
+           kind, source_video_key, source_voice_key, gender, ethnicity)
+         VALUES (?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(id, userId, companionId, b.voiceId, b.photoKey, b.consentName, now, b.parentTitle, now)
+      .bind(
+        id,
+        userId,
+        companionId,
+        voiceId,
+        b.photoKey ?? null,
+        b.consentName,
+        now,
+        b.parentTitle,
+        now,
+        b.kind,
+        b.kind === 'video' ? b.videoKey : null,
+        b.kind === 'photo_voice' ? b.voiceKey : null,
+        b.kind === 'photo_stock' ? null : b.gender,
+        b.kind === 'photo_stock' ? null : b.ethnicity,
+      )
       .run();
     return c.json(await view(c.env, (await loadAvatar(c.env, id))!));
   });
@@ -125,11 +254,21 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
       const oldKey = a.photo_key;
       const oldAgent = a.napster_agent_id;
       const oldCompanion = a.napster_companion_id;
-      const companionId = await newCompanion(napster, c.env, b.photoKey, firstNameOf(c.var.me.name), a.parent_title);
+      // A twin's likeness comes from its own recording: changing it means making a new avatar.
+      if (a.kind !== 'photo_stock') throw apiError('INVALID', 'To change this avatar, make a new one');
+      // A new likeness is a new Napster creation: it counts toward the monthly limit.
+      await reserveCreation(c.env, userId);
+      let companionId: string;
+      try {
+        companionId = await newCompanion(napster, c.env, b.photoKey, firstNameOf(c.var.me.name), a.parent_title);
+      } catch (e) {
+        await releaseCreation(c.env, userId);
+        throw e;
+      }
       await c.env.DB
         .prepare(
           `UPDATE avatar SET photo_key = ?, napster_companion_id = ?, napster_agent_id = NULL, status = 'creating',
-             approved_at = NULL, created_at = ?, consent_name = ?, consent_at = ? WHERE id = ?`,
+             approved_at = NULL, raw_delete_after = NULL, created_at = ?, consent_name = ?, consent_at = ? WHERE id = ?`,
         )
         .bind(b.photoKey, companionId, Date.now(), b.consentName!, Date.now(), a.id)
         .run();
@@ -149,11 +288,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
 
   r.post('/avatars/:id/approve', async (c) => {
     const a = await ownedAvatar(c.env, c.req.param('id'), c.var.userId);
-    const res = await c.env.DB
-      .prepare(`UPDATE avatar SET status = 'approved', approved_at = ? WHERE id = ? AND status = 'ready'`)
-      .bind(Date.now(), a.id)
-      .run();
-    if (!res.meta.changes) throw apiError('INVALID', 'Only a ready avatar can be approved');
+    if (!(await approveAvatar(c.env, client(c.env), a))) throw apiError('INVALID', 'Only a ready avatar can be approved');
     return c.json(await view(c.env, (await loadAvatar(c.env, a.id))!));
   });
 

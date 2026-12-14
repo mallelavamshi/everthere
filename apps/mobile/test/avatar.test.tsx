@@ -32,7 +32,7 @@ vi.mock('@clerk/react', () => ({ useClerk: () => ({ signOut: async () => {} }), 
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const avatar = (over: Partial<AvatarView> = {}): AvatarView => ({
-  id: 'av1', status: 'approved', voiceId: 'coral', photoKey: 'avatar/u/1.jpg', photoUrl: 'https://m/1.jpg', parentTitle: 'Mom',
+  id: 'av1', kind: 'photo_stock', status: 'approved', voiceId: 'coral', photoKey: 'avatar/u/1.jpg', photoUrl: 'https://m/1.jpg', parentTitle: 'Mom',
   consentName: 'Sarah Lee', consentAt: 1, approvedAt: 2, createdAt: 1, hasAgent: true, ...over,
 });
 const me = (isDemo = false): MeResponse => ({

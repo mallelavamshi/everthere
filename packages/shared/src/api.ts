@@ -1,5 +1,6 @@
 // Response shapes of the HTTP API (apps/api), as consumed by the mobile app. Keep in step with the route views.
 import type { MoodAfter, Reason, Severity, Tone, FlagCategory } from './domain';
+import type { AvatarKind } from './schemas';
 
 export const API_ERROR_CODES = [
   'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'INVALID', 'SESSION_ACTIVE', 'AVATARS_BUSY',
@@ -48,6 +49,8 @@ export interface ChildView {
 
 export interface AvatarView {
   id: string;
+  /** How it was made: photo + ready-made voice, photo + own voice, or a video. */
+  kind: AvatarKind;
   status: string;
   voiceId: string;
   photoKey: string | null;

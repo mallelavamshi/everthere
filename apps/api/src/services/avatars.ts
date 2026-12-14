@@ -1,10 +1,14 @@
-import { buildAgentInstructions, isCustomVoice } from '@everthere/shared';
+import { buildAgentInstructions, isCustomVoice, type AvatarKind } from '@everthere/shared';
 import type { Env } from '../env';
 import type { NapsterClient, ProviderSettings } from '../napster/client';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from '../routes/media';
+import { apiError } from '../http';
 
 /** The slice of the Napster client the avatar flows use (injectable for tests). */
-export type AvatarNapster = Pick<NapsterClient, 'createCompanion' | 'getCompanion' | 'createAgent' | 'patchAgent' | 'createConnection' | 'deleteAgent' | 'deleteCompanion'>;
+export type AvatarNapster = Pick<
+  NapsterClient,
+  'createCompanion' | 'createDigitalTwin' | 'listEthnicities' | 'getCompanion' | 'createAgent' | 'patchAgent' | 'createConnection' | 'deleteAgent' | 'deleteCompanion'
+>;
 
 export type AvatarStatus = 'creating' | 'ready' | 'approved' | 'failed';
 
@@ -22,9 +26,19 @@ export type AvatarRow = {
   is_synthetic: number;
   parent_title: string;
   created_at: number;
+  kind: AvatarKind;
+  source_video_key: string | null;
+  source_voice_key: string | null;
+  /** Set on approval: the raw video, selfie and voice files are deleted after this (cron). */
+  raw_delete_after: number | null;
+  gender: string | null;
+  ethnicity: string | null;
 };
 
 export const CREATE_TIMEOUT_MS = 30 * 60_000;
+/** A v2 (video) twin takes a few hours at Napster (spec 7.2): give it a day before calling it failed. */
+export const VIDEO_CREATE_TIMEOUT_MS = 24 * 60 * 60_000;
+export const createTimeoutMs = (a: Pick<AvatarRow, 'kind'>): number => (a.kind === 'video' ? VIDEO_CREATE_TIMEOUT_MS : CREATE_TIMEOUT_MS);
 
 /**
  * Whether a Napster companion has finished generating. Observed on the device spike (docs/notes/napster-events.md 4):
@@ -76,6 +90,8 @@ export function agentResources(env: Partial<Pick<Env, 'NAPSTER_FAQ_COLLECTION_ID
 }
 
 export const firstNameOf = (fullName: string): string => fullName.trim().split(/\s+/)[0] || 'Parent';
+/** Everything after the first name ("Pat Q Doe" -> "Q Doe"); '' for a single name. */
+export const lastNameOf = (fullName: string): string => fullName.trim().split(/\s+/).slice(1).join(' ');
 
 /** Warm, generic persona: no child specifics. */
 export function companionDescription(firstName: string, parentTitle: string): string {
@@ -92,7 +108,7 @@ export async function loadAvatar(env: Pick<Env, 'DB'>, id: string): Promise<Avat
 
 /**
  * Advances a `creating` avatar: companion ready -> create the agent once -> `ready`;
- * companion failed, or creating for over 30 minutes -> `failed`. Idempotent; also used by the cron.
+ * companion failed, or creating for over 30 minutes (a day for a video twin) -> `failed`. Idempotent; also used by the cron.
  * Transient Napster errors leave the avatar `creating` (retried on the next poll).
  */
 export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: AvatarRow, now = Date.now()): Promise<AvatarRow> {
@@ -118,7 +134,7 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
 
   if (readiness === 'failed') return setStatus('failed');
   if (readiness === 'creating') {
-    return now - avatar.created_at > CREATE_TIMEOUT_MS ? setStatus('failed') : avatar;
+    return now - avatar.created_at > createTimeoutMs(avatar) ? setStatus('failed') : avatar;
   }
 
   // Ready: create the agent exactly once.
@@ -129,7 +145,7 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
   // Napster rejects agents without a voice (400 VoiceIdRequired): refuse here rather than call it.
   if (!avatar.voice_id) {
     console.error('avatar has no voice_id; not creating its agent', avatar.id);
-    return now - avatar.created_at > CREATE_TIMEOUT_MS ? setStatus('failed') : avatar;
+    return now - avatar.created_at > createTimeoutMs(avatar) ? setStatus('failed') : avatar;
   }
   let agentId: string;
   try {
@@ -146,7 +162,7 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
     }));
   } catch (e) {
     console.error('createAgent failed', avatar.id, e);
-    return now - avatar.created_at > CREATE_TIMEOUT_MS ? setStatus('failed') : avatar;
+    return now - avatar.created_at > createTimeoutMs(avatar) ? setStatus('failed') : avatar;
   }
   const res = await env.DB
     .prepare(
@@ -172,4 +188,137 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
     await napster.deleteAgent(agentId).catch((e) => console.error('deleteAgent failed', agentId, e));
   }
   return (await loadAvatar(env, avatar.id)) ?? avatar;
+}
+
+// ---- raw files, redo limit, approval (Task 14) --------------------------------------------------------------------
+
+/** Raw recordings (video, selfie, voice) are kept this long after approval, then deleted by the cron. */
+export const RAW_KEEP_MS = 7 * 24 * 60 * 60_000;
+export const AVATAR_CREATES_PER_MONTH = 3;
+export const REDO_LIMIT_MESSAGE = 'You can redo your avatar 3 times a month';
+
+/** The raw R2 objects an avatar row points at. */
+const rawKeys = (a: Pick<AvatarRow, 'photo_key' | 'source_video_key' | 'source_voice_key'>): string[] =>
+  [a.photo_key, a.source_video_key, a.source_voice_key].filter((k): k is string => !!k);
+
+/** Best-effort: deletes the R2 objects and their finished upload rows; failures are logged, never thrown. */
+export async function deleteRawFiles(env: Pick<Env, 'DB' | 'MEDIA'>, keys: string[]): Promise<void> {
+  for (const key of keys) {
+    try {
+      await env.MEDIA.delete(key);
+    } catch (e) {
+      console.error('R2 delete failed', key, e);
+    }
+  }
+  if (keys.length) {
+    await env.DB
+      .prepare(`DELETE FROM upload WHERE key IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(keys))
+      .run()
+      .catch((e) => console.error('upload row cleanup failed', e));
+  }
+}
+
+/**
+ * The monthly creation counter lives in `rate_limit` under `avatar-create:<userId>`. Its `window_start` column holds
+ * the START OF NEXT MONTH (UTC), i.e. the end of the counting window: the nightly prune drops windows whose
+ * window_start is in the past, so keying on the month's end keeps the row for the whole month. Counting rows of
+ * `avatar` would not work: an approved redo deletes the older row.
+ */
+function creationWindow(userId: string, now: number): { key: string; windowEnd: number } {
+  const d = new Date(now);
+  return { key: `avatar-create:${userId}`, windowEnd: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) };
+}
+
+/**
+ * Reserves one of this month's avatar creations atomically, or throws INVALID when all are used. The caller must
+ * `releaseCreation` if Napster then refuses, so only creations Napster accepted count.
+ */
+export async function reserveCreation(env: Pick<Env, 'DB'>, userId: string, now = Date.now()): Promise<void> {
+  const { key, windowEnd } = creationWindow(userId, now);
+  const row = await env.DB
+    .prepare(
+      `INSERT INTO rate_limit (key, window_start, count) VALUES (?, ?, 1)
+       ON CONFLICT (key, window_start) DO UPDATE SET count = count + 1
+       RETURNING count`,
+    )
+    .bind(key, windowEnd)
+    .first<{ count: number }>();
+  if ((row?.count ?? 1) > AVATAR_CREATES_PER_MONTH) {
+    await releaseCreation(env, userId, now);
+    throw apiError('INVALID', REDO_LIMIT_MESSAGE);
+  }
+}
+
+export async function releaseCreation(env: Pick<Env, 'DB'>, userId: string, now = Date.now()): Promise<void> {
+  const { key, windowEnd } = creationWindow(userId, now);
+  await env.DB
+    .prepare('UPDATE rate_limit SET count = MAX(0, count - 1) WHERE key = ? AND window_start = ?')
+    .bind(key, windowEnd)
+    .run()
+    .catch((e) => console.error('releaseCreation failed', userId, e));
+}
+
+/**
+ * Approves a `ready` avatar (false if it isn't ready) and starts the 7-day raw-file clock. A redo replaces the
+ * parent's earlier avatars only now: their comfort plans and call history move to this one, their rows are deleted,
+ * their raw files go at once, and their Napster agent and companion are deleted best-effort (logged, never blocking).
+ * Avatars still `creating` (a newer attempt) and seeded synthetic ones are left alone.
+ */
+export async function approveAvatar(env: Env, napster: AvatarNapster, avatar: AvatarRow, now = Date.now()): Promise<boolean> {
+  const res = await env.DB
+    .prepare(
+      `UPDATE avatar SET status = 'approved', approved_at = ?, raw_delete_after = COALESCE(raw_delete_after, ?)
+       WHERE id = ? AND status = 'ready'`,
+    )
+    .bind(now, now + RAW_KEEP_MS, avatar.id)
+    .run();
+  if (!res.meta.changes) return false;
+  if (avatar.is_synthetic) return true;
+
+  const { results: olds } = await env.DB
+    .prepare(`SELECT * FROM avatar WHERE user_id = ? AND id != ? AND is_synthetic = 0 AND status != 'creating'`)
+    .bind(avatar.user_id, avatar.id)
+    .all<AvatarRow>();
+  for (const old of olds) {
+    await env.DB.batch([
+      // A plan the parent already wrote for the new avatar wins; the old one's other plans move over.
+      env.DB.prepare('UPDATE OR IGNORE comfort_plan SET avatar_id = ? WHERE avatar_id = ?').bind(avatar.id, old.id),
+      env.DB.prepare('DELETE FROM comfort_plan WHERE avatar_id = ?').bind(old.id),
+      env.DB.prepare('UPDATE comfort_session SET avatar_id = ? WHERE avatar_id = ?').bind(avatar.id, old.id),
+      env.DB.prepare('DELETE FROM avatar WHERE id = ?').bind(old.id),
+    ]);
+    if (old.napster_agent_id) {
+      await napster.deleteAgent(old.napster_agent_id).catch((e) => console.error('redo: deleteAgent failed', old.id, old.napster_agent_id, e));
+    }
+    if (old.napster_companion_id) {
+      await napster.deleteCompanion(old.napster_companion_id).catch((e) => console.error('redo: deleteCompanion failed', old.id, old.napster_companion_id, e));
+    }
+    await deleteRawFiles(env, rawKeys(old));
+  }
+  return true;
+}
+
+/** Cron: deletes the raw files of avatars whose raw_delete_after has passed, then clears the keys. */
+export async function deleteDueRawFiles(env: Env, now: number, limit = 20): Promise<number> {
+  const { results } = await env.DB
+    .prepare(
+      `SELECT id, photo_key, source_video_key, source_voice_key FROM avatar
+       WHERE raw_delete_after IS NOT NULL AND raw_delete_after <= ?
+       ORDER BY raw_delete_after LIMIT ${limit}`,
+    )
+    .bind(now)
+    .all<Pick<AvatarRow, 'id' | 'photo_key' | 'source_video_key' | 'source_voice_key'>>();
+  for (const a of results) {
+    await deleteRawFiles(env, rawKeys(a));
+    // Guarded on the keys read, so a photo set meanwhile (a redo of the likeness) is not cleared unseen.
+    await env.DB
+      .prepare(
+        `UPDATE avatar SET photo_key = NULL, source_video_key = NULL, source_voice_key = NULL, raw_delete_after = NULL
+         WHERE id = ? AND photo_key IS ? AND source_video_key IS ? AND source_voice_key IS ?`,
+      )
+      .bind(a.id, a.photo_key, a.source_video_key, a.source_voice_key)
+      .run();
+  }
+  return results.length;
 }

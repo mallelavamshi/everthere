@@ -196,3 +196,39 @@ describe('stale uploads in the sweep', () => {
     expect(ids).toEqual(['cron-up-new']); // abort errors on the unknown R2 upload are tolerated
   });
 });
+
+describe('raw avatar files in the sweep (Task 14)', () => {
+  it('cron deletes source_video_key and photo object after raw_delete_after', async () => {
+    const past = Date.now() - 1000;
+    const future = Date.now() + 3_600_000;
+    const keys = {
+      video: 'avatar-video/rawu/AAAAAAAAAAAAAAAAAAAAA.mp4',
+      photo: 'avatar/rawu/BBBBBBBBBBBBBBBBBBBBB.jpg',
+      voice: 'avatar-voice/rawu/CCCCCCCCCCCCCCCCCCCCC.m4a',
+      keepVideo: 'avatar-video/rawk/DDDDDDDDDDDDDDDDDDDDD.mp4',
+      keepPhoto: 'avatar/rawk/EEEEEEEEEEEEEEEEEEEEE.jpg',
+    };
+    for (const k of Object.values(keys)) await env.MEDIA.put(k, new Uint8Array([1]));
+    await seedRows(env as Env, {
+      avatar: [
+        { id: 'raw.due', user_id: 'rawu', status: 'approved', kind: 'video', source_video_key: keys.video, photo_key: keys.photo, raw_delete_after: past, created_at: NOW },
+        { id: 'raw.due2', user_id: 'rawu', status: 'approved', kind: 'photo_voice', source_voice_key: keys.voice, raw_delete_after: past, created_at: NOW },
+        { id: 'raw.later', user_id: 'rawk', status: 'approved', kind: 'video', source_video_key: keys.keepVideo, photo_key: keys.keepPhoto, raw_delete_after: future, created_at: NOW },
+      ],
+      upload: [{ id: 'raw.up', user_id: 'rawu', key: keys.video, purpose: 'avatar-video', created_at: NOW, completed_at: NOW }],
+    });
+    await runCron(EVERY_2, env as Env, deps());
+    expect(await env.MEDIA.get(keys.video)).toBeNull();
+    expect(await env.MEDIA.get(keys.photo)).toBeNull();
+    expect(await env.MEDIA.get(keys.voice)).toBeNull();
+    expect(await env.MEDIA.get(keys.keepVideo)).not.toBeNull();
+    expect(await env.MEDIA.get(keys.keepPhoto)).not.toBeNull();
+    const rows = await all("SELECT id, photo_key, source_video_key, source_voice_key, raw_delete_after, status FROM avatar WHERE id LIKE 'raw.%' ORDER BY id");
+    expect(rows).toEqual([
+      { id: 'raw.due', photo_key: null, source_video_key: null, source_voice_key: null, raw_delete_after: null, status: 'approved' },
+      { id: 'raw.due2', photo_key: null, source_video_key: null, source_voice_key: null, raw_delete_after: null, status: 'approved' },
+      { id: 'raw.later', photo_key: keys.keepPhoto, source_video_key: keys.keepVideo, source_voice_key: null, raw_delete_after: future, status: 'approved' },
+    ]);
+    expect(await all("SELECT id FROM upload WHERE id = 'raw.up'")).toEqual([]);
+  });
+});

@@ -4,8 +4,8 @@ import { createApp } from '../src/index';
 import type { Env } from '../src/env';
 import { NapsterError } from '../src/napster/client';
 import { agentProviderSettings, companionReadiness } from '../src/services/avatars';
-import { makeMediaKey } from '../src/lib/mediaKeys';
-import { testClientId } from '../src/lib/clientIds';
+import { makeMediaKey, makeUploadKey } from '../src/lib/mediaKeys';
+import { testClientId, twinClientId } from '../src/lib/clientIds';
 import { testVerify, testFetchProfile, authAs, seedRows } from './helpers';
 
 const NOW = Date.now();
@@ -15,10 +15,14 @@ const errCode = async (res: Response) => ((await res.json()) as { error?: { code
 type Fake = ReturnType<typeof fake>;
 function fake(over: { agent?: () => Promise<{ id: string }>; companion?: () => Promise<Record<string, unknown>>; conn?: () => Promise<{ token: string; connectionId: string }> } = {}) {
   let n = 0;
+  let t = 0;
+  let m = 0;
   return {
     createCompanion: vi.fn(async (_b: unknown) => ({ id: `comp${++n}` })),
+    createDigitalTwin: vi.fn(async (_b: unknown) => ({ id: `twin${++t}` })),
+    listEthnicities: vi.fn(async () => ['asian', 'black', 'south asian', 'white']),
     getCompanion: vi.fn(over.companion ?? (async () => ({ id: 'comp1', status: 'readyToUse' }))),
-    createAgent: vi.fn(over.agent ?? (async (_b: unknown) => ({ id: 'agent1' }))),
+    createAgent: vi.fn(over.agent ?? (async (_b: unknown) => ({ id: `agent${++m}` }))),
     patchAgent: vi.fn(async (_id: string, _p: unknown) => undefined),
     deleteAgent: vi.fn(async (_id: string) => undefined),
     deleteCompanion: vi.fn(async (_id: string) => undefined),
@@ -370,5 +374,325 @@ describe('avatars', () => {
     const id = await ready(s, 'c4');
     expect(f.deleteAgent).toHaveBeenCalledWith('agent9');
     expect((await row(id))!.napster_agent_id).toBeNull();
+  });
+});
+
+// ---- Task 14: three kinds of avatar ------------------------------------------------------------------------------
+
+/** A finished part-by-part upload owned by `user` (Task 13's upload row), returning its key. */
+async function finishedUpload(user: string, purpose: 'avatar-video' | 'avatar-voice', over: Record<string, unknown> = {}) {
+  const key = makeUploadKey(purpose, user, purpose === 'avatar-video' ? 'video/mp4' : 'audio/mp4');
+  await seedRows(env, {
+    upload: [{ id: `up-${key.slice(-26, -4)}`, user_id: user, key, r2_upload_id: 'r2', purpose, created_at: NOW, completed_at: NOW, ...over }],
+  });
+  return key;
+}
+const consent = { consentName: 'Pat Doe', consentAccepted: true, parentTitle: 'Mommy' };
+const twin = { gender: 'female', ethnicity: 'south asian' };
+async function post(s: ReturnType<typeof setup>, user: string, b: Record<string, unknown>) {
+  const res = await s.request('/api/avatars', json(user, 'POST', b));
+  return { res, out: (await res.json()) as Record<string, any> };
+}
+const createStock = async (s: ReturnType<typeof setup>, user: string) => {
+  const { out } = await post(s, user, { photoKey: makeMediaKey('avatar', user, 'image/jpeg'), voiceId: 'coral', ...consent });
+  return out.id as string;
+};
+
+describe('avatar kinds (Task 14)', () => {
+  it('video kind calls createDigitalTwin with version v2 and a signed videoUrl, no voiceUrl', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k1', 'Pat Doe')] });
+    const videoKey = await finishedUpload('k1', 'avatar-video');
+    const { res, out } = await post(s, 'k1', { kind: 'video', videoKey, ...twin, ...consent });
+    expect(res.status).toBe(200);
+    expect(s.f.createCompanion).not.toHaveBeenCalled();
+    const arg = s.f.createDigitalTwin.mock.calls[0]![0] as Record<string, unknown>;
+    expect(arg).toMatchObject({ version: 'v2', firstName: 'Pat', lastName: 'Doe', gender: 'female', ethnicity: 'south asian' });
+    expect(arg.videoUrl).toContain(`/m/${encodeURIComponent(videoKey)}`);
+    expect(arg).not.toHaveProperty('voiceUrl');
+    expect(arg).not.toHaveProperty('pictureUrl');
+    expect(arg.description).toContain('Mommy');
+    expect(arg.externalClientId).toBe(await twinClientId(out.id));
+    expect(arg.externalClientId).toMatch(/^[A-Za-z0-9_-]{1,32}$/);
+    expect(out).toMatchObject({ kind: 'video', status: 'creating', voiceId: 'custom:twin1' });
+    expect(await row(out.id)).toMatchObject({
+      kind: 'video',
+      source_video_key: videoKey,
+      napster_companion_id: 'twin1',
+      voice_id: 'custom:twin1',
+      gender: 'female',
+      ethnicity: 'south asian',
+      photo_key: null,
+      consent_name: 'Pat Doe',
+    });
+  });
+
+  it('video kind keeps an optional still photo for the app, never sent to Napster', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k1p', 'Pat Doe')] });
+    const videoKey = await finishedUpload('k1p', 'avatar-video');
+    const photoKey = makeMediaKey('avatar', 'k1p', 'image/jpeg');
+    const { res, out } = await post(s, 'k1p', { kind: 'video', videoKey, photoKey, ...twin, ...consent });
+    expect(res.status).toBe(200);
+    expect(s.f.createDigitalTwin.mock.calls[0]![0]).not.toHaveProperty('pictureUrl');
+    expect((await row(out.id))!.photo_key).toBe(photoKey);
+    const bad = await post(s, 'k1p', { kind: 'video', videoKey, photoKey: makeMediaKey('avatar', 'other', 'image/jpeg'), ...twin, ...consent });
+    expect(bad.res.status).toBe(400);
+  });
+
+  it('photo_voice kind calls createDigitalTwin with version v1, pictureUrl and voiceUrl', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k2', 'Pat Q Doe')] });
+    const voiceKey = await finishedUpload('k2', 'avatar-voice');
+    const photoKey = makeMediaKey('avatar', 'k2', 'image/jpeg');
+    const { res, out } = await post(s, 'k2', { kind: 'photo_voice', photoKey, voiceKey, gender: 'nonBinary', ethnicity: 'white', ...consent });
+    expect(res.status).toBe(200);
+    const arg = s.f.createDigitalTwin.mock.calls[0]![0] as Record<string, unknown>;
+    expect(arg).toMatchObject({ version: 'v1', firstName: 'Pat', lastName: 'Q Doe', gender: 'nonBinary', ethnicity: 'white' });
+    expect(arg.pictureUrl).toContain(`/m/${encodeURIComponent(photoKey)}`);
+    expect(arg.voiceUrl).toContain(`/m/${encodeURIComponent(voiceKey)}`);
+    expect(arg).not.toHaveProperty('videoUrl');
+    expect(await row(out.id)).toMatchObject({ kind: 'photo_voice', photo_key: photoKey, source_voice_key: voiceKey, voice_id: 'custom:twin1' });
+    // The twin's own voice: its agent gets no stock voiceId.
+    await s.request(`/api/avatars/${out.id}`, { headers: authAs('k2') });
+    expect(s.f.createAgent.mock.calls[0]![0]).not.toHaveProperty('voiceId');
+  });
+
+  it('photo_stock still calls createCompanion, with or without kind (1.2 builds send none)', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k3', 'Pat')] });
+    const a = await post(s, 'k3', { kind: 'photo_stock', photoKey: makeMediaKey('avatar', 'k3', 'image/jpeg'), voiceId: 'coral', ...consent });
+    const b = await post(s, 'k3', { photoKey: makeMediaKey('avatar', 'k3', 'image/jpeg'), voiceId: 'sage', ...consent });
+    expect([a.res.status, b.res.status]).toEqual([200, 200]);
+    expect(s.f.createCompanion).toHaveBeenCalledTimes(2);
+    expect(s.f.createDigitalTwin).not.toHaveBeenCalled();
+    expect(a.out.kind).toBe('photo_stock');
+    expect((await row(b.out.id))!.kind).toBe('photo_stock');
+  });
+
+  it('twin kinds need gender and ethnicity; a stock voice is not accepted for them', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k4', 'Pat')] });
+    const videoKey = await finishedUpload('k4', 'avatar-video');
+    for (const b of [
+      { kind: 'video', videoKey, ethnicity: 'white', ...consent },
+      { kind: 'video', videoKey, gender: 'female', ...consent },
+      { kind: 'video', videoKey, gender: 'robot', ethnicity: 'white', ...consent },
+      { kind: 'video', ...twin, ...consent },
+      { kind: 'nope', videoKey, ...twin, ...consent },
+    ]) {
+      const { res } = await post(s, 'k4', b);
+      expect(res.status, JSON.stringify(b)).toBe(400);
+    }
+    expect(s.f.createDigitalTwin).not.toHaveBeenCalled();
+  });
+
+  it('video key must be owned by the caller', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k5', 'Pat'), u('k5x', 'Eve')] });
+    const foreign = await finishedUpload('k5x', 'avatar-video');
+    const noRow = makeUploadKey('avatar-video', 'k5', 'video/mp4');
+    const unfinished = await finishedUpload('k5', 'avatar-video', { completed_at: null });
+    const voiceAsVideo = await finishedUpload('k5', 'avatar-voice');
+    // Someone else's row under the caller's key shape.
+    const hijack = makeUploadKey('avatar-video', 'k5', 'video/mp4');
+    await seedRows(env, { upload: [{ id: 'up-hijack', user_id: 'k5x', key: hijack, purpose: 'avatar-video', created_at: NOW, completed_at: NOW }] });
+    for (const videoKey of [foreign, noRow, unfinished, voiceAsVideo, hijack, 'avatar-video/k5/../x.mp4']) {
+      const { res, out } = await post(s, 'k5', { kind: 'video', videoKey, ...twin, ...consent });
+      expect([res.status, out.error?.code], videoKey).toEqual([400, 'INVALID']);
+    }
+    const voiceForeign = await finishedUpload('k5x', 'avatar-voice');
+    const { res } = await post(s, 'k5', { kind: 'photo_voice', photoKey: makeMediaKey('avatar', 'k5', 'image/png'), voiceKey: voiceForeign, ...twin, ...consent });
+    expect(res.status).toBe(400);
+    expect(s.f.createDigitalTwin).not.toHaveBeenCalled();
+  });
+
+  it('Napster video and face errors become INVALID with plain retry messages', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k6', 'Pat')] });
+    const videoKey = await finishedUpload('k6', 'avatar-video');
+    const cases: [string, RegExp][] = [
+      ['VideoTooShort', /at least 90 seconds/],
+      ['VideoMissingAudio', /hear/i],
+      ['VideoUnsupportedFormat', /record/i],
+      ['ImageValidationNoFaceDetected', /couldn't see your face clearly\. Try again near a window/],
+      ['ImageValidationMultipleFaceDetected', /one face|only you/i],
+      ['VideoValidationFailed', /record/i],
+    ];
+    for (const [code, msg] of cases) {
+      s.f.createDigitalTwin.mockRejectedValueOnce(new NapsterError(400, code));
+      const { res, out } = await post(s, 'k6', { kind: 'video', videoKey, ...twin, ...consent });
+      expect([res.status, out.error.code], code).toEqual([400, 'INVALID']);
+      expect(out.error.message, code).toMatch(msg);
+    }
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM avatar WHERE user_id = ?').bind('k6').first<{ n: number }>();
+    expect(n!.n).toBe(0);
+  });
+
+  it('CompanionV2NotEnabled / DigitalTwinConsentRequired are an ops problem: INTERNAL, logged, plain copy', async () => {
+    const s = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await seedRows(env, { user: [u('k7', 'Pat')] });
+    const videoKey = await finishedUpload('k7', 'avatar-video');
+    for (const [status, code] of [[400, 'CompanionV2NotEnabled'], [403, 'DigitalTwinConsentRequired']] as const) {
+      s.f.createDigitalTwin.mockRejectedValueOnce(new NapsterError(status, code));
+      const { res, out } = await post(s, 'k7', { kind: 'video', videoKey, ...twin, ...consent });
+      expect([res.status, out.error.code]).toEqual([502, 'INTERNAL']);
+      expect(out.error.message).toBe("We couldn't start your avatar right now. Please try again later.");
+      expect(err.mock.calls.flat().map(String).join(' ')).toContain(code);
+    }
+    err.mockRestore();
+  });
+
+  it('a 4th avatar creation in one calendar month is refused (INVALID, "You can redo your avatar 3 times a month")', async () => {
+    const s = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await seedRows(env, { user: [u('k8', 'Pat')] });
+    // A creation Napster refused does not count.
+    s.f.createCompanion.mockRejectedValueOnce(new Error('napster down'));
+    expect((await post(s, 'k8', { photoKey: makeMediaKey('avatar', 'k8', 'image/jpeg'), voiceId: 'coral', ...consent })).res.status).toBe(502);
+    // Three accepted ones count, even after an approved redo deletes the older rows.
+    const first = await createStock(s, 'k8');
+    await s.request(`/api/avatars/${first}`, { headers: authAs('k8') });
+    await s.request(`/api/avatars/${first}/approve`, json('k8', 'POST'));
+    const second = await createStock(s, 'k8');
+    await s.request(`/api/avatars/${second}`, { headers: authAs('k8') });
+    await s.request(`/api/avatars/${second}/approve`, json('k8', 'POST'));
+    expect(await row(first)).toBeNull();
+    await createStock(s, 'k8');
+    const { res, out } = await post(s, 'k8', { photoKey: makeMediaKey('avatar', 'k8', 'image/jpeg'), voiceId: 'coral', ...consent });
+    expect([res.status, out.error.code, out.error.message]).toEqual([400, 'INVALID', 'You can redo your avatar 3 times a month']);
+    expect(s.f.createCompanion).toHaveBeenCalledTimes(4); // 1 refused by Napster + 3 accepted; the 4th never reaches it
+    err.mockRestore();
+  });
+
+  it('a second avatar replaces the first only after approval; the first\'s Napster agent and companion are deleted then', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k9', 'Pat Doe')], family: [{ id: 'k9.fam', created_at: NOW }], child: [{ id: 'k9.kid', family_id: 'k9.fam', name: 'Mia', timezone: 'UTC' }] });
+    const first = await createStock(s, 'k9');
+    await s.request(`/api/avatars/${first}`, { headers: authAs('k9') });
+    await s.request(`/api/avatars/${first}/approve`, json('k9', 'POST'));
+    const firstRow = (await row(first))!;
+    await env.MEDIA.put(firstRow.photo_key as string, new Uint8Array([1]));
+    await seedRows(env, {
+      comfort_plan: [{ child_id: 'k9.kid', avatar_id: first, parent_title: 'Mama', nicknames: '["bug"]' }],
+      comfort_session: [{ id: 'k9.s1', child_id: 'k9.kid', avatar_id: first, caregiver_user_id: 'k9', started_at: NOW, status: 'closed' }],
+    });
+
+    // The redo: a video twin. The first stays live while the second is made and tested.
+    const videoKey = await finishedUpload('k9', 'avatar-video');
+    const { out } = await post(s, 'k9', { kind: 'video', videoKey, ...twin, ...consent });
+    const second = out.id as string;
+    await s.request(`/api/avatars/${second}`, { headers: authAs('k9') });
+    expect(await row(first)).toMatchObject({ status: 'approved' });
+    expect((await row(second))!.status).toBe('ready');
+    expect(s.f.deleteAgent).not.toHaveBeenCalled();
+    expect(s.f.deleteCompanion).not.toHaveBeenCalled();
+
+    const ok = await s.request(`/api/avatars/${second}/approve`, json('k9', 'POST'));
+    expect(ok.status).toBe(200);
+    expect(await row(first)).toBeNull();
+    expect(s.f.deleteAgent).toHaveBeenCalledWith('agent1');
+    expect(s.f.deleteCompanion).toHaveBeenCalledWith('comp1');
+    expect(s.f.deleteAgent).not.toHaveBeenCalledWith('agent2');
+    expect(await env.MEDIA.get(firstRow.photo_key as string)).toBeNull();
+    // The parent's plan and the call history move to the new avatar.
+    const plan = await env.DB.prepare('SELECT avatar_id, parent_title, nicknames FROM comfort_plan WHERE child_id = ?').bind('k9.kid').all();
+    expect(plan.results).toEqual([{ avatar_id: second, parent_title: 'Mama', nicknames: '["bug"]' }]);
+    expect((await env.DB.prepare('SELECT avatar_id FROM comfort_session WHERE id = ?').bind('k9.s1').first())!.avatar_id).toBe(second);
+    const r = (await row(second))!;
+    expect(r.status).toBe('approved');
+    const week = 7 * 24 * 3_600_000;
+    expect(r.raw_delete_after as number).toBeGreaterThanOrEqual(Date.now() - 5_000 + week - 60_000);
+    expect(r.raw_delete_after as number).toBeLessThanOrEqual(Date.now() + week);
+    const mine = (await (await s.request('/api/avatars/mine', { headers: authAs('k9') })).json()) as { id: string }[];
+    expect(mine.map((a) => a.id)).toEqual([second]);
+  });
+
+  it('a failing Napster delete of the old avatar never blocks approving the new one', async () => {
+    const s = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await seedRows(env, { user: [u('k10', 'Pat')] });
+    const first = await createStock(s, 'k10');
+    await s.request(`/api/avatars/${first}`, { headers: authAs('k10') });
+    await s.request(`/api/avatars/${first}/approve`, json('k10', 'POST'));
+    const second = await createStock(s, 'k10');
+    await s.request(`/api/avatars/${second}`, { headers: authAs('k10') });
+    s.f.deleteAgent.mockRejectedValue(new NapsterError(500, 'HTTP_500'));
+    s.f.deleteCompanion.mockRejectedValue(new NapsterError(400, 'CompanionNotCompleted'));
+    const ok = await s.request(`/api/avatars/${second}/approve`, json('k10', 'POST'));
+    expect(ok.status).toBe(200);
+    expect(await row(first)).toBeNull();
+    expect((await row(second))!.status).toBe('approved');
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('when AVATAR_NEEDS_TRIAL is \'1\' and the family has no trial or subscription, creation returns NO_SUBSCRIPTION', async () => {
+    const s = setup(fake(), { NAPSTER_FLAG_FUNCTION_ID: 'fn1', AVATAR_NEEDS_TRIAL: '1' });
+    await seedRows(env, {
+      user: [u('k11', 'Pat'), u('k11b', 'Pat'), u('k11c', 'Pat')],
+      family: [{ id: 'k11.fam', created_at: NOW }, { id: 'k11b.fam', created_at: NOW }, { id: 'k11c.fam', created_at: NOW }],
+      family_member: [{ family_id: 'k11.fam', user_id: 'k11' }, { family_id: 'k11b.fam', user_id: 'k11b' }, { family_id: 'k11c.fam', user_id: 'k11c' }],
+      family_subscription: [
+        { family_id: 'k11b.fam', status: 'expired', updated_at: NOW },
+        { family_id: 'k11c.fam', status: 'trial', is_trial: 1, updated_at: NOW },
+      ],
+    });
+    for (const user of ['k11', 'k11b']) {
+      const { res, out } = await post(s, user, { photoKey: makeMediaKey('avatar', user, 'image/jpeg'), voiceId: 'coral', ...consent });
+      expect([res.status, out.error?.code], user).toEqual([402, 'NO_SUBSCRIPTION']);
+    }
+    expect(s.f.createCompanion).not.toHaveBeenCalled();
+    const ok = await post(s, 'k11c', { photoKey: makeMediaKey('avatar', 'k11c', 'image/jpeg'), voiceId: 'coral', ...consent });
+    expect(ok.res.status).toBe(200);
+    // Without the flag, no plan is needed.
+    const free = setup();
+    expect((await post(free, 'k11', { photoKey: makeMediaKey('avatar', 'k11', 'image/jpeg'), voiceId: 'coral', ...consent })).res.status).toBe(200);
+  });
+
+  it("a twin's likeness can't be swapped by PATCH photoKey; a stock photo change counts toward the monthly limit", async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k13', 'Pat')] });
+    const videoKey = await finishedUpload('k13', 'avatar-video');
+    const { out } = await post(s, 'k13', { kind: 'video', videoKey, ...twin, ...consent });
+    const res = await s.request(`/api/avatars/${out.id}`, json('k13', 'PATCH', { photoKey: makeMediaKey('avatar', 'k13', 'image/png'), consentName: 'P', consentAccepted: true }));
+    expect(res.status).toBe(400);
+    expect(s.f.createCompanion).not.toHaveBeenCalled();
+    const stock = await createStock(s, 'k13'); // 2nd creation
+    const p1 = await s.request(`/api/avatars/${stock}`, json('k13', 'PATCH', { photoKey: makeMediaKey('avatar', 'k13', 'image/png'), consentName: 'P', consentAccepted: true }));
+    expect(p1.status).toBe(200); // 3rd
+    const p2 = await s.request(`/api/avatars/${stock}`, json('k13', 'PATCH', { photoKey: makeMediaKey('avatar', 'k13', 'image/png'), consentName: 'P', consentAccepted: true }));
+    expect([p2.status, ((await p2.json()) as any).error.message]).toEqual([400, 'You can redo your avatar 3 times a month']);
+  });
+
+  it('a video twin takes hours: still creating after 31 minutes, failed only after 24 hours', async () => {
+    const s = setup(fake({ companion: async () => ({ id: 'twin1', status: 'pending' }) }));
+    await seedRows(env, { user: [u('k14', 'Pat')] });
+    const videoKey = await finishedUpload('k14', 'avatar-video');
+    const { out } = await post(s, 'k14', { kind: 'video', videoKey, ...twin, ...consent });
+    await env.DB.prepare('UPDATE avatar SET created_at=? WHERE id=?').bind(Date.now() - 31 * 60_000, out.id).run();
+    const g1 = await s.request(`/api/avatars/${out.id}`, { headers: authAs('k14') });
+    expect(((await g1.json()) as { status: string }).status).toBe('creating');
+    await env.DB.prepare('UPDATE avatar SET created_at=? WHERE id=?').bind(Date.now() - 25 * 3_600_000, out.id).run();
+    const g2 = await s.request(`/api/avatars/${out.id}`, { headers: authAs('k14') });
+    expect(((await g2.json()) as { status: string }).status).toBe('failed');
+  });
+
+  it('GET /avatars/ethnicities proxies Napster and caches the list', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k12', 'Pat')] });
+    const r1 = await s.request('/api/avatars/ethnicities', { headers: authAs('k12') });
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({ ethnicities: ['asian', 'black', 'south asian', 'white'] });
+    const r2 = await s.request('/api/avatars/ethnicities', { headers: authAs('k12') });
+    expect(await r2.json()).toEqual({ ethnicities: ['asian', 'black', 'south asian', 'white'] });
+    expect(s.f.listEthnicities).toHaveBeenCalledTimes(1);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const s2 = setup();
+    s2.f.listEthnicities.mockRejectedValueOnce(new NapsterError(500, 'HTTP_500'));
+    const bad = await s2.request('/api/avatars/ethnicities', { headers: authAs('k12') });
+    expect(bad.status).toBe(502);
+    err.mockRestore();
   });
 });

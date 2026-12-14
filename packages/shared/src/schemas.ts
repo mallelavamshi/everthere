@@ -146,13 +146,41 @@ export const NannyPasswordBody = z.object({ password: nannyPassword });
 
 export const NannyChildrenBody = z.object({ childIds: nannyChildIds });
 
-export const AvatarCreateBody = z.object({
-  photoKey: z.string().min(1).max(200),
-  voiceId: z.enum(VOICES),
+export const AVATAR_KINDS = ['photo_stock', 'photo_voice', 'video'] as const;
+export type AvatarKind = (typeof AVATAR_KINDS)[number];
+/** What Napster's digital twins take for gender (the app shows "Non-binary" for `nonBinary`). */
+export const TWIN_GENDERS = ['male', 'female', 'nonBinary'] as const;
+export type TwinGender = (typeof TWIN_GENDERS)[number];
+
+const mediaKey = z.string().min(1).max(200);
+const avatarConsent = {
   consentName: z.string().trim().min(1).max(100),
   consentAccepted: z.literal(true),
   parentTitle: z.string().trim().min(1).max(20),
-});
+};
+/** Napster needs these for a twin; `ethnicity` is one of GET /api/avatars/ethnicities. */
+const twinLooks = {
+  gender: z.enum(TWIN_GENDERS),
+  ethnicity: z.string().trim().min(1).max(60),
+};
+
+/**
+ * POST /api/avatars, one shape per kind:
+ * - `photo_stock`: a selfie and a ready-made voice (Napster companion);
+ * - `photo_voice`: a selfie and the parent's own recorded voice (v1 digital twin);
+ * - `video`: a live recording (v2 digital twin; the voice comes from the video). `photoKey` is an optional still
+ *   taken from the recording, shown in the app only and never sent to Napster.
+ * App builds before 2.0 send no `kind`: it defaults to `photo_stock`.
+ */
+export const AvatarCreateBody = z.preprocess(
+  (b) => (typeof b === 'object' && b !== null && !Array.isArray(b) && (b as { kind?: unknown }).kind === undefined ? { ...b, kind: 'photo_stock' } : b),
+  z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('photo_stock'), photoKey: mediaKey, voiceId: z.enum(VOICES), ...avatarConsent }),
+    z.object({ kind: z.literal('photo_voice'), photoKey: mediaKey, voiceKey: mediaKey, ...twinLooks, ...avatarConsent }),
+    z.object({ kind: z.literal('video'), videoKey: mediaKey, photoKey: mediaKey.optional(), ...twinLooks, ...avatarConsent }),
+  ]),
+);
+export type AvatarCreateBody = z.infer<typeof AvatarCreateBody>;
 
 export const AvatarPatchBody = z
   .object({

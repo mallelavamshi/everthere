@@ -128,8 +128,15 @@ export async function eraseAccount(env: Env, userId: string, deps: EraseAccountD
   }
 
   // 2. Avatars, and the sessions that used them (in a shared family, the other parent's children keep the rest).
-  const avatars = await all<{ id: string; napster_agent_id: string | null; napster_companion_id: string | null; photo_key: string | null }>(
-    'SELECT id, napster_agent_id, napster_companion_id, photo_key FROM avatar WHERE user_id = ?',
+  const avatars = await all<{
+    id: string;
+    napster_agent_id: string | null;
+    napster_companion_id: string | null;
+    photo_key: string | null;
+    source_video_key: string | null;
+    source_voice_key: string | null;
+  }>(
+    'SELECT id, napster_agent_id, napster_companion_id, photo_key, source_video_key, source_voice_key FROM avatar WHERE user_id = ?',
     userId,
   );
   if (avatars.length) {
@@ -161,7 +168,8 @@ export async function eraseAccount(env: Env, userId: string, deps: EraseAccountD
       P(`DELETE FROM comfort_plan WHERE avatar_id IN (${marks})`),
       P(`DELETE FROM avatar WHERE id IN (${marks})`),
     ]);
-    for (const a of avatars) await deleteObject(env.MEDIA, a.photo_key);
+    // Raw recordings go with the avatar (spec 7.2), not 7 days later.
+    for (const a of avatars) for (const k of [a.photo_key, a.source_video_key, a.source_voice_key]) await deleteObject(env.MEDIA, k);
   }
 
   // 3. Daycares.

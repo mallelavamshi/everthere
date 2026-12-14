@@ -38,7 +38,7 @@ const me = (isDemo = false): MeResponse => ({
   roles: { parent: true, adminOrgs: [], teacherOrgs: [], homeCaregiverFamilies: [] },
 });
 const avatar = (over: Partial<AvatarView> = {}): AvatarView => ({
-  id: 'av1', status: 'approved', voiceId: 'coral', photoKey: 'k', photoUrl: 'https://m/1.jpg', parentTitle: 'Mom',
+  id: 'av1', kind: 'photo_stock', status: 'approved', voiceId: 'coral', photoKey: 'k', photoUrl: 'https://m/1.jpg', parentTitle: 'Mom',
   consentName: 'Sarah Lee', consentAt: 1, approvedAt: 2, createdAt: 1, hasAgent: true, ...over,
 });
 const mia = { id: 'c1', name: 'Mia', photoKey: null, familyId: 'f', birthday: '2022-01-01', timezone: 'America/New_York' };

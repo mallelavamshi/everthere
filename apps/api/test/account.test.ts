@@ -63,6 +63,17 @@ describe('DELETE /api/me (account deletion)', () => {
     }
   });
 
+  it("deleting the account deletes the avatar's raw video and voice files at once (Task 14)", async () => {
+    const { e, del } = setup();
+    await seedFamily(e, 'del9');
+    const video = 'avatar-video/del9/AAAAAAAAAAAAAAAAAAAAA.mp4';
+    const voice = 'avatar-voice/del9/BBBBBBBBBBBBBBBBBBBBB.m4a';
+    await e.DB.prepare('UPDATE avatar SET source_video_key = ?, source_voice_key = ? WHERE id = ?').bind(video, voice, 'del9.av').run();
+    for (const k of [video, voice, 'avatar/del9/a.jpg']) await e.MEDIA.put(k, new Uint8Array([1]));
+    expect((await del('del9')).status).toBe(200);
+    for (const k of [video, voice, 'avatar/del9/a.jpg']) expect(await e.MEDIA.get(k), k).toBeNull();
+  });
+
   it('a shared family: the other parent keeps the child; only the leaver, their avatar and its sessions go', async () => {
     const { e, del, count } = setup();
     await seedFamily(e, 'del2', { coParent: 'del2b' });
