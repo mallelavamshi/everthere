@@ -46,6 +46,7 @@ export const qk = {
   avatar: () => [u(), 'avatars', 'mine'] as const,
   plan: (childId: string, avatarId: string) => [u(), 'plan', childId, avatarId] as const,
   profile: (childId: string) => [u(), 'profile', childId] as const,
+  rules: (childId: string) => [u(), 'rules', childId] as const,
   sessions: (childId: string) => [u(), 'sessions', childId] as const,
   session: (id: string) => [u(), 'session', id] as const,
   alerts: (unreadOnly: boolean) => [u(), 'alerts', unreadOnly] as const,

@@ -12,8 +12,8 @@ export function FullScreen({ children }: { children: ReactNode }) {
   );
 }
 
-export function LiveError({ code, mode, childName, parentTitle, onRetry, onBack }: { code?: string; mode: 'test' | 'child'; childName?: string; parentTitle: string; onRetry: () => void; onBack: () => void }) {
-  const v = errorView(code, { mode, childName, parentTitle, platform: appPlatform() });
+export function LiveError({ code, message, mode, childName, parentTitle, onRetry, onBack }: { code?: string; message?: string; mode: 'test' | 'child'; childName?: string; parentTitle: string; onRetry: () => void; onBack: () => void }) {
+  const v = errorView(code, { mode, childName, parentTitle, platform: appPlatform(), message });
   return (
     <div className="flex flex-col items-center">
       <EmptyState asset={v.asset} title={v.title} body={v.body} action={v.retry ? { label: 'Try again', onClick: onRetry } : undefined} />

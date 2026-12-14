@@ -52,7 +52,7 @@ function AvatarPills({ avatars, coParents }: { avatars: AvatarView[]; coParents:
   );
 }
 
-function ChildCard({ child, avatars, onEdit, onPlan, onAbout }: { child: ChildView; avatars: AvatarView[]; onEdit?: () => void; onPlan?: () => void; onAbout?: () => void }) {
+function ChildCard({ child, avatars, onEdit, onPlan, onAbout, onRules }: { child: ChildView; avatars: AvatarView[]; onEdit?: () => void; onPlan?: () => void; onAbout?: () => void; onRules?: () => void }) {
   const age = child.birthday ? ageLabel(child.birthday) : null;
   return (
     <Card tone="white" lift={false} className="!p-4">
@@ -91,6 +91,19 @@ function ChildCard({ child, avatars, onEdit, onPlan, onAbout }: { child: ChildVi
         >
           <span>
             <span aria-hidden="true">💛 </span>{child.name} & me
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+      ) : null}
+      {onRules ? (
+        <button
+          type="button"
+          aria-label={`Rules for ${child.name}`}
+          onClick={onRules}
+          className="mt-3 flex min-h-[44px] w-full items-center justify-between rounded-full border-2 border-ink bg-cream px-4 text-[15px] font-semibold active:bg-sun/40"
+        >
+          <span>
+            <span aria-hidden="true">🔒 </span>Rules for {child.name}
           </span>
           <span aria-hidden="true">›</span>
         </button>
@@ -195,6 +208,7 @@ export function ParentHome({ now }: { now?: Date } = {}) {
                   avatars={mine}
                   onEdit={demo ? undefined : () => navigate(`/parent/children/${c.id}`)}
                   onAbout={() => navigate(`/parent/children/${c.id}/about`)}
+                  onRules={() => navigate(`/parent/children/${c.id}/rules`)}
                   onPlan={best ? () => navigate(`/parent/children/${c.id}/plan/${best.id}`) : undefined}
                 />
               </fm.div>

@@ -88,7 +88,7 @@ export function LiveSession(props: LiveSessionProps) {
         ? (api('/sessions', { method: 'POST', json: { childId, avatarId, reason } }) as Promise<StartResult>)
         : (api(`/avatars/${encodeURIComponent(avatarId)}/test-session`, { method: 'POST' }) as Promise<StartResult>));
 
-  const s = useNapsterSession({ start: () => startRef.current(), sdk: props.sdk, request: props.request, limits: props.limits, micCheck: props.micCheck });
+  const s = useNapsterSession({ start: () => startRef.current(), sdk: props.sdk, request: props.request, limits: props.limits, micCheck: props.micCheck, childName });
   const { state, ctx } = s;
   const song = s.song ?? (songTitle ? { title: songTitle, lyrics: songLyrics } : undefined);
   const [sheet, setSheet] = useState<'volume' | 'flag' | 'story' | null>(null);
@@ -337,7 +337,7 @@ export function LiveSession(props: LiveSessionProps) {
 
       {state === 'failed' ? (
         <FullScreen>
-          <LiveError code={ctx.error} mode={mode} childName={childName} parentTitle={parentTitle} onRetry={s.begin} onBack={() => finish(undefined)} />
+          <LiveError code={ctx.error} message={s.failMessage} mode={mode} childName={childName} parentTitle={parentTitle} onRetry={s.begin} onBack={() => finish(undefined)} />
         </FullScreen>
       ) : null}
 

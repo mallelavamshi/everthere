@@ -1,6 +1,6 @@
-/** The safety rules every avatar always follows. Shown on the plan so parents know they are on, and cannot be edited. */
-export const LOCKED_RULES = ['Never promises pickup times', 'No secrets', 'Never scolds', 'No medical advice'] as const;
+import { PLATFORM_RULES } from '@everthere/shared';
 
+/** The safety rules every avatar always follows (the same list the avatar is given). Read-only: nothing here can be changed. */
 export function LockedRules() {
   return (
     <section aria-label="Always-on safety rules" className="rounded-card bg-lilac p-4">
@@ -10,17 +10,18 @@ export function LockedRules() {
         </span>
         Always on
       </h3>
-      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[14px] leading-snug">
-        {LOCKED_RULES.map((r) => (
-          <li key={r} className="flex items-center gap-1.5">
+      <ul className="mt-2 flex flex-col gap-1.5 text-[14px] leading-snug">
+        {PLATFORM_RULES.map((r) => (
+          <li key={r.short} className="flex items-start gap-1.5">
             <span aria-hidden="true" className="text-mintInk">
               ✓
             </span>
-            <span>{r}</span>
+            <span>{r.plain}</span>
           </li>
         ))}
       </ul>
       <p className="mt-2 text-[13px] leading-snug text-mutedText">These stay on for every call, whatever you add above.</p>
+      <p className="mt-1 text-[13px] font-semibold leading-snug">Anything worrying is flagged to you after each call</p>
     </section>
   );
 }

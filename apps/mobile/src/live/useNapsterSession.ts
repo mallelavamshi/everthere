@@ -13,6 +13,8 @@ import { initialMachine, sessionMachine, type EndReason, type Machine, type Sess
 export interface StartResult {
   sessionId: string;
   token: string;
+  /** How long the parent's rules allow this call to run (POST /api/sessions). Absent for test calls. */
+  maxCallMs?: number;
 }
 
 export type LiveRequest = (path: string, init?: ApiInit) => Promise<unknown>;
@@ -26,6 +28,8 @@ export interface UseNapsterSessionOptions {
   sdk?: LiveSdk;
   /** Defaults to the EverThere API client. */
   request?: LiveRequest;
+  /** Who the goodbye message names. */
+  childName?: string;
   /** Defaults to LIMITS.sessionWarnMs / sessionMaxMs. DEV previews shorten them. */
   limits?: { warnMs: number; maxMs: number };
   /** Settles the mic permission before connecting (task 26c round 2). Defaults to preflightMic. */
@@ -40,6 +44,8 @@ export const FLAG_OUTPUT_DEADLINE_MS = 3_500;
 /** Still connecting after this long (and not waiting on the mic prompt): give up with a friendly network-style error. */
 export const CONNECT_TIMEOUT_MS = 45_000;
 export const CONTEXT_RETRY_MS = 1_000;
+/** The avatar is asked to say goodbye this long before the call is cut. */
+export const GOODBYE_LEAD_MS = 60_000;
 
 /** One begin(): its SDK instance, its server session and everything that must happen at most once for it. */
 interface Attempt {
@@ -55,6 +61,8 @@ interface Attempt {
   failed: boolean;
   flagCalls: Set<string>;
   contextSent: boolean;
+  /** The goodbye system message went out (at most once per call). */
+  goodbyeSent: boolean;
   /** `durationS` from POST /end: the server's own length of the call (P-7). */
   serverDurationS?: number;
 }
@@ -108,6 +116,10 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
   const [stories, setStories] = useState<StoryItem[]>([]);
   /** The mic pre-flight is running (Android's system dialog may be up): no connect timeout, no backgrounding. */
   const [micPending, setMicPendingState] = useState(false);
+  /** The call's length from the start response (the parent's rule); undefined until a call starts, or for test calls. */
+  /** The server's own words for a refused start (quiet hours, daily limit), which name the child. */
+  const [failMessage, setFailMessage] = useState<string | undefined>(undefined);
+  const [maxCallMs, setMaxCallMs] = useState<number | undefined>(undefined);
   const micPendingRef = useRef(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -184,9 +196,10 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
     return bounded(a.teardownP);
   };
 
-  const failWith = (a: Attempt, code: string) => {
+  const failWith = (a: Attempt, code: string, message?: string) => {
     if (over(a)) return;
     a.failed = true;
+    setFailMessage(message);
     send({ type: 'ERROR', code });
     void teardownSdk(a);
     if (a.sessionId) void endOnServer(a, a.sessionId);
@@ -225,7 +238,7 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
       res = await optsRef.current.start();
       liveMark('session created');
     } catch (e) {
-      failWith(a, codeOf(e));
+      failWith(a, codeOf(e), e instanceof ApiError ? e.message : undefined);
       throw e;
     }
     if (over(a) || machineRef.current.state !== 'connecting') {
@@ -234,6 +247,7 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
       throw new Error('live: session attempt ended while starting');
     }
     a.sessionId = res.sessionId;
+    setMaxCallMs(typeof res.maxCallMs === 'number' && res.maxCallMs > 0 ? res.maxCallMs : undefined);
     send({ type: 'SESSION', sessionId: res.sessionId });
     return res.token;
   };
@@ -363,6 +377,7 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
       failed: false,
       flagCalls: new Set(),
       contextSent: false,
+      goodbyeSent: false,
     };
     att.current = a;
     // The mic is settled before anything connects (task 26c round 2): no session is created and the connect
@@ -460,19 +475,31 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
 
   // Timers: the 8-minute notice and the 10-minute cap, counted from the moment the avatar is ready.
   const { state, ctx } = machine;
-  const warnMs = opts.limits?.warnMs ?? LIMITS.sessionWarnMs;
-  const maxMs = opts.limits?.maxMs ?? LIMITS.sessionMaxMs;
+  const maxMs = maxCallMs ?? opts.limits?.maxMs ?? LIMITS.sessionMaxMs;
+  // The notice keeps its lead time before the end (2 minutes by default), so a shorter call still gets one.
+  const baseWarnMs = opts.limits?.warnMs ?? LIMITS.sessionWarnMs;
+  const warnMs = maxCallMs === undefined ? baseWarnMs : Math.max(0, Math.min(baseWarnMs, maxMs - (LIMITS.sessionMaxMs - LIMITS.sessionWarnMs)));
+  const childName = opts.childName;
   useEffect(() => {
     if (state !== 'live' || ctx.startedAt === undefined) return;
     const elapsed = Date.now() - ctx.startedAt;
     const warn = ctx.warnShown ? null : setTimeout(() => send({ type: 'WARN_TIME' }), Math.max(0, warnMs - elapsed));
+    // One minute before the end, the avatar is asked to wind down with a warm goodbye (once per call).
+    const bye = setTimeout(() => {
+      const a = att.current;
+      if (!a || a.goodbyeSent || over(a) || machineRef.current.state !== 'live') return;
+      a.goodbyeSent = true;
+      const who = childName?.trim() || 'your little one';
+      command(a, { type: 'send_message', data: { role: 'system', trigger_response: true, text: `It's almost time to say goodbye. Help ${who} say a warm goodbye now.` } });
+    }, Math.max(0, maxMs - GOODBYE_LEAD_MS - elapsed));
     const cap = setTimeout(() => void endRef.current('max'), Math.max(0, maxMs - elapsed));
     return () => {
       if (warn) clearTimeout(warn);
+      clearTimeout(bye);
       clearTimeout(cap);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, ctx.startedAt, ctx.warnShown, warnMs, maxMs]);
+  }, [state, ctx.startedAt, ctx.warnShown, warnMs, maxMs, childName]);
 
   // Connecting watchdog. Paused while the OS mic prompt is up: during our pre-flight (task 26c round 2) and if the
   // SDK itself still reports a pending prompt (it gives that its own 30 s). It starts afresh once the mic is settled.
@@ -528,6 +555,7 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
     state,
     ctx,
     sdkStatus,
+    failMessage,
     micPending,
     containerRef: containerRef as RefObject<HTMLDivElement | null>,
     begin,

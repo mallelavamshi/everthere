@@ -132,7 +132,7 @@ describe('ComfortPlan', () => {
       expect(screen.getAllByText(name).length).toBeGreaterThan(0);
     }
     expect(screen.getByText(/Always on/)).toBeInTheDocument();
-    for (const rule of [/pickup times/i, /no secrets/i, /never scolds/i, /medical advice/i]) expect(screen.getByText(rule)).toBeInTheDocument();
+    for (const rule of [/pick them up/i, /keep a secret/i, /never scolds/i, /medical advice/i]) expect(screen.getByText(rule)).toBeInTheDocument();
   });
 
   it('Save is disabled while the form is clean and enables on the first change', async () => {

@@ -210,6 +210,17 @@ describe('<LiveSession>', () => {
     expect(sdk.init).toHaveBeenCalledTimes(2);
   });
 
+  it("QUIET_HOURS and DAILY_LIMIT show the server's own words, without Try again", async () => {
+    const start = vi.fn(async () => { throw new ApiError('QUIET_HOURS', "It's quiet hours for Mia right now.", 409); });
+    const { h } = await mount({ start });
+    await act(async () => {
+      await h.getToken!().catch(() => {});
+    });
+    expect(screen.getByText("It's quiet hours for Mia right now.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument();
+  });
+
   it('SESSION_ACTIVE names the child and offers Go back', async () => {
     const start = vi.fn(async () => { throw new ApiError('SESSION_ACTIVE', 'x', 409); });
     const { h, onDone } = await mount({ start });

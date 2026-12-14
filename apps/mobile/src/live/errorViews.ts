@@ -7,6 +7,8 @@ export interface ErrorViewInput {
   parentTitle?: string;
   /** Where the app runs: permission help points at the browser, iOS Settings or Android app settings (the default). */
   platform?: AppPlatform;
+  /** The server's own message for the failure, used where it names the child (quiet hours, daily limit). */
+  message?: string;
 }
 
 export interface ErrorView {
@@ -51,6 +53,20 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
             body: 'Only one comfort call can run at a time. Check the other tablet or phone, then try again.',
             retry: false,
           };
+    case 'QUIET_HOURS':
+      return {
+        asset: 'empty.resting',
+        title: 'Calls are resting for now',
+        body: who.message?.trim() || `It's quiet hours for ${child === 'This little one' ? 'your little one' : child} right now.`,
+        retry: false,
+      };
+    case 'DAILY_LIMIT':
+      return {
+        asset: 'empty.resting',
+        title: 'That is all the calls for today',
+        body: who.message?.trim() || `${child === 'This little one' ? 'Your little one' : child} has had all the calls set for today.`,
+        retry: false,
+      };
     case 'NETWORK':
       return {
         asset: 'empty.offline',
