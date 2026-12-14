@@ -105,6 +105,9 @@ importers:
       '@reduxjs/toolkit':
         specifier: ^2.15.0
         version: 2.15.0(@types/react@19.3.0)(react@19.3.1)
+      '@revenuecat/purchases-capacitor':
+        specifier: ^15.2.0
+        version: 15.2.0(@capacitor/core@8.6.2)
       '@tanstack/react-query':
         specifier: ^5.108.0
         version: 5.108.0(@types/react@19.3.0)(react@19.3.1)
@@ -1832,6 +1835,14 @@ packages:
   '@remix-run/router@1.23.4':
     resolution: {integrity: sha512-q7j5geK7xs3UJSdm9/iytUNclBnLmYx1EnSeCFXHPeutdqgIMeFeHtUZgS3EhlKxdBEAu8OwtJCwmLrEzpSs7Q==}
     engines: {node: '>=14.0.0'}
+
+  '@revenuecat/purchases-capacitor@15.2.0':
+    resolution: {integrity: sha512-dX8WEbqPToxdHwsd4rBDokIg7w2odC9jXirdCCgRvtk8oVr19W1Iub+QCeDfrbcvpVfHoAGRJrl6TiZbjcGpNQ==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
+
+  '@revenuecat/purchases-typescript-internal-esm@21.7.0':
+    resolution: {integrity: sha512-1FSefT7akQa1rn1RgWPVo3tW/YPHklzb3zoWS8L2ijm22hNBlVJPdzrnI23d2NIBNz49ELUFR+aRy0w3wwGadw==}
 
   '@rolldown/pluginutils@1.0.0-rc.3':
     resolution: {integrity: sha512-eybk3TjzzzV97Dlj5c+XrBFW57eTNhzod66y9HrBlzJ6NsCrWCp/2kaPS3K9wJmurBC0Tdw4yPjXKZqlznim3Q==}
@@ -4972,6 +4983,13 @@ snapshots:
       react: 19.3.1
 
   '@remix-run/router@1.23.4': {}
+
+  '@revenuecat/purchases-capacitor@15.2.0(@capacitor/core@8.6.2)':
+    dependencies:
+      '@capacitor/core': 8.6.2
+      '@revenuecat/purchases-typescript-internal-esm': 21.7.0
+
+  '@revenuecat/purchases-typescript-internal-esm@21.7.0': {}
 
   '@rolldown/pluginutils@1.0.0-rc.3': {}
 

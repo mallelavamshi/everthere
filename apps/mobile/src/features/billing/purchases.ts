@@ -1,0 +1,103 @@
+import { Purchases, PRODUCT_CATEGORY, type PurchasesPackage, type PurchasesStoreProduct } from '@revenuecat/purchases-capacitor';
+
+/**
+ * The only file that imports the store SDK, so tests mock this one module.
+ * The store customer id is always the family id: the server learns about purchases by webhook, keyed on it.
+ */
+
+export type PlanKind = 'monthly' | 'yearly';
+export interface PlanOption {
+  /** Pass to buy(). */
+  id: string;
+  kind: PlanKind;
+  /** The store's own formatted price, e.g. "$24.99". */
+  price: string;
+}
+export interface Offerings {
+  monthly?: PlanOption;
+  yearly?: PlanOption;
+}
+
+/** Thrown when the store key is missing or the store can't be reached; the screens show "Plans aren't available yet". */
+export class BillingUnavailableError extends Error {
+  constructor(message = 'Billing is not available') {
+    super(message);
+    this.name = 'BillingUnavailableError';
+  }
+}
+
+export const MINUTES_PRODUCT_ID = 'minutes_60';
+
+let configuredFor: string | null = null;
+const packages = new Map<string, PurchasesPackage>();
+let minutesProduct: PurchasesStoreProduct | null = null;
+
+const apiKey = () => (import.meta.env.VITE_REVENUECAT_ANDROID_KEY ?? '').trim();
+
+export const billingConfigured = () => apiKey().length > 0;
+
+/** Sets up the store for this family. Safe to call again; switching family logs the new one in. */
+export async function configure(familyId: string): Promise<void> {
+  const key = apiKey();
+  if (!key) throw new BillingUnavailableError('No store key');
+  if (configuredFor === familyId) return;
+  try {
+    if (configuredFor === null) await Purchases.configure({ apiKey: key, appUserID: familyId });
+    else await Purchases.logIn({ appUserID: familyId });
+    configuredFor = familyId;
+  } catch (err) {
+    throw new BillingUnavailableError(err instanceof Error ? err.message : undefined);
+  }
+}
+
+export async function offerings(): Promise<Offerings> {
+  try {
+    const all = await Purchases.getOfferings();
+    const list = all.current?.availablePackages ?? [];
+    const out: Offerings = {};
+    for (const p of list) {
+      const kind: PlanKind | null = p.packageType === 'MONTHLY' ? 'monthly' : p.packageType === 'ANNUAL' ? 'yearly' : null;
+      if (!kind) continue;
+      packages.set(p.identifier, p);
+      out[kind] = { id: p.identifier, kind, price: p.product.priceString };
+    }
+    return out;
+  } catch (err) {
+    throw new BillingUnavailableError(err instanceof Error ? err.message : undefined);
+  }
+}
+
+function cancelled(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { userCancelled?: boolean }).userCancelled === true;
+}
+
+/** Runs a purchase; resolves false when the person backed out of the store sheet, true once bought. */
+async function purchase(run: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await run();
+    return true;
+  } catch (err) {
+    if (cancelled(err)) return false;
+    throw err;
+  }
+}
+
+export async function buy(packageId: string): Promise<boolean> {
+  const aPackage = packages.get(packageId);
+  if (!aPackage) throw new BillingUnavailableError('Unknown plan');
+  return purchase(() => Purchases.purchasePackage({ aPackage }));
+}
+
+export async function buyMinutes(): Promise<boolean> {
+  if (!minutesProduct) {
+    const { products } = await Purchases.getProducts({ productIdentifiers: [MINUTES_PRODUCT_ID], type: PRODUCT_CATEGORY.NON_SUBSCRIPTION });
+    minutesProduct = products[0] ?? null;
+  }
+  const product = minutesProduct;
+  if (!product) throw new BillingUnavailableError('Minutes pack not found');
+  return purchase(() => Purchases.purchaseStoreProduct({ product }));
+}
+
+export async function restore(): Promise<void> {
+  await Purchases.restorePurchases();
+}

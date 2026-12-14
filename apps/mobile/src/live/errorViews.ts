@@ -9,6 +9,8 @@ export interface ErrorViewInput {
   platform?: AppPlatform;
   /** The server's own message for the failure, used where it names the child (quiet hours, daily limit). */
   message?: string;
+  /** Who is looking: a parent can fix a plan problem, a nanny can only ask. Defaults to parent for test calls, else nanny. */
+  audience?: 'parent' | 'nanny';
 }
 
 export interface ErrorView {
@@ -103,6 +105,26 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
             body: `Something in the setup for ${who.parentTitle?.trim() || 'the avatar'} needs a quick look. Try again in a moment, or ask a parent to check the app 💛`,
             retry: true,
           };
+    case 'NO_SUBSCRIPTION':
+    case 'OUT_OF_MINUTES': {
+      const noPlan = code === 'NO_SUBSCRIPTION';
+      const parent = (who.audience ?? (who.mode === 'test' ? 'parent' : 'nanny')) === 'parent';
+      const owner = who.childName?.trim() ? `${who.childName.trim()}'s` : "the child's";
+      if (!parent) {
+        return {
+          asset: 'empty.resting',
+          title: noPlan ? `Ask ${owner} parent to start the plan` : `Ask ${owner} parent to add minutes`,
+          body: noPlan ? 'Comfort calls need an EverThere plan. Once a parent starts it, calls can begin right away 💛' : "This month's call minutes are all used. A parent can add more in the app 💛",
+          retry: false,
+        };
+      }
+      return {
+        asset: 'empty.resting',
+        title: noPlan ? 'Start your plan to make calls' : 'Out of call minutes',
+        body: noPlan ? 'EverThere Family keeps comfort calls going. You can start with a 7-day free trial 💛' : 'Add 60 more minutes to keep comfort calls going 💛',
+        retry: false,
+      };
+    }
     case 'NO_CREDITS':
       return {
         asset: 'empty.resting',

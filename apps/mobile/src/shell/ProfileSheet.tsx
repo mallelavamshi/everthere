@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useClerk } from '@clerk/react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { MeResponse } from '@everthere/shared';
+import { useNavigate } from 'react-router-dom';
+import { billingEnabled } from '../features/billing/billingApi';
 import { Avatar, Badge, Button, Segmented, Sheet, toast } from '../ui';
 import { availableRoles, type Role } from '../lib/role';
 import { signOutAndClear } from '../lib/session';
@@ -19,6 +21,23 @@ export interface ProfileSheetProps {
   /** This device's validated tablet registration (SessionProvider). */
   device?: DeviceRegistration | null;
   onSwitchRole: (role: Role) => void;
+}
+
+function PlanEntry({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant="white"
+      fullWidth
+      className="mb-3"
+      onClick={() => {
+        onClose();
+        navigate('/parent/plan');
+      }}
+    >
+      Plan
+    </Button>
+  );
 }
 
 export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole }: ProfileSheetProps) {
@@ -78,6 +97,8 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
           />
         </div>
       ) : null}
+
+      {billingEnabled() && me.roles.parent && !me.user.isDemo ? <PlanEntry onClose={onClose} /> : null}
 
       <Button variant="white" fullWidth loading={busy} onClick={doSignOut}>
         Sign out

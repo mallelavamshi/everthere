@@ -8,6 +8,9 @@ import { AvatarSetup } from '../avatar/AvatarSetup';
 import { Creating } from '../avatar/Creating';
 import { MyAvatar } from '../avatar/MyAvatar';
 import { TestAndApprove } from '../avatar/TestAndApprove';
+import { billingEnabled } from '../billing/billingApi';
+import { Paywall } from '../billing/Paywall';
+import { UsageScreen } from '../billing/UsageScreen';
 import { CaregiversTab } from '../caregivers/CaregiversTab';
 import { AboutChild } from '../plan/AboutChild';
 import { ComfortPlan } from '../plan/ComfortPlan';
@@ -65,6 +68,8 @@ export function ParentRoutes() {
       <Route path="sessions/:id" element={<SessionDetail />} />
       <Route path="alerts" element={<AlertsScreen />} />
       <Route path="caregivers" element={<CaregiversTab />} />
+      {billingEnabled() ? <Route path="plan" element={<UsageScreen />} /> : null}
+      {billingEnabled() ? <Route path="paywall" element={<Paywall />} /> : null}
       <Route path="children/new" element={<ChildForm />} />
       <Route path="children/:childId/plan/:avatarId" element={<ComfortPlan />} />
       <Route path="children/:childId/about" element={<AboutChild />} />

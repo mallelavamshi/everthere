@@ -6,6 +6,10 @@ interface ImportMetaEnv {
   readonly VITE_API_BASE?: string;
   /** '0' hides "Try the demo" (production build); unset: shown. */
   readonly VITE_DEMO_ENABLED?: string;
+  /** '1' shows the Plan screens (paywall, usage, minute packs). Unset: hidden (hackathon build has no billing). */
+  readonly VITE_BILLING_ENABLED?: string;
+  /** The store SDK's public Android key. Never committed. */
+  readonly VITE_REVENUECAT_ANDROID_KEY?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;
