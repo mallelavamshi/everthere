@@ -323,8 +323,8 @@ describe('avatars', () => {
       expect(sess!.max_call_ms).toBe(120_000);
     }
     const fourth = await s.request(`/api/avatars/${id}/test-session`, json('tc1', 'POST'));
-    expect(fourth.status).toBe(400);
-    expect(((await fourth.json()) as { error: { message: string } }).error.message).toBe("You've used the 3 test calls for this avatar");
+    expect(fourth.status).toBe(409);
+    expect(((await fourth.json()) as { error: { message: string } }).error.message).toBe("You've used your 3 test calls for this avatar. You can approve it now.");
     expect(s.f.createConnection).toHaveBeenCalledTimes(3);
     const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM comfort_session WHERE avatar_id=? AND kind='test'").bind(id).first<{ n: number }>();
     expect(c!.n).toBe(3);
@@ -815,5 +815,84 @@ describe('avatar kinds (Task 14)', () => {
     const bad = await s2.request('/api/avatars/ethnicities', { headers: authAs('k12') });
     expect(bad.status).toBe(502);
     err.mockRestore();
+  });
+});
+
+// ---- Fix wave (final review I1, I2, I3) --------------------------------------------------------------------------
+
+describe('test calls and edits (final review)', () => {
+  const billingOn = { NAPSTER_FLAG_FUNCTION_ID: 'fn1', BILLING_ENABLED: '1' } as Partial<Env>;
+  const testCall = (s: ReturnType<typeof setup>, user: string, id: string) => s.request(`/api/avatars/${id}/test-session`, json(user, 'POST'));
+
+  it('I1: with billing on, the test-session answer tells the app the 2-minute limit; off, it carries none', async () => {
+    const s = setup(fake(), billingOn);
+    await seedRows(env, { user: [u('fw1', 'P')] });
+    const id = await ready(s, 'fw1');
+    const out = (await (await testCall(s, 'fw1', id)).json()) as { maxCallMs?: number };
+    expect(out.maxCallMs).toBe(120_000);
+    const off = setup();
+    await seedRows(env, { user: [u('fw1b', 'P')] });
+    const id2 = await ready(off, 'fw1b');
+    const out2 = (await (await testCall(off, 'fw1b', id2)).json()) as Record<string, unknown>;
+    expect(out2).not.toHaveProperty('maxCallMs');
+  });
+
+  it('I2: the 4th test call is refused with its own code and honest copy', async () => {
+    const s = setup(fake(), billingOn);
+    await seedRows(env, { user: [u('fw2', 'P')] });
+    const id = await ready(s, 'fw2');
+    for (let i = 0; i < 3; i++) expect((await testCall(s, 'fw2', id)).status).toBe(200);
+    const fourth = await testCall(s, 'fw2', id);
+    const out = (await fourth.json()) as { error: { code: string; message: string } };
+    expect(fourth.status).toBe(409);
+    expect(out.error).toEqual({ code: 'TEST_CALLS_USED', message: "You've used your 3 test calls for this avatar. You can approve it now." });
+  });
+
+  it('I2: a new avatar (redo) gets its own 3 test calls', async () => {
+    const s = setup(fake(), billingOn);
+    await seedRows(env, { user: [u('fw3', 'P')] });
+    const first = await ready(s, 'fw3');
+    for (let i = 0; i < 3; i++) await testCall(s, 'fw3', first);
+    expect((await testCall(s, 'fw3', first)).status).toBe(409);
+    const second = await ready(s, 'fw3');
+    for (let i = 0; i < 3; i++) expect((await testCall(s, 'fw3', second)).status).toBe(200);
+  });
+
+  it('I2: a new photo (a new build, counted toward the monthly limit) gets fresh test calls; a voice change does not', async () => {
+    const s = setup(fake(), billingOn);
+    await seedRows(env, { user: [u('fw4', 'P')] });
+    const id = await ready(s, 'fw4');
+    for (let i = 0; i < 3; i++) await testCall(s, 'fw4', id);
+    // Same row, new voice: still the same build, so the 3 calls stay used.
+    await s.request(`/api/avatars/${id}`, json('fw4', 'PATCH', { voiceId: 'sage' }));
+    expect((await testCall(s, 'fw4', id)).status).toBe(409);
+    // Make the earlier calls clearly older than the rebuild, then change the photo.
+    await env.DB.prepare('UPDATE comfort_session SET started_at = started_at - 10000 WHERE avatar_id = ?').bind(id).run();
+    const nk = makeMediaKey('avatar', 'fw4', 'image/png');
+    expect((await s.request(`/api/avatars/${id}`, json('fw4', 'PATCH', { photoKey: nk, consentName: 'Pat Doe', consentAccepted: true }))).status).toBe(200);
+    await s.request(`/api/avatars/${id}`, { headers: authAs('fw4') }); // agent made again -> ready
+    for (let i = 0; i < 3; i++) expect((await testCall(s, 'fw4', id)).status).toBe(200);
+    expect((await testCall(s, 'fw4', id)).status).toBe(409);
+  });
+
+  it('I3: a twin keeps its own voice: a voiceId PATCH is refused and Napster is never patched', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('fw5', 'Pat Doe')] });
+    const videoKey = await finishedUpload('fw5', 'avatar-video');
+    const { out } = await post(s, 'fw5', { kind: 'video', videoKey, ...twin, ...consent });
+    await s.request(`/api/avatars/${out.id}`, { headers: authAs('fw5') });
+    await s.request(`/api/avatars/${out.id}/approve`, json('fw5', 'POST'));
+    const res = await s.request(`/api/avatars/${out.id}`, json('fw5', 'PATCH', { voiceId: 'sage' }));
+    const b = (await res.json()) as { error: { code: string; message: string } };
+    expect([res.status, b.error.code]).toEqual([400, 'INVALID']);
+    expect(b.error.message).toBe('To change this avatar, make a new one');
+    expect(s.f.patchAgent).not.toHaveBeenCalled();
+    expect(await row(out.id)).toMatchObject({ status: 'approved', voice_id: 'custom:twin1' });
+
+    const voiceKey = await finishedUpload('fw5', 'avatar-voice');
+    const pv = await post(s, 'fw5', { kind: 'photo_voice', photoKey: makeMediaKey('avatar', 'fw5', 'image/jpeg'), voiceKey, ...twin, ...consent });
+    const res2 = await s.request(`/api/avatars/${pv.out.id}`, json('fw5', 'PATCH', { voiceId: 'sage' }));
+    expect(res2.status).toBe(400);
+    expect((await row(pv.out.id))!.voice_id).toBe('custom:twin2');
   });
 });

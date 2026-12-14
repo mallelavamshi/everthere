@@ -22,6 +22,8 @@ export const ERROR_STATUS = {
   DAILY_LIMIT: 409,
   NO_SUBSCRIPTION: 402,
   OUT_OF_MINUTES: 402,
+  /** The 3 free test calls for this build of the avatar are used: the parent can approve it now. */
+  TEST_CALLS_USED: 409,
   INTERNAL: 502, // deliberate upstream (Napster) failure; unhandled errors use 500 in onError
 } as const;
 

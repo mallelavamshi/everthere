@@ -5,7 +5,7 @@ import type { AvatarKind } from './schemas';
 export const API_ERROR_CODES = [
   'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'INVALID', 'SESSION_ACTIVE', 'AVATARS_BUSY',
   'RESTING', 'DEMO_READ_ONLY', 'INVITE_INVALID', 'PIN_LOCKED', 'DEVICE_UNKNOWN', 'RATE_LIMITED', 'INTERNAL',
-  'QUIET_HOURS', 'DAILY_LIMIT', 'NO_SUBSCRIPTION', 'OUT_OF_MINUTES',
+  'QUIET_HOURS', 'DAILY_LIMIT', 'NO_SUBSCRIPTION', 'OUT_OF_MINUTES', 'TEST_CALLS_USED',
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 export type ApiErrorBody = { error: { code: ApiErrorCode; message: string } };

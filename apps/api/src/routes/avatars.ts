@@ -242,6 +242,8 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
     if (b.photoKey !== undefined) assertPhotoKey(b.photoKey, userId);
 
     if (b.voiceId !== undefined) {
+      // A twin speaks with the parent's own cloned voice: a stock voice would overwrite it for good.
+      if (a.kind !== 'photo_stock') throw apiError('INVALID', 'To change this avatar, make a new one');
       if (a.napster_agent_id && (a.status === 'ready' || a.status === 'approved')) {
         try {
           await napster.patchAgent(a.napster_agent_id, { voiceId: b.voiceId });
@@ -299,18 +301,22 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
     if ((a.status !== 'ready' && a.status !== 'approved') || !a.napster_agent_id) throw apiError('INVALID', 'Avatar is not ready yet');
     await creditGuard.check(c.env, userId, { kind: 'test' }); // spend cap only; test calls don't count toward 20/day
     const sessionId = newId();
-    // With billing on, test calls are free but capped: 3 per avatar (a failed start deletes its row, so it doesn't
-    // count), 2 minutes each. The count and the insert are one statement, so parallel taps can't make a 4th.
+    // With billing on, test calls are free but capped: 3 per build of the avatar (a failed start deletes its row, so
+    // it doesn't count), 2 minutes each. A build is a new avatar row or a new photo (PATCH resets created_at, and it
+    // counts toward the monthly creation limit); a stock-voice change is the same build. The count and the insert are
+    // one statement, so parallel taps can't make a 4th.
     const billing = billingEnabled(c.env);
     const ins = await c.env.DB
       .prepare(
         `INSERT INTO comfort_session (id, avatar_id, caregiver_user_id, child_id, started_at, kind, max_call_ms)
          SELECT ?, ?, ?, NULL, ?, 'test', ?
-         WHERE ? = 0 OR (SELECT COUNT(*) FROM comfort_session WHERE avatar_id = ? AND kind = 'test') < ?`,
+         WHERE ? = 0 OR (SELECT COUNT(*) FROM comfort_session WHERE avatar_id = ? AND kind = 'test' AND started_at >= ?) < ?`,
       )
-      .bind(sessionId, a.id, userId, Date.now(), billing ? TEST_CALL_MAX_MS : null, billing ? 1 : 0, a.id, TEST_CALLS_PER_AVATAR)
+      .bind(sessionId, a.id, userId, Date.now(), billing ? TEST_CALL_MAX_MS : null, billing ? 1 : 0, a.id, a.created_at, TEST_CALLS_PER_AVATAR)
       .run();
-    if (!ins.meta.changes) throw apiError('INVALID', `You've used the ${TEST_CALLS_PER_AVATAR} test calls for this avatar`);
+    if (!ins.meta.changes) {
+      throw apiError('TEST_CALLS_USED', `You've used your ${TEST_CALLS_PER_AVATAR} test calls for this avatar. You can approve it now.`);
+    }
     try {
       const conn = await client(c.env).createConnection(a.napster_agent_id, {
         channelType: 'webrtc',
@@ -320,7 +326,8 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
         tags: { kind: 'test', avatarId: a.id },
       });
       await c.env.DB.prepare('UPDATE comfort_session SET napster_session_id = ? WHERE id = ?').bind(conn.connectionId, sessionId).run();
-      return c.json({ sessionId, token: conn.token });
+      // The app says goodbye a minute before the cap; without it the call would be cut off mid-sentence.
+      return c.json(billing ? { sessionId, token: conn.token, maxCallMs: TEST_CALL_MAX_MS } : { sessionId, token: conn.token });
     } catch (e) {
       await c.env.DB.prepare('DELETE FROM comfort_session WHERE id = ?').bind(sessionId).run();
       if (e instanceof NapsterError && e.code === 'BUSY') throw apiError('AVATARS_BUSY', 'All avatars are busy, try again in a moment');
