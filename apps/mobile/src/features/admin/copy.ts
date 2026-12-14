@@ -1,13 +1,13 @@
 import type { FlagCategory, Severity } from '@everthere/shared';
 import type { BadgeTone } from '../../ui';
 
-export const CATEGORY_LABEL: Record<FlagCategory, string> = {
+/** Daycare flag labels. A parent's own report ('reported') is never sent to the daycare, so it has no label here. */
+export const CATEGORY_LABEL: Record<Exclude<FlagCategory, 'reported'>, string> = {
   injury: 'Injury',
   illness: 'Illness',
   hurt_by_someone: 'Hurt by someone',
   scared_of_person: 'Scared of someone',
   unsafe: 'Unsafe situation',
-  reported: 'Reported by child',
   other: 'Other',
 };
 

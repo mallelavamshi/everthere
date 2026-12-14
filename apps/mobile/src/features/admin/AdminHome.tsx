@@ -42,7 +42,7 @@ function BillingTeaser() {
 
 function FlagRow({ flag, onAck }: { flag: Flag; onAck: (f: Flag) => void }) {
   const sev = SEVERITY[flag.severity] ?? SEVERITY.low;
-  const category = CATEGORY_LABEL[flag.category] ?? CATEGORY_LABEL.other;
+  const category = (CATEGORY_LABEL as Partial<Record<string, string>>)[flag.category] ?? CATEGORY_LABEL.other;
   const name = flag.childName || 'A little one';
   return (
     <li aria-label={`${name}, ${category}`} className="rounded-card border-card border-coral bg-flag p-3">

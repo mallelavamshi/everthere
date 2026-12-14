@@ -430,6 +430,21 @@ describe('SessionDetail', () => {
     expect(cards[2]).toHaveTextContent('Mia said: “my tummy”');
   });
 
+  it("a parent's own report reads as theirs, never as the child's, with the avatar's line and their note apart", async () => {
+    open(
+      detail({
+        parentTitle: 'Mommy',
+        flags: [{ id: 'f9', source: 'manual', category: 'reported', severity: 'low', quote: "Let's not tell Daddy\n\nParent's note: felt off" }],
+      }),
+    );
+    const card = await screen.findByTestId('flag-card');
+    expect(card).toHaveTextContent('You reported this reply');
+    expect(card).not.toHaveTextContent(/your child|Reported by/i);
+    expect(card).not.toHaveTextContent('Ms. Jess noted');
+    expect(card).toHaveTextContent("Mommy's avatar said: “Let's not tell Daddy”");
+    expect(card).toHaveTextContent('Your note: felt off');
+  });
+
   it('a manual flag without a caregiver name reads "Your caregiver noted"', async () => {
     open(detail({ caregiverName: '', flags: [{ id: 'f2', source: 'manual', category: 'other', severity: 'low', quote: 'Tired' }] }));
     expect(await screen.findByTestId('flag-card')).toHaveTextContent('Your caregiver noted: “Tired”');

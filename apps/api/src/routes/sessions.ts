@@ -292,14 +292,17 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
       ? c.var.actingOrgId != null && (await canViewChildInOrg(c.env, actor, childId, c.var.actingOrgId))
       : await canViewChild(c.env, actor, childId);
     if (!allowed) throw apiError('FORBIDDEN', 'No access to this child');
-    return c.json(await listForChild(c.env, childId, cursor, c.var.actingUserId ? c.var.actingOrgId : undefined));
+    // A parent's own reports show only to the child's parents, on their own sign-in (never on a shared tablet).
+    const forParent = !c.var.actingUserId && (await isParentOf(c.env, c.var.userId, childId));
+    return c.json(await listForChild(c.env, childId, cursor, c.var.actingUserId ? c.var.actingOrgId : undefined, forParent));
   });
 
   r.get('/sessions/:id', async (c) => {
     const s = await sessionOr404(c);
     const actor = actorOf(c);
     if (!inActingScope(c, s) || !(await canSeeSummary(c.env, actor, s.id))) throw notFound();
-    const d = await sessionDetail(c.env, s.id);
+    const forParent = !c.var.actingUserId && s.child_id != null && (await isParentOf(c.env, c.var.userId, s.child_id));
+    const d = await sessionDetail(c.env, s.id, forParent);
     if (!d) throw notFound();
     const view = { ...d.view, caregiverNote: s.caregiver_note };
     if (!(await canReadTranscript(c.env, actor, s.id))) return c.json(view);

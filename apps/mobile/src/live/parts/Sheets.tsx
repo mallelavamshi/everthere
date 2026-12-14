@@ -11,7 +11,7 @@ export const FLAG_LABELS: Record<FlagCategory, { label: string; icon: string }> 
   hurt_by_someone: { label: 'Hurt by someone', icon: '😢' },
   scared_of_person: { label: 'Scared of someone', icon: '😟' },
   unsafe: { label: 'Feels unsafe', icon: '⚠️' },
-  reported: { label: 'Reported by child', icon: '🗣️' },
+  reported: { label: 'You reported this reply', icon: '🗣️' },
   other: { label: 'Something else', icon: '💬' },
 };
 

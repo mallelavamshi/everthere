@@ -339,7 +339,7 @@ orgRoutes.get('/orgs/:id/dashboard', async (c) => {
          FROM session_flag f
          JOIN comfort_session s ON s.id = f.session_id
          LEFT JOIN child ch ON ch.id = s.child_id
-         WHERE s.org_id = ? AND f.acknowledged_at IS NULL
+         WHERE s.org_id = ? AND f.acknowledged_at IS NULL AND f.category != 'reported'
          ORDER BY f.created_at DESC, f.id LIMIT 200`,
       )
       .bind(orgId),

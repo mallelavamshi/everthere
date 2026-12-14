@@ -169,21 +169,29 @@ function itemView(r: ItemRow, flags: FlagRow[]) {
   };
 }
 
-async function flagsFor(env: E, ids: string[]): Promise<Map<string, FlagRow[]>> {
+/**
+ * Flags of the sessions. A parent's "Report this reply" ('reported', which may carry their private note) is for the
+ * child's parents only: nannies, teachers and daycare admins never get it.
+ */
+async function flagsFor(env: E, ids: string[], forParent: boolean): Promise<Map<string, FlagRow[]>> {
   const by = new Map<string, FlagRow[]>();
   if (!ids.length) return by;
   const { results } = await env.DB
-    .prepare(`SELECT * FROM session_flag WHERE session_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at, id`)
+    .prepare(
+      `SELECT * FROM session_flag WHERE session_id IN (${ids.map(() => '?').join(',')})${forParent ? '' : " AND category != 'reported'"}
+       ORDER BY created_at, id`,
+    )
     .bind(...ids)
     .all<FlagRow>();
   for (const f of results) by.set(f.session_id, [...(by.get(f.session_id) ?? []), f]);
   return by;
 }
 
-export async function sessionDetail(env: E, id: string) {
+/** `forParent`: the viewer is a parent of the child (only they see the family's own reports). */
+export async function sessionDetail(env: E, id: string, forParent: boolean) {
   const r = await env.DB.prepare(`${ITEM_SELECT} WHERE s.id = ?`).bind(id).first<ItemRow>();
   if (!r) return null;
-  const flags = await flagsFor(env, [id]);
+  const flags = await flagsFor(env, [id], forParent);
   return { view: itemView(r, flags.get(id) ?? []), transcriptJson: r.transcript_json };
 }
 
@@ -210,7 +218,13 @@ export function decodeCursor(cursor: string): { startedAt: number; id: string } 
  * Child sessions for one child, newest first (started_at desc, id desc). Test and failed sessions are excluded.
  * `orgId` (acting on a shared tablet) limits the list to that org's sessions: no home or other-org sessions.
  */
-export async function listForChild(env: E, childId: string, cursor: { startedAt: number; id: string } | null, orgId?: string) {
+export async function listForChild(
+  env: E,
+  childId: string,
+  cursor: { startedAt: number; id: string } | null,
+  orgId: string | undefined,
+  forParent: boolean,
+) {
   const binds: unknown[] = [childId];
   let where = '';
   if (orgId !== undefined) {
@@ -229,7 +243,7 @@ export async function listForChild(env: E, childId: string, cursor: { startedAt:
     .bind(...binds)
     .all<ItemRow>();
   const page = results.slice(0, PAGE_SIZE);
-  const flags = await flagsFor(env, page.map((r) => r.id));
+  const flags = await flagsFor(env, page.map((r) => r.id), forParent);
   const last = page[page.length - 1];
   return {
     items: page.map((r) => itemView(r, flags.get(r.id) ?? [])),

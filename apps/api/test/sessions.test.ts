@@ -955,3 +955,38 @@ describe('a parent calling their own child is a family call (final review I8)', 
     expect(asTeacher.status).toBe(200);
   });
 });
+
+describe("a parent's report stays with the family (final review I4)", () => {
+  it('the nanny never sees the report or its note; the parents do', async () => {
+    const s = setup();
+    const w = await world('i4a_');
+    const { sessionId } = await started(s, w.id('T'), startBody(w, 'CH', 'avH')); // T: Hugo's home caregiver
+    await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
+    expect((await call(s, w.id('PH'), 'POST', `/api/sessions/${sessionId}/report`, { quote: 'odd line', note: 'private worry' })).status).toBe(200);
+    const cats = (v: { flags: { category: string }[] }) => v.flags.map((f) => f.category);
+    expect(cats(await json(await call(s, w.id('PH'), 'GET', `/api/sessions/${sessionId}`)))).toEqual(['reported']);
+    const nanny = await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}`);
+    expect(nanny.status).toBe(200);
+    const nv = await json(nanny);
+    expect(cats(nv)).toEqual([]);
+    expect(JSON.stringify(nv)).not.toContain('private worry');
+    const list = await json<{ items: { flags: { category: string }[] }[] }>(await call(s, w.id('T'), 'GET', `/api/sessions?childId=${w.id('CH')}`));
+    expect(list.items.flatMap(cats)).toEqual([]);
+    const plist = await json<{ items: { flags: { category: string }[] }[] }>(await call(s, w.id('PH'), 'GET', `/api/sessions?childId=${w.id('CH')}`));
+    expect(plist.items.flatMap(cats)).toEqual(['reported']);
+  });
+
+  it("the daycare admin's open concerns never include a parent's report", async () => {
+    const s = setup();
+    const w = await world('i4b_');
+    const { sessionId } = await started(s, w.id('T'), startBody(w)); // a daycare call in org A
+    await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
+    await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, { source: 'manual', category: 'illness', quote: 'tummy hurts', severity: 'medium' });
+    await call(s, w.id('P'), 'POST', `/api/sessions/${sessionId}/report`, { quote: 'odd', note: 'private worry' });
+    const dash = await json<{ openFlags: { category: string; quote: string }[] }>(await call(s, w.id('AD'), 'GET', `/api/orgs/${w.id('A')}/dashboard`));
+    expect(dash.openFlags.map((f) => f.category)).toEqual(['illness']);
+    expect(JSON.stringify(dash)).not.toContain('private worry');
+    const adminView = await json<{ flags: { category: string }[] }>(await call(s, w.id('AD'), 'GET', `/api/sessions/${sessionId}`));
+    expect(adminView.flags.map((f) => f.category)).toEqual(['illness']);
+  });
+});
