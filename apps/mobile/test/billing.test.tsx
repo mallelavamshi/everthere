@@ -10,6 +10,7 @@ import { usageLines } from '../src/features/billing/billingApi';
 import { ProfileSheet } from '../src/shell/ProfileSheet';
 import { LiveError } from '../src/live/parts/FullScreens';
 import { setTokenGetter } from '../src/lib/api';
+import { routeForAlert } from '../src/lib/alertsRoute';
 
 vi.mock('@clerk/react', () => ({ useClerk: () => ({ signOut: async () => {} }) }));
 
@@ -155,6 +156,49 @@ describe('call-start plan errors', () => {
     vi.stubEnv('VITE_BILLING_ENABLED', '1');
     view('NO_SUBSCRIPTION', 'test');
     expect(screen.getByRole('button', { name: 'See plans' })).toBeInTheDocument();
+  });
+});
+
+describe('parents can fix a plan problem wherever they hit it (final review I7)', () => {
+  const view = (code: string, audience?: 'parent' | 'nanny') =>
+    mount(<LiveError code={code} mode="child" audience={audience} childName="Mia" parentTitle="Mom" onRetry={() => {}} onBack={() => {}} />);
+
+  it("a parent's own call to their child that is out of minutes opens the buy sheet", async () => {
+    stub();
+    view('OUT_OF_MINUTES', 'parent');
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Buy 60 minutes ($7.99)' })).toBeInTheDocument();
+    expect(screen.queryByText(/Ask Mia's parent/)).toBeNull();
+  });
+
+  it("a parent's own call without a plan offers the plans", () => {
+    vi.stubEnv('VITE_BILLING_ENABLED', '1');
+    view('NO_SUBSCRIPTION', 'parent');
+    expect(screen.getByRole('button', { name: 'See plans' })).toBeInTheDocument();
+  });
+
+  it('a nanny still only gets the ask-the-parent copy', () => {
+    view('OUT_OF_MINUTES', 'nanny');
+    expect(screen.getByText("Ask Mia's parent to add minutes")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /buy 60/i })).toBeNull();
+  });
+
+  it('the Plan screen opens the buy sheet when a "minutes used up" alert sends the parent there', async () => {
+    stub();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/parent/plan?buy=1']}>
+          <UsageScreen />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('dialog', { name: 'Add call minutes' })).toBeInTheDocument();
+  });
+
+  it('"minutes used up" and "plan needed" alerts open the Plan screen (buy sheet for minutes)', () => {
+    vi.stubEnv('VITE_BILLING_ENABLED', '1');
+    expect(routeForAlert('minutes', 'fam1:1')).toBe('/parent/plan?buy=1');
+    expect(routeForAlert('plan', 'fam1:1')).toBe('/parent/plan');
   });
 });
 

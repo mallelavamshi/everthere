@@ -31,13 +31,33 @@ function PlanAction({ code }: { code: 'NO_SUBSCRIPTION' | 'OUT_OF_MINUTES' }) {
   );
 }
 
-export function LiveError({ code, message, mode, childName, parentTitle, onRetry, onBack }: { code?: string; message?: string; mode: 'test' | 'child'; childName?: string; parentTitle: string; onRetry: () => void; onBack: () => void }) {
-  const v = errorView(code, { mode, childName, parentTitle, platform: appPlatform(), message });
+export function LiveError({
+  code,
+  message,
+  mode,
+  audience,
+  childName,
+  parentTitle,
+  onRetry,
+  onBack,
+}: {
+  code?: string;
+  message?: string;
+  mode: 'test' | 'child';
+  /** Who is calling: a parent can fix a plan problem here; a nanny (or a classroom tablet) can only ask. */
+  audience?: 'parent' | 'nanny';
+  childName?: string;
+  parentTitle: string;
+  onRetry: () => void;
+  onBack: () => void;
+}) {
+  const who = audience ?? (mode === 'test' ? 'parent' : 'nanny');
+  const v = errorView(code, { mode, childName, parentTitle, platform: appPlatform(), message, audience: who });
   const planCode = code === 'NO_SUBSCRIPTION' || code === 'OUT_OF_MINUTES' ? code : null;
   return (
     <div className="flex flex-col items-center">
       <EmptyState asset={v.asset} title={v.title} body={v.body} action={v.retry ? { label: 'Try again', onClick: onRetry } : undefined} />
-      {planCode && mode === 'test' ? <PlanAction code={planCode} /> : null}
+      {planCode && who === 'parent' ? <PlanAction code={planCode} /> : null}
       <Button variant="ghost" onClick={onBack}>
         Go back
       </Button>

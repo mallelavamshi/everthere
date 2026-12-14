@@ -6,7 +6,7 @@ import type { Reason, ReadyAvatarView } from '@everthere/shared';
 import { img, type AssetKey } from '../../assets/manifest';
 import { ApiError, friendlyMessage } from '../../lib/api';
 import { useKeepAwake } from '../../live/keepAwake';
-import { qk, useCaregiverChildren, useMyClassrooms, useRoster, useStaffSwitch } from '../../lib/queries';
+import { qk, useCaregiverChildren, useChildren, useMyClassrooms, useRoster, useStaffSwitch } from '../../lib/queries';
 import { clearActingToken } from '../../lib/storage';
 import { useSession } from '../../shell/SessionContext';
 import { Avatar, EmptyState, ErrorState, Illustration, Screen, Skeleton, toast } from '../../ui';
@@ -97,6 +97,10 @@ export function Roster() {
   const room = classrooms.find((c) => c.id === chosenRoom) ?? classrooms[0];
   const roster = useRoster(orgMode && loaded && roomsSettled ? orgId : undefined, room?.id, actingId);
   const nanny = useCaregiverChildren(!orgMode);
+  // A parent who also looks after children (their own among them): their own child's calls are family calls they can
+  // fix themselves (buy minutes, start the plan). Only the parent's own sign-in counts, never a tablet's acting teacher.
+  const own = useChildren(me.roles.parent);
+  const ownChildIds = useMemo(() => new Set((own.data ?? []).filter((c) => !!c.familyId).map((c) => c.id)), [own.data]);
 
   const tiles: TileModel[] = useMemo(() => {
     if (orgMode) {
@@ -159,6 +163,7 @@ export function Roster() {
         caregiverName: acting?.teacherName ?? me.user.name,
         parentTitle: avatar.parentTitle,
         parentPhotoUrl: avatar.photoUrl,
+        audience: !acting && ownChildIds.has(tile.childId!) ? 'parent' : 'nanny',
         returnTo: '/caregiver/done',
       },
     });

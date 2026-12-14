@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Card, ErrorState, Screen, Skeleton, toast } from '../../ui';
 import { useUsage } from '../../lib/queries';
@@ -7,6 +7,7 @@ import { MINUTES_PRICE, PLANS_UNAVAILABLE, refreshUsageSoon, useFamilyId, usageL
 import { MANAGE_SUBSCRIPTIONS_URL } from './links';
 import * as purchases from './purchases';
 import { useBuyMinutes } from './useBuyMinutes';
+import { BuyMinutesSheet } from './BuyMinutesSheet';
 
 export function UsageScreen() {
   const navigate = useNavigate();
@@ -15,6 +16,9 @@ export function UsageScreen() {
   const usage = useUsage(familyId);
   const { buy, busy } = useBuyMinutes(familyId);
   const [restoring, setRestoring] = useState(false);
+  // "Call minutes used up" (alert or push) lands here with ?buy=1: open the one-tap buy sheet once the plan is known.
+  const [params] = useSearchParams();
+  const [sheet, setSheet] = useState(false);
 
   async function restore() {
     if (!familyId) return;
@@ -35,6 +39,10 @@ export function UsageScreen() {
   const hasPlan = !!u && u.status !== 'none' && u.status !== 'expired';
   const total = u ? u.includedSeconds : 0;
   const pct = total > 0 ? Math.min(100, Math.round((u!.usedSeconds / total) * 100)) : 0;
+  const wantBuy = params.get('buy') === '1';
+  useEffect(() => {
+    if (wantBuy && hasPlan) setSheet(true);
+  }, [wantBuy, hasPlan]);
 
   return (
     <Screen title="Plan" back={() => navigate('/parent', { replace: true })}>
@@ -87,6 +95,7 @@ export function UsageScreen() {
           </Button>
         </div>
       )}
+      <BuyMinutesSheet open={sheet} onClose={() => setSheet(false)} />
     </Screen>
   );
 }

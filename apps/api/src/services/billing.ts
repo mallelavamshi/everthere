@@ -324,6 +324,69 @@ async function alertIfRunningLow(env: E, familyId: string, w: PlanWindow, now: n
   if (fresh.length) await notify?.(fresh, { title: USAGE_ALERT_TITLE, body, data: { route: '/parent/plan', kind: 'usage' } });
 }
 
+export const MINUTES_OUT_TITLE = 'Call minutes used up';
+export const PLAN_NEEDED_TITLE = 'Comfort calls need a plan';
+const firstWord = (name: string | null | undefined): string => name?.trim().split(/\s+/)[0] || '';
+
+/**
+ * A family call was refused for the plan (NO_SUBSCRIPTION) or the minutes (OUT_OF_MINUTES): tell the child's parents,
+ * so they can fix it with one tap (design 7.5). One `minutes` alert per parent per minutes window, or one `plan`
+ * alert per parent per UTC day; each insert checks its ref, so repeated taps alert once. Push goes to the parents this
+ * refusal alerted, never to the parent whose own call it was (their screen already offers the fix).
+ */
+export async function alertCallRefused(
+  env: E,
+  familyId: string,
+  childId: string,
+  actorUserId: string,
+  code: 'NO_SUBSCRIPTION' | 'OUT_OF_MINUTES',
+  now: number,
+  notify?: Notify,
+): Promise<void> {
+  const out = code === 'OUT_OF_MINUTES';
+  const [{ results }, who] = await Promise.all([
+    env.DB.prepare('SELECT DISTINCT user_id FROM family_member WHERE family_id = ?').bind(familyId).all<{ user_id: string }>(),
+    env.DB
+      .prepare('SELECT (SELECT name FROM child WHERE id = ?) AS child_name, (SELECT name FROM user WHERE id = ?) AS caller_name')
+      .bind(childId, actorUserId)
+      .first<{ child_name: string | null; caller_name: string | null }>(),
+  ]);
+  if (!results.length) return;
+  const child = firstWord(who?.child_name) || 'your little one';
+  const caller = firstWord(who?.caller_name) || 'Your caregiver';
+  const kind = out ? 'minutes' : 'plan';
+  const ref = out ? `${familyId}:${(await compute(env, familyId, now)).allowance.windowStart}` : `${familyId}:${now - (now % DAY_MS)}`;
+  const title = out ? MINUTES_OUT_TITLE : PLAN_NEEDED_TITLE;
+  const body = out
+    ? `${caller} couldn't start a call with ${child}: this month's minutes are used up. Add 60 more to keep calls going.`
+    : `${caller} couldn't start a call with ${child}: comfort calls need an EverThere plan.`;
+  const inserted = await env.DB.batch(
+    results.map((r) =>
+      env.DB
+        .prepare(
+          `INSERT INTO alert (id, user_id, kind, ref_id, title, body, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM alert WHERE user_id = ? AND kind = ? AND ref_id = ?)`,
+        )
+        .bind(newId(), r.user_id, kind, ref, title, body, now, r.user_id, kind, ref),
+    ),
+  );
+  const fresh = results.filter((r, i) => (inserted[i]?.meta.changes ?? 0) > 0 && r.user_id !== actorUserId).map((r) => r.user_id);
+  if (fresh.length) await notify?.(fresh, { title, body, data: { route: out ? '/parent/plan?buy=1' : '/parent/plan', kind } });
+}
+
+/** The plan refusal an assertCanCall error carries, or null for anything else. */
+export async function planRefusalOf(e: unknown): Promise<'NO_SUBSCRIPTION' | 'OUT_OF_MINUTES' | null> {
+  const res = (e as { res?: Response } | null)?.res;
+  if (!(res instanceof Response) || res.status !== 402) return null;
+  try {
+    const code = ((await res.clone().json()) as { error?: { code?: string } }).error?.code;
+    return code === 'NO_SUBSCRIPTION' || code === 'OUT_OF_MINUTES' ? code : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---- RevenueCat -------------------------------------------------------------------------------------------------
 
 const SUBSCRIPTION_TYPES = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'CANCELLATION', 'UNCANCELLATION', 'EXPIRATION', 'BILLING_ISSUE', 'PRODUCT_CHANGE']);

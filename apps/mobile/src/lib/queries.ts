@@ -82,8 +82,8 @@ const enc = encodeURIComponent;
 export const useMe = (enabled = true) =>
   useQuery({ queryKey: qk.me(), queryFn: ({ signal }) => get<MeResponse>('/me', signal), enabled, networkMode: 'always' });
 
-export const useChildren = () =>
-  useQuery({ queryKey: qk.children(), queryFn: ({ signal }) => get<{ children: ChildView[] }>('/children', signal).then((r) => r.children) });
+export const useChildren = (enabled = true) =>
+  useQuery({ queryKey: qk.children(), queryFn: ({ signal }) => get<{ children: ChildView[] }>('/children', signal).then((r) => r.children), enabled });
 
 export const useAvatar = () =>
   useQuery({ queryKey: qk.avatar(), queryFn: ({ signal }) => get<AvatarView[]>('/avatars/mine', signal) });

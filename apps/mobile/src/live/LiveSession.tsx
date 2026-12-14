@@ -31,6 +31,8 @@ export interface LiveSessionProps {
   parentTitle: string;
   /** The parent's own photo (signed URL): shown in the frame while dialing, until the avatar video plays (task 31). */
   parentPhotoUrl?: string;
+  /** Child calls: 'parent' when a parent of the child is calling (they get the plan fixes on a refusal). */
+  audience?: 'parent' | 'nanny';
   /**
    * "Our song" for the DEV fake. Real calls get the song from the server's session context (GET /context), which
    * wins over these; the button shows only when one of them has a title.
@@ -77,7 +79,7 @@ function useNow(on: boolean, every = 1000): number {
  * Shared by parent test calls and caregiver sessions; mount it at /live/:mode or embed it.
  */
 export function LiveSession(props: LiveSessionProps) {
-  const { mode, avatarId, childId, reason, childName, caregiverName, parentTitle, parentPhotoUrl, songTitle, songLyrics } = props;
+  const { mode, avatarId, childId, reason, childName, caregiverName, parentTitle, parentPhotoUrl, songTitle, songLyrics, audience } = props;
   useStatusBar('sunset');
 
   const startRef = useRef<() => Promise<StartResult>>(() => Promise.reject(new Error('unset')));
@@ -337,7 +339,7 @@ export function LiveSession(props: LiveSessionProps) {
 
       {state === 'failed' ? (
         <FullScreen>
-          <LiveError code={ctx.error} message={s.failMessage} mode={mode} childName={childName} parentTitle={parentTitle} onRetry={s.begin} onBack={() => finish(undefined)} />
+          <LiveError code={ctx.error} message={s.failMessage} mode={mode} audience={audience} childName={childName} parentTitle={parentTitle} onRetry={s.begin} onBack={() => finish(undefined)} />
         </FullScreen>
       ) : null}
 

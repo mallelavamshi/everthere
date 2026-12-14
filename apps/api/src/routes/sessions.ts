@@ -47,7 +47,7 @@ import {
 } from '../services/sessions';
 import { loadStories } from '../services/profile';
 import { assertRulesAllow } from '../services/rules';
-import { assertCanCall, familyOfChild } from '../services/billing';
+import { alertCallRefused, assertCanCall, familyOfChild, planRefusalOf } from '../services/billing';
 import { afterResponse, notifier, notifyCallStarted, requestNotifier, type PushSender } from '../services/notify';
 
 type C = Context<AppEnv>;
@@ -112,7 +112,16 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
     // Family calls need the family's plan and minutes (BILLING_ENABLED only); daycare calls are never gated or counted.
     if (familyCall) {
       const familyId = await familyOfChild(env, b.childId);
-      if (familyId) await assertCanCall(env, familyId, now);
+      if (familyId) {
+        try {
+          await assertCanCall(env, familyId, now);
+        } catch (e) {
+          // The parents get a one-tap fix (buy minutes, or start the plan), whoever was refused.
+          const refusal = await planRefusalOf(e);
+          if (refusal) await afterResponse(c, () => alertCallRefused(env, familyId, b.childId, actor, refusal, now, notifier(env, opts.push)));
+          throw e;
+        }
+      }
     }
     // Never the raw child id (seeded ids contain dots): a stable derived id, asserted against Napster's pattern.
     const externalClientId = await childClientId(b.childId);

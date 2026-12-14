@@ -231,6 +231,32 @@ describe('Roster tiles', () => {
     });
   });
 
+  it('a parent calling their own child from their phone is the parent audience (plan fixes); a nanny is not', async () => {
+    const parentNanny: MeResponse = {
+      user: { id: 'p1', name: 'Sarah Kim', email: 's@x.com', isDemo: false },
+      roles: { parent: true, adminOrgs: [], teacherOrgs: [], homeCaregiverFamilies: [{ id: 'f1', label: 'Kim family' }] },
+    };
+    const kid = (id: string, name: string) => ({ id, name, familyLabel: 'Kim family', readyAvatars: [{ avatarId: `a-${id}`, parentTitle: 'Mommy', parentName: 'Sarah' }] });
+    stub(
+      on('GET', /\/caregiver\/children/, { children: [kid('c-own', 'Mia'), kid('c-other', 'Leo')] }),
+      on('GET', /\/children$/, { children: [{ id: 'c-own', name: 'Mia', familyId: 'f1', familyAvatars: [] }, { id: 'c-other', name: 'Leo' }] }),
+    );
+    const user = userEvent.setup();
+    const go = async (name: string) => {
+      await user.click(await screen.findByRole('button', { name: new RegExp(name) }));
+      const sheet = await screen.findByRole('dialog', { name: new RegExp(`What's going on with ${name}`) });
+      await user.click(within(sheet).getByRole('button', { name: /Upset at nap/ }));
+      await user.click(within(sheet).getByRole('button', { name: "💛 Call Mommy's avatar" }));
+      expect(await screen.findByTestId('where')).toHaveTextContent('/live/child');
+      return JSON.parse(screen.getByTestId('state').textContent!);
+    };
+    const a = mount(parentNanny);
+    expect(await go('Mia')).toMatchObject({ audience: 'parent' });
+    a.unmount();
+    mount(parentNanny);
+    expect((await go('Leo')).audience).toBe('nanny');
+  });
+
   it("the call carries the parent's face for the dialing screen (task 31)", async () => {
     const withFace = tile({ name: 'Mia', readyAvatars: [{ avatarId: 'a-Mia', parentTitle: 'Mommy', parentName: 'Sarah', photoUrl: 'https://m/sarah.png' }] });
     stub(roomsOf(ROOMS[0]), rosterOf(withFace));

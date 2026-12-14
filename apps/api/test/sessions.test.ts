@@ -1007,3 +1007,60 @@ describe('calls with a departed parent\'s avatar (final review M1)', () => {
     expect(list.items.find((i) => i.id === w.id('s'))!.parentTitle).toBe('');
   });
 });
+
+describe('parents hear when a call is refused for minutes or the plan (final review I7)', () => {
+  const ON = { BILLING_ENABLED: '1' } as Partial<Env>;
+  function withPush() {
+    const push = vi.fn(async (_e: unknown, _u: string[], _m: { title: string; body: string; data?: Record<string, string> }) => undefined);
+    const app = createApp({ verify: testVerify, fetchProfile: testFetchProfile, napster: fake() as never, push: push as never });
+    const e = { ...(env as Env), ...ON } as Env;
+    return { push, request: (p: string, init?: RequestInit) => app.request(p, init, e) } as unknown as S & { push: typeof push };
+  }
+  const alerts = (users: string[]) =>
+    all<{ user_id: string; kind: string; title: string; body: string }>(
+      `SELECT user_id, kind, title, body FROM alert WHERE user_id IN (${users.map(() => '?').join(',')}) ORDER BY user_id`,
+      ...users,
+    );
+
+  it('OUT_OF_MINUTES: one alert per parent per window and one push, routed to buying minutes', async () => {
+    const w = await world('i7a_');
+    const a = NOW - 5 * DAY;
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('F'), status: 'active', is_trial: 0, sub_started_at: a, period_end: a + 30 * DAY, updated_at: 1 }],
+      usage_entry: [{ session_id: w.id('old'), family_id: w.id('F'), seconds: 9000, window_start: a, included_s: 9000, created_at: a }],
+      connection: [{ id: w.id('cnN'), child_id: w.id('C1'), kind: 'home', caregiver_user_id: w.id('OUT'), transcript_access: 0 }],
+    });
+    const s = withPush();
+    expect(await errCode(await start(s, w.id('OUT'), startBody(w)))).toBe('OUT_OF_MINUTES');
+    expect(await errCode(await start(s, w.id('OUT'), startBody(w)))).toBe('OUT_OF_MINUTES');
+    const rows = await alerts([w.id('P'), w.id('P2'), w.id('OUT')]);
+    expect(rows.map((r) => [r.user_id, r.kind])).toEqual([[w.id('P'), 'minutes'], [w.id('P2'), 'minutes']]);
+    expect(rows[0]!.body).toBe("OUT couldn't start a call with Mia: this month's minutes are used up. Add 60 more to keep calls going.");
+    expect(s.push).toHaveBeenCalledTimes(1);
+    const [, users, msg] = s.push.mock.calls[0]!;
+    expect(users.sort()).toEqual([w.id('P'), w.id('P2')].sort());
+    expect(msg.data).toMatchObject({ route: '/parent/plan?buy=1', kind: 'minutes' });
+  });
+
+  it('NO_SUBSCRIPTION: plan wording; a daycare teacher refused nothing, so nobody is told', async () => {
+    const w = await world('i7b_');
+    await seedRows(env, { connection: [{ id: w.id('cnN'), child_id: w.id('C1'), kind: 'home', caregiver_user_id: w.id('OUT'), transcript_access: 0 }] });
+    const s = withPush();
+    expect((await start(s, w.id('T'), startBody(w))).status).toBe(200);
+    expect(await alerts([w.id('P'), w.id('P2')])).toEqual([]);
+    await call(s, w.id('T'), 'POST', `/api/sessions/${(await all<{ id: string }>('SELECT id FROM comfort_session WHERE child_id = ?', w.id('C1')))[0]!.id}/end`);
+    expect(await errCode(await start(s, w.id('OUT'), startBody(w)))).toBe('NO_SUBSCRIPTION');
+    const rows = await alerts([w.id('P'), w.id('P2')]);
+    expect(rows.map((r) => r.kind)).toEqual(['plan', 'plan']);
+    expect(rows[0]!.body).toBe("OUT couldn't start a call with Mia: comfort calls need an EverThere plan.");
+    expect(s.push.mock.calls[0]![2].data).toMatchObject({ route: '/parent/plan', kind: 'plan' });
+  });
+
+  it('the parent who was refused is not pushed about their own call; the co-parent is', async () => {
+    const w = await world('i7c_');
+    await seedRows(env, { org_member: [{ org_id: w.id('A'), user_id: w.id('P'), role: 'admin' }] });
+    const s = withPush();
+    expect(await errCode(await start(s, w.id('P'), startBody(w)))).toBe('NO_SUBSCRIPTION');
+    expect(s.push.mock.calls[0]![1]).toEqual([w.id('P2')]);
+  });
+});
