@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { LIMITS, type FlagCategory, type SessionContextView, type SessionSong, type Severity } from '@everthere/shared';
+import { buildStoryMessage, LIMITS, type FlagCategory, type SessionContextView, type SessionSong, type Severity } from '@everthere/shared';
 import { api, ApiError, type ApiInit } from '../lib/api';
 import { haptics, useAppBackground } from '../lib/native';
 import { toast } from '../ui/toast';
@@ -87,6 +87,14 @@ function songFrom(r: unknown): SessionSong | undefined {
   return lyrics ? { title, lyrics } : { title };
 }
 
+type StoryItem = { id: string; title: string; body: string };
+/** The context's stories that have a title and a body. */
+function storiesFrom(r: unknown): StoryItem[] {
+  const list = (r as Partial<SessionContextView> | null | undefined)?.stories;
+  if (!Array.isArray(list)) return [];
+  return list.filter((s): s is StoryItem => !!s && typeof s.id === 'string' && typeof s.title === 'string' && !!s.title.trim() && typeof s.body === 'string' && !!s.body.trim());
+}
+
 const codeOf = (e: unknown): string => (e instanceof ApiError ? e.code : 'INTERNAL');
 
 export function useNapsterSession(opts: UseNapsterSessionOptions) {
@@ -96,6 +104,8 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
   const [volume, setVolumeState] = useState(1);
   /** "Our song" from the server's session context (the single source for real calls). */
   const [song, setSong] = useState<SessionSong | undefined>(undefined);
+  /** The parent's stories, from the same context (for the Story button). */
+  const [stories, setStories] = useState<StoryItem[]>([]);
   /** The mic pre-flight is running (Android's system dialog may be up): no connect timeout, no backgrounding. */
   const [micPending, setMicPendingState] = useState(false);
   const micPendingRef = useRef(false);
@@ -260,6 +270,8 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
         if (text) command(a, { type: 'send_message', data: { role: 'system', trigger_response: false, text } });
         const sung = songFrom(r);
         if (sung && att.current === a) setSong(sung);
+        const told = storiesFrom(r);
+        if (told.length && att.current === a) setStories(told);
       })
       .catch((e) => {
         if (attempt === 0 && !over(a)) setTimeout(() => !over(a) && sendContext(a, sid, 1), CONTEXT_RETRY_MS);
@@ -422,6 +434,11 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
     const text = words ? `Now gently sing our song '${title}' using these words: ${words}` : `Now gently sing our song '${title}'.`;
     command(a, { type: 'send_message', data: { role: 'system', trigger_response: true, text } });
   };
+  const sayStory = (title: string, body: string, parentTitle: string) => {
+    const a = att.current;
+    if (!a || machineRef.current.state !== 'live') return;
+    command(a, { type: 'send_message', data: { role: 'system', trigger_response: true, text: buildStoryMessage(title, body, parentTitle) } });
+  };
   /** The "Still there?" card: reset the SDK's idle countdown, if it ever runs despite inactiveTimeout being off. */
   const keepAlive = () => {
     const a = att.current;
@@ -522,6 +539,8 @@ export function useNapsterSession(opts: UseNapsterSessionOptions) {
     setVolume,
     song,
     sayOurSong,
+    stories,
+    sayStory,
     keepAlive,
     flagManually,
     callSeconds,

@@ -52,7 +52,7 @@ function AvatarPills({ avatars, coParents }: { avatars: AvatarView[]; coParents:
   );
 }
 
-function ChildCard({ child, avatars, onEdit, onPlan }: { child: ChildView; avatars: AvatarView[]; onEdit?: () => void; onPlan?: () => void }) {
+function ChildCard({ child, avatars, onEdit, onPlan, onAbout }: { child: ChildView; avatars: AvatarView[]; onEdit?: () => void; onPlan?: () => void; onAbout?: () => void }) {
   const age = child.birthday ? ageLabel(child.birthday) : null;
   return (
     <Card tone="white" lift={false} className="!p-4">
@@ -69,15 +69,28 @@ function ChildCard({ child, avatars, onEdit, onPlan }: { child: ChildView; avata
           </button>
         ) : null}
       </div>
+      {onAbout ? (
+        <button
+          type="button"
+          aria-label={`About ${child.name}`}
+          onClick={onAbout}
+          className="mt-3 flex min-h-[44px] w-full items-center justify-between rounded-full border-2 border-ink bg-cream px-4 text-[15px] font-semibold active:bg-sun/40"
+        >
+          <span>
+            <span aria-hidden="true">📝 </span>About {child.name}
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+      ) : null}
       {onPlan ? (
         <button
           type="button"
-          aria-label={`${child.name}'s comfort plan`}
+          aria-label={`${child.name} & me`}
           onClick={onPlan}
           className="mt-3 flex min-h-[44px] w-full items-center justify-between rounded-full border-2 border-ink bg-cream px-4 text-[15px] font-semibold active:bg-sun/40"
         >
           <span>
-            <span aria-hidden="true">💛 </span>Comfort plan
+            <span aria-hidden="true">💛 </span>{child.name} & me
           </span>
           <span aria-hidden="true">›</span>
         </button>
@@ -181,6 +194,7 @@ export function ParentHome({ now }: { now?: Date } = {}) {
                   child={c}
                   avatars={mine}
                   onEdit={demo ? undefined : () => navigate(`/parent/children/${c.id}`)}
+                  onAbout={() => navigate(`/parent/children/${c.id}/about`)}
                   onPlan={best ? () => navigate(`/parent/children/${c.id}/plan/${best.id}`) : undefined}
                 />
               </fm.div>

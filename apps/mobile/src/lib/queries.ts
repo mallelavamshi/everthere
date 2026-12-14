@@ -1,6 +1,6 @@
 import { QueryClient, focusManager, useInfiniteQuery, useQuery, type QueryKey } from '@tanstack/react-query';
 import type {
-  AlertView, AvatarView, CaregiverChild, CaregiversView, NannyListResponse, ClassroomView, EnrollmentView, MyClassroom, OrgView, StaffMember, StaffSwitchEntry, ChildView, DashboardView, MeResponse, PlanView, RosterTile, SessionItem, SessionsPage,
+  AlertView, AvatarView, CaregiverChild, CaregiversView, NannyListResponse, ClassroomView, EnrollmentView, MyClassroom, OrgView, StaffMember, StaffSwitchEntry, ChildProfileView, ChildView, DashboardView, MeResponse, PlanView, RosterTile, SessionItem, SessionsPage,
 } from '@everthere/shared';
 import { api, ApiError } from './api';
 import { onAppEvent } from './native';
@@ -45,6 +45,7 @@ export const qk = {
   children: () => [u(), 'children'] as const,
   avatar: () => [u(), 'avatars', 'mine'] as const,
   plan: (childId: string, avatarId: string) => [u(), 'plan', childId, avatarId] as const,
+  profile: (childId: string) => [u(), 'profile', childId] as const,
   sessions: (childId: string) => [u(), 'sessions', childId] as const,
   session: (id: string) => [u(), 'session', id] as const,
   alerts: (unreadOnly: boolean) => [u(), 'alerts', unreadOnly] as const,
@@ -91,6 +92,9 @@ export const usePlan = (childId?: string, avatarId?: string) =>
     queryFn: ({ signal }) => get<PlanView>(`/children/${enc(childId!)}/plans/${enc(avatarId!)}`, signal),
     enabled: !!childId && !!avatarId,
   });
+
+export const useProfile = (childId?: string) =>
+  useQuery({ queryKey: qk.profile(childId ?? ''), queryFn: ({ signal }) => get<ChildProfileView>(`/children/${enc(childId!)}/profile`, signal), enabled: !!childId });
 
 /** Newest first, cursor-paged. `data.pages[n].items`. */
 export const useSessions = (childId?: string) =>

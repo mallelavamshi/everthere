@@ -19,6 +19,9 @@ export interface ChipInputProps {
   suggestions?: ChipSuggestion[];
   tone?: ChipTone;
   placeholder?: string;
+  /** Short help and an example, shown under the label. */
+  hint?: string;
+  example?: string;
   max?: number;
   maxLength?: number;
   error?: string;
@@ -41,7 +44,7 @@ function pieces(text: string, maxLength: number): string[] {
  * Chips, not forms: Enter or comma adds what you typed, pasting "a, b, c" adds three, tapping a suggestion adds it.
  * Entries are trimmed, duplicates (case-insensitive) are dropped, and the list stops at `max` with a friendly hint.
  */
-export function ChipInput({ label, values, onChange, suggestions, tone = 'neutral', placeholder, max = CHIP_MAX, maxLength = CHIP_LEN, error, hideLabel, className }: ChipInputProps) {
+export function ChipInput({ label, values, onChange, suggestions, tone = 'neutral', placeholder, hint, example, max = CHIP_MAX, maxLength = CHIP_LEN, error, hideLabel, className }: ChipInputProps) {
   const uid = useId();
   const [draft, setDraft] = useState('');
   const full = values.length >= max;
@@ -93,6 +96,12 @@ export function ChipInput({ label, values, onChange, suggestions, tone = 'neutra
       <span id={labelId} className={hideLabel ? 'sr-only' : 'text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText'}>
         {label}
       </span>
+
+      {hint || example ? (
+        <p className="text-[13px] leading-snug text-mutedText">
+          {hint} {example}
+        </p>
+      ) : null}
 
       {values.length ? (
         <ul className="flex flex-wrap gap-2" aria-label={`${label}, added`}>

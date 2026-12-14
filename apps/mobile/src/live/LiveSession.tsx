@@ -9,7 +9,7 @@ import { Button, Spinner, toast } from '../ui';
 import { Captions } from './parts/Captions';
 import { Control, Pill } from './parts/Controls';
 import { EndCard, FullScreen, LiveError } from './parts/FullScreens';
-import { FlagSheet, VolumeSheet } from './parts/Sheets';
+import { FlagSheet, StorySheet, VolumeSheet } from './parts/Sheets';
 import type { LiveSdk } from './sdk';
 import { useNapsterSession, type LiveRequest, type StartResult, type UseNapsterSessionOptions } from './useNapsterSession';
 import { PHONE_FRAME, cropAspect, usePortraitPhone } from './frameMode';
@@ -91,7 +91,7 @@ export function LiveSession(props: LiveSessionProps) {
   const s = useNapsterSession({ start: () => startRef.current(), sdk: props.sdk, request: props.request, limits: props.limits, micCheck: props.micCheck });
   const { state, ctx } = s;
   const song = s.song ?? (songTitle ? { title: songTitle, lyrics: songLyrics } : undefined);
-  const [sheet, setSheet] = useState<'volume' | 'flag' | null>(null);
+  const [sheet, setSheet] = useState<'volume' | 'flag' | 'story' | null>(null);
 
   // Begin on mount. begin() ignores a second call while connecting, so StrictMode's double effect is harmless.
   const beginRef = useRef(s.begin);
@@ -143,6 +143,12 @@ export function LiveSession(props: LiveSessionProps) {
   const onEnd = () => {
     haptics.light();
     void s.end('user');
+  };
+  const onStory = (st: { title: string; body: string }) => {
+    setSheet(null);
+    haptics.light();
+    s.sayStory(st.title, st.body, parentTitle);
+    toast.info(`Telling "${st.title}"`, { icon: '📖' });
   };
   const onSong = () => {
     if (!song) return;
@@ -319,12 +325,14 @@ export function LiveSession(props: LiveSessionProps) {
           <Control icon={s.muted ? '🔇' : '🎙️'} label={s.muted ? 'Unmute' : 'Mute'} ariaLabel={s.muted ? 'Unmute microphone' : 'Mute microphone'} pressed={s.muted} disabled={!active} onClick={() => (s.muted ? s.unmute() : s.mute())} />
           <Control icon="🔊" label="Volume" onClick={() => setSheet('volume')} disabled={!active} />
           {song ? <Control icon="🎵" label="Song" ariaLabel="Our song" tone="sun" onClick={onSong} disabled={state !== 'live'} /> : null}
+          {s.stories.length ? <Control icon="📖" label="Story" ariaLabel="Tell a story" tone="sun" onClick={() => setSheet('story')} disabled={state !== 'live'} /> : null}
           <Control icon="👋" label="End" tone="coral" ariaLabel="End call" onClick={onEnd} disabled={!active} />
           <Control icon="⚑" label="Flag" ariaLabel="Flag a concern" onClick={() => setSheet('flag')} disabled={!active || !ctx.sessionId} />
         </div>
       </nav>
 
       <VolumeSheet open={sheet === 'volume'} onClose={() => setSheet(null)} volume={s.volume} onChange={s.setVolume} />
+      <StorySheet open={sheet === 'story'} onClose={() => setSheet(null)} stories={s.stories} onPick={onStory} />
       <FlagSheet open={sheet === 'flag'} onClose={() => setSheet(null)} parentTitle={parentTitle} onSubmit={s.flagManually} />
 
       {state === 'failed' ? (

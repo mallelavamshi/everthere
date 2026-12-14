@@ -121,3 +121,25 @@ export function VolumeSheet({ open, onClose, volume, onChange }: { open: boolean
     </Sheet>
   );
 }
+
+/** Picks one of the parent's stories for the avatar to tell. */
+export function StorySheet({ open, onClose, stories, onPick }: { open: boolean; onClose: () => void; stories: { id: string; title: string; body: string }[]; onPick: (s: { id: string; title: string; body: string }) => void }) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Tell a story">
+      <ul className="flex flex-col gap-2 pb-2">
+        {stories.map((s) => (
+          <li key={s.id}>
+            <button
+              type="button"
+              onClick={() => onPick(s)}
+              className="flex min-h-[52px] w-full items-center gap-2 rounded-seg border-2 border-ink bg-white px-4 text-left text-[16px] font-medium active:bg-cream"
+            >
+              <span aria-hidden="true">📖</span>
+              <span className="truncate">{s.title}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Sheet>
+  );
+}

@@ -8,6 +8,7 @@ import { Creating } from '../avatar/Creating';
 import { MyAvatar } from '../avatar/MyAvatar';
 import { TestAndApprove } from '../avatar/TestAndApprove';
 import { CaregiversTab } from '../caregivers/CaregiversTab';
+import { AboutChild } from '../plan/AboutChild';
 import { ComfortPlan } from '../plan/ComfortPlan';
 import { SessionDetail } from '../sessions/SessionDetail';
 import { SessionsTab } from '../sessions/SessionsTab';
@@ -62,6 +63,7 @@ export function ParentRoutes() {
       <Route path="caregivers" element={<CaregiversTab />} />
       <Route path="children/new" element={<ChildForm />} />
       <Route path="children/:childId/plan/:avatarId" element={<ComfortPlan />} />
+      <Route path="children/:childId/about" element={<AboutChild />} />
       <Route path="children/:id" element={<EditChildRoute />} />
       <Route path="*" element={<Navigate to="/parent" replace />} />
     </Routes>

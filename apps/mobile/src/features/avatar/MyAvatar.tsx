@@ -103,8 +103,8 @@ export function MyAvatar() {
         </Button>
 
         {kids.data?.length ? (
-          <section aria-label="Comfort plans" className="flex flex-col gap-2">
-            <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText">Comfort plans</h2>
+          <section aria-label="Together" className="flex flex-col gap-2">
+            <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText">Together</h2>
             <Card className="!p-0">
               {kids.data.map((c) => (
                 <button
@@ -115,7 +115,7 @@ export function MyAvatar() {
                 >
                   <span className="truncate">
                     <span aria-hidden="true">💛 </span>
-                    {c.name}'s comfort plan
+                    {c.name} & me
                   </span>
                   <span aria-hidden="true" className="text-[18px]">
                     ›
