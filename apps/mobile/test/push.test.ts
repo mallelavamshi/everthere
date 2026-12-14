@@ -19,9 +19,19 @@ vi.mock('@capacitor/core', async (orig) => ({
   Capacitor: { isNativePlatform: () => platform.native, getPlatform: () => platform.name },
 }));
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: pn }));
+const granted = vi.hoisted(() => ({ listeners: new Set<() => void>() }));
 vi.mock('../src/lib/api', async (orig) => ({ ...(await orig<typeof import('../src/lib/api')>()), api: apiMock }));
+vi.mock('../src/lib/notifications', () => ({
+  onNotificationsGranted: (cb: () => void) => {
+    granted.listeners.add(cb);
+    return () => granted.listeners.delete(cb);
+  },
+}));
 
-import { onPushTap, pushActive, registerPush, resetPush, unregisterPush } from '../src/lib/push';
+import { onPushTap, pushActive, pushEligible, registerPush, resetPush, syncPush, unregisterPush } from '../src/lib/push';
+
+/** The friendly primer + OS prompt (lib/notifications) just got a yes. */
+const grant = () => [...granted.listeners].forEach((l) => l());
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const fire = (event: string, e: unknown) => (pn.listeners.get(event) ?? []).forEach((l) => l(e));
@@ -32,7 +42,8 @@ beforeEach(() => {
   platform.name = 'android';
   platform.native = true;
   pn.listeners.clear();
-  pn.receive = 'prompt';
+  granted.listeners.clear();
+  pn.receive = 'granted';
   pn.checkPermissions.mockReset().mockImplementation(async () => ({ receive: pn.receive }));
   pn.requestPermissions.mockReset().mockImplementation(async () => ({ receive: 'granted' }));
   pn.register.mockReset().mockImplementation(async () => {
@@ -50,13 +61,36 @@ afterEach(() => {
 });
 
 describe('push registration', () => {
-  it('after sign-in: asks the OS (Android 13+), registers, and saves the token for this user', async () => {
+  it('after sign-in, with notifications already allowed: registers and saves the token for this user', async () => {
     await registerPush('u1');
     await tick();
-    expect(pn.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(pn.requestPermissions).not.toHaveBeenCalled();
     expect(pn.register).toHaveBeenCalledTimes(1);
     expect(apiMock).toHaveBeenCalledWith('/push-tokens', { method: 'PUT', json: { token: 'fcm-token-1', platform: 'android' } });
     expect(pushActive()).toBe(true);
+  });
+
+  it('never asks the OS itself: waits until the friendly primer gets a yes, then registers', async () => {
+    pn.receive = 'prompt';
+    await registerPush('u1');
+    await tick();
+    expect(pn.requestPermissions).not.toHaveBeenCalled();
+    expect(pn.register).not.toHaveBeenCalled();
+    grant();
+    await tick();
+    await tick();
+    expect(pn.requestPermissions).not.toHaveBeenCalled();
+    expect(pn.register).toHaveBeenCalledTimes(1);
+    expect(apiMock).toHaveBeenCalledWith('/push-tokens', { method: 'PUT', json: { token: 'fcm-token-1', platform: 'android' } });
+  });
+
+  it('a yes that comes after sign-out registers nothing', async () => {
+    pn.receive = 'prompt';
+    await registerPush('u1');
+    await unregisterPush();
+    grant();
+    await tick();
+    expect(pn.register).not.toHaveBeenCalled();
   });
 
   it('does nothing at all unless the build turns push on (no Firebase yet)', async () => {
@@ -74,25 +108,6 @@ describe('push registration', () => {
     platform.name = 'ios';
     await registerPush('u2');
     expect(pn.register).not.toHaveBeenCalled();
-  });
-
-  it('does not ask when already granted (Android 12 and below)', async () => {
-    pn.receive = 'granted';
-    await registerPush('u1');
-    expect(pn.requestPermissions).not.toHaveBeenCalled();
-    expect(pn.register).toHaveBeenCalledTimes(1);
-  });
-
-  it('stops quietly when the OS prompt is declined, and does not nag after a decline', async () => {
-    pn.requestPermissions.mockResolvedValue({ receive: 'denied' });
-    await registerPush('u1');
-    expect(pn.register).not.toHaveBeenCalled();
-    resetPush();
-    pn.receive = 'prompt-with-rationale';
-    await registerPush('u1');
-    expect(pn.requestPermissions).toHaveBeenCalledTimes(1);
-    expect(pn.register).not.toHaveBeenCalled();
-    expect(pushActive()).toBe(false);
   });
 
   it('registers once per signed-in person; a new token (refresh) is saved again', async () => {
@@ -127,11 +142,58 @@ describe('push registration', () => {
     expect(apiMock).not.toHaveBeenCalled();
   });
 
+  it('signed out while the token was being saved: the saved token is deleted again', async () => {
+    let finishPut: () => void = () => {};
+    apiMock.mockImplementation(async (_p: string, init?: unknown) =>
+      (init as { method: string }).method === 'PUT' ? new Promise((r) => (finishPut = () => r({ ok: true }))) : { ok: true },
+    );
+    await registerPush('u1');
+    await tick();
+    await unregisterPush();
+    finishPut();
+    await tick();
+    await tick();
+    expect(apiMock).toHaveBeenLastCalledWith('/push-tokens/fcm-token-1', expect.objectContaining({ method: 'DELETE' }));
+    expect(pushActive()).toBe(false);
+  });
+
   it('a failing delete at sign-out is swallowed', async () => {
     await registerPush('u1');
     await tick();
     apiMock.mockRejectedValue(new Error('offline'));
     await expect(unregisterPush()).resolves.toBeUndefined();
+  });
+});
+
+describe('who gets push on this phone', () => {
+  const me = (r: Partial<{ parent: boolean; adminOrgs: { id: string; name: string }[]; teacherOrgs: { id: string; name: string }[]; homeCaregiverFamilies: { id: string; label: string }[] }>) => ({
+    roles: { parent: false, adminOrgs: [], teacherOrgs: [], homeCaregiverFamilies: [], ...r },
+  });
+  const org = [{ id: 'o1', name: 'Sunny' }];
+  const tablet = { deviceId: 'd1', orgId: 'o1' } as never;
+
+  it('parents and daycare admins on their own phone; never teachers, nannies or a classroom tablet', () => {
+    expect(pushEligible(me({ parent: true }), null)).toBe(true);
+    expect(pushEligible(me({ adminOrgs: org }), null)).toBe(true);
+    expect(pushEligible(me({ teacherOrgs: org }), null)).toBe(false);
+    expect(pushEligible(me({ homeCaregiverFamilies: [{ id: 'f', label: 'Doe' }] }), null)).toBe(false);
+    expect(pushEligible(me({ parent: true, adminOrgs: org }), tablet)).toBe(false);
+  });
+
+  it('a phone that becomes a classroom tablet drops its token', async () => {
+    await syncPush('admin1', true);
+    await tick();
+    expect(pushActive()).toBe(true);
+    apiMock.mockClear();
+    await syncPush('admin1', false);
+    expect(apiMock).toHaveBeenCalledWith('/push-tokens/fcm-token-1', expect.objectContaining({ method: 'DELETE' }));
+    expect(pushActive()).toBe(false);
+  });
+
+  it('a teacher-only or nanny-only person never registers', async () => {
+    await syncPush('t1', false);
+    expect(pn.checkPermissions).not.toHaveBeenCalled();
+    expect(pn.register).not.toHaveBeenCalled();
   });
 });
 

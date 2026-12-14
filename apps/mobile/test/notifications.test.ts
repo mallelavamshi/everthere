@@ -15,7 +15,7 @@ const ln = vi.hoisted(() => ({
 vi.mock('@capacitor/core', async (orig) => ({ ...(await orig<typeof import('@capacitor/core')>()), Capacitor: { isNativePlatform: () => true } }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: ln }));
 
-import { clearNotifications, notificationPrimer, onNotificationTap, setPrimerAllowed, showAlertNotifications } from '../src/lib/notifications';
+import { clearNotifications, notificationPrimer, onNotificationsGranted, onNotificationTap, setPrimerAllowed, showAlertNotifications } from '../src/lib/notifications';
 import { clearSessionStorage } from '../src/lib/storage';
 
 const alert = (id: string): AlertView => ({ id, kind: 'summary', refId: `s-${id}`, title: `Title ${id}`, body: 'Body', readAt: null, createdAt: 1 });
@@ -46,6 +46,28 @@ describe('local notifications', () => {
     expect(ln.schedule).toHaveBeenCalledTimes(1);
     const n = (ln.schedule.mock.calls[0] as unknown as [{ notifications: Array<{ title: string; extra: unknown }> }])[0].notifications;
     expect(n[0]).toMatchObject({ title: 'Title a', extra: { kind: 'summary', refId: 's-a' } });
+  });
+
+  it('tells push the moment the parent allows notifications (and not when they decline)', async () => {
+    const yes = vi.fn();
+    const off = onNotificationsGranted(yes);
+    const p = showAlertNotifications([alert('a')]);
+    await tick();
+    expect(yes).not.toHaveBeenCalled();
+    notificationPrimer.answer(true);
+    await p;
+    expect(yes).toHaveBeenCalledTimes(1);
+    off();
+    notificationPrimer.reset();
+    ln.requestPermissions.mockResolvedValue({ display: 'denied' });
+    const no = vi.fn();
+    const off2 = onNotificationsGranted(no);
+    const q = showAlertNotifications([alert('b')]);
+    await tick();
+    notificationPrimer.answer(true);
+    await q;
+    expect(no).not.toHaveBeenCalled();
+    off2();
   });
 
   it('shows nothing, and does not ask again, when the parent says not now', async () => {

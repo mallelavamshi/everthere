@@ -1,10 +1,14 @@
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
+import type { MeResponse } from '@everthere/shared';
 import { api } from './api';
+import { onNotificationsGranted } from './notifications';
+import type { DeviceRegistration } from './storage';
 
 // Push notifications (Android, Firebase Cloud Messaging). Off unless the build sets VITE_PUSH_ENABLED=1: without
 // google-services.json Firebase isn't initialized and PushNotifications.register() crashes natively.
-// Permission is the OS prompt only (Android 13+), asked once after sign-in. Never throws.
+// This module never asks for permission: it registers when notifications are already allowed, or once the friendly
+// primer (lib/notifications, calm screens only) gets a yes. Never throws.
 
 export const pushEnabled = (): boolean => import.meta.env.VITE_PUSH_ENABLED === '1';
 
@@ -22,9 +26,13 @@ let wantedUser: string | null = null;
 /** The token the API holds for `wantedUser`, once saved. */
 let savedToken: string | null = null;
 let listening: Promise<void> | null = null;
+/** Unsubscribe of a registration waiting for the primer's yes. */
+let waitingForGrant: (() => void) | null = null;
 
 /** Tests only: forget everything. */
 export function resetPush(): void {
+  waitingForGrant?.();
+  waitingForGrant = null;
   wantedUser = null;
   savedToken = null;
   listening = null;
@@ -33,12 +41,25 @@ export function resetPush(): void {
 /** True once this phone's token is registered for the signed-in person (the alerts poller then stays quiet). */
 export const pushActive = (): boolean => savedToken != null;
 
+/**
+ * Only people who receive pushes register: parents and daycare admins, on their own phone. Never a registered
+ * classroom tablet (a shared lock screen), and never a teacher-only or nanny-only account.
+ */
+export function pushEligible(me: Pick<MeResponse, 'roles'>, device: DeviceRegistration | null): boolean {
+  if (device) return false;
+  return me.roles.parent || me.roles.adminOrgs.length > 0;
+}
+
+const deleteToken = (token: string) => api(`/push-tokens/${encodeURIComponent(token)}`, { method: 'DELETE', timeoutMs: 5_000 });
+
 async function saveToken(token: string): Promise<void> {
   const user = wantedUser;
   if (!user || !token) return;
   try {
     await api('/push-tokens', { method: 'PUT', json: { token, platform: 'android' } });
     if (wantedUser === user) savedToken = token;
+    // Signed out, or the phone became a tablet, while the token was on its way: take it back.
+    else await deleteToken(token);
   } catch {
     /* offline or signed out meanwhile: the next sign-in registers again */
   }
@@ -53,34 +74,60 @@ function listen(): Promise<void> {
   return listening;
 }
 
-/** After sign-in: ask the OS once (Android 13+), register with Firebase, and hand the token to the API. */
-export async function registerPush(userId: string): Promise<void> {
-  if (!canPush() || wantedUser === userId) return;
-  wantedUser = userId;
-  savedToken = null;
+async function registerNow(userId: string): Promise<void> {
+  if (wantedUser !== userId) return;
   try {
-    let { receive } = await PushNotifications.checkPermissions();
-    // Only a first-time 'prompt' asks: after a decline ('prompt-with-rationale') we don't nag.
-    if (receive === 'prompt') ({ receive } = await PushNotifications.requestPermissions());
-    if (receive !== 'granted' || wantedUser !== userId) return;
     await listen();
+    if (wantedUser !== userId) return;
     await PushNotifications.register();
   } catch {
     /* push is a nicety: the in-app bell still shows everything */
   }
 }
 
-/** Sign-out (before the session ends, while the API still accepts us): forget this phone. Best-effort. */
+/** After sign-in: register now if notifications are already allowed, else once the primer gets a yes. */
+export async function registerPush(userId: string): Promise<void> {
+  if (!canPush() || wantedUser === userId) return;
+  waitingForGrant?.();
+  waitingForGrant = null;
+  wantedUser = userId;
+  savedToken = null;
+  try {
+    const { receive } = await PushNotifications.checkPermissions();
+    if (wantedUser !== userId) return;
+    if (receive === 'granted') {
+      await registerNow(userId);
+      return;
+    }
+    const off = onNotificationsGranted(() => {
+      off();
+      if (waitingForGrant === off) waitingForGrant = null;
+      void registerNow(userId);
+    });
+    waitingForGrant = off;
+  } catch {
+    /* push is a nicety: the in-app bell still shows everything */
+  }
+}
+
+/** Sign-out (before the session ends, while the API still accepts us), or the phone became a tablet. Best-effort. */
 export async function unregisterPush(): Promise<void> {
+  waitingForGrant?.();
+  waitingForGrant = null;
   const token = savedToken;
   wantedUser = null;
   savedToken = null;
   if (!token) return;
   try {
-    await api(`/push-tokens/${encodeURIComponent(token)}`, { method: 'DELETE', timeoutMs: 5_000 });
+    await deleteToken(token);
   } catch {
     /* the server drops it when FCM reports it gone, or when someone else registers this phone */
   }
+}
+
+/** Keeps this phone's registration in step with who is signed in and whether they should get pushes. */
+export function syncPush(userId: string, eligible: boolean): Promise<void> {
+  return eligible ? registerPush(userId) : unregisterPush();
 }
 
 /** A notification's route, only when it is an in-app path. */

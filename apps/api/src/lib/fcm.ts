@@ -101,20 +101,21 @@ type FcmErrorBody = {
   };
 };
 
-/** HTTP 404, UNREGISTERED, or INVALID_ARGUMENT about the token itself: the token is dead and should be dropped. */
-function isInvalidToken(status: number, body: FcmErrorBody | null): boolean {
-  if (status === 404) return true;
+/**
+ * Dead tokens only, judged by FCM's own error body: UNREGISTERED or SENDER_ID_MISMATCH, or NOT_FOUND /
+ * INVALID_ARGUMENT that is about the token itself. A bare 404 is NOT enough: a wrong project_id also answers 404, and
+ * must not wipe every token.
+ */
+function isInvalidToken(body: FcmErrorBody | null): boolean {
   const e = body?.error;
   if (!e) return false;
   const codes = (e.details ?? []).map((d) => d.errorCode);
-  if (codes.includes('UNREGISTERED')) return true;
-  if (e.status === 'INVALID_ARGUMENT' || codes.includes('INVALID_ARGUMENT')) {
-    const aboutToken =
-      /registration token/i.test(e.message ?? '') ||
-      (e.details ?? []).some((d) => (d.fieldViolations ?? []).some((v) => v.field === 'message.token'));
-    return aboutToken;
-  }
-  return false;
+  if (codes.includes('UNREGISTERED') || codes.includes('SENDER_ID_MISMATCH')) return true;
+  const aboutToken =
+    /registration token/i.test(e.message ?? '') ||
+    (e.details ?? []).some((d) => (d.fieldViolations ?? []).some((v) => v.field === 'message.token'));
+  if (!aboutToken) return false;
+  return e.status === 'NOT_FOUND' || e.status === 'INVALID_ARGUMENT' || codes.includes('INVALID_ARGUMENT');
 }
 
 /**
@@ -156,7 +157,7 @@ export async function sendPush(
         } catch {
           /* not JSON */
         }
-        if (isInvalidToken(res.status, body)) {
+        if (isInvalidToken(body)) {
           invalid.push(t);
           return;
         }

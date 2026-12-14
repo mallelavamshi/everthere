@@ -357,6 +357,31 @@ describe('notifyUsers', () => {
     expect((await tokens("token IN ('tok-nu-good', 'tok-nu-gone', 'tok-nu-bad', 'tok-nu-other')")).map((r) => r.token)).toEqual(['tok-nu-good', 'tok-nu-other']);
   });
 
+  it('a bare 404 (e.g. a wrong project) keeps the token; SENDER_ID_MISMATCH and NOT_FOUND about the token delete it', async () => {
+    const sa = await testServiceAccount();
+    await seedRows(env, {
+      push_token: [
+        { token: 'tok-nf-bare', user_id: 'nf1', platform: 'android', updated_at: 1 },
+        { token: 'tok-nf-sender', user_id: 'nf1', platform: 'android', updated_at: 1 },
+        { token: 'tok-nf-token', user_id: 'nf1', platform: 'android', updated_at: 1 },
+      ],
+    });
+    const { fetch } = fcmFetch((t) =>
+      t === 'tok-nf-bare'
+        ? Response.json({ error: { code: 404, status: 'NOT_FOUND', message: 'Requested entity was not found.' } }, { status: 404 })
+        : t === 'tok-nf-sender'
+          ? Response.json(
+              { error: { code: 403, status: 'PERMISSION_DENIED', message: 'SenderId mismatch', details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'SENDER_ID_MISMATCH' }] } },
+              { status: 403 },
+            )
+          : Response.json({ error: { code: 404, status: 'NOT_FOUND', message: 'The registration token is not registered' } }, { status: 404 }),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await notifyUsers({ ...(env as Env), FCM_SERVICE_ACCOUNT: sa.json } as Env, ['nf1'], { title: 't', body: 'b' }, { fetch });
+    warn.mockRestore();
+    expect((await tokens('user_id = ?', 'nf1')).map((r) => r.token)).toEqual(['tok-nf-bare']);
+  });
+
   it('a server error keeps the token', async () => {
     const sa = await testServiceAccount();
     await seedRows(env, { push_token: [{ token: 'tok-nu-500', user_id: 'nu5', platform: 'android', updated_at: 1 }] });

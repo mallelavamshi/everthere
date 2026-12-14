@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { startAlertsPoller, stopAlertsPoller } from '../lib/alertsPoller';
 import { notificationPrimer, onNotificationTap, setPrimerAllowed, useNotificationPrimer } from '../lib/notifications';
-import { onPushTap, registerPush } from '../lib/push';
+import { onPushTap, pushEligible, syncPush } from '../lib/push';
 import { Button, Sheet } from '../ui';
 import { useSession } from './SessionContext';
 
@@ -62,10 +62,12 @@ export function AlertsBridge() {
 
   useEffect(() => onNotificationTap((path) => navigate(path)), [navigate]);
 
-  // Push (when the build has it): register this phone for the signed-in person, but never a shared classroom tablet.
+  // Push (when the build has it): parents and daycare admins on their own phone. A phone that becomes a classroom
+  // tablet drops its token. Permission comes only through the primer above (calm screens), never on mount.
+  const wantsPush = pushEligible(me, device);
   useEffect(() => {
-    if (!device) void registerPush(userId);
-  }, [device, userId]);
+    void syncPush(userId, wantsPush);
+  }, [userId, wantsPush]);
   useEffect(() => onPushTap((path) => navigate(path)), [navigate]);
 
   return <NotificationPrimer />;

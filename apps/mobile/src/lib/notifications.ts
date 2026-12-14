@@ -88,15 +88,29 @@ function askFirst(): Promise<boolean> {
   });
 }
 
+// Push (lib/push) never asks the OS itself: it waits here for the yes this primer path gets.
+const grantedListeners = new Set<() => void>();
+/** Called each time this path finds notifications allowed. Returns the unsubscribe. */
+export function onNotificationsGranted(cb: () => void): () => void {
+  grantedListeners.add(cb);
+  return () => grantedListeners.delete(cb);
+}
+const emitGranted = () => [...grantedListeners].forEach((l) => l());
+
 /** true when notifications may be shown. Asks (politely, once per launch) when the OS has not been asked yet. */
 export async function ensureNotificationPermission(): Promise<boolean> {
   if (!isNative()) return false;
   try {
     const cur = (await LocalNotifications.checkPermissions()).display;
-    if (cur === 'granted') return true;
+    if (cur === 'granted') {
+      emitGranted();
+      return true;
+    }
     if (cur === 'denied' || declined) return false;
     if (!(await whenAllowed()) || !(await askFirst())) return false;
-    return (await LocalNotifications.requestPermissions()).display === 'granted';
+    const ok = (await LocalNotifications.requestPermissions()).display === 'granted';
+    if (ok) emitGranted();
+    return ok;
   } catch {
     return false;
   }
