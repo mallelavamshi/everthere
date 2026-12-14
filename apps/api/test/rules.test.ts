@@ -118,9 +118,9 @@ describe('assertRulesAllow', () => {
         mk('s2', iso('2026-01-15T13:00:00Z')),
         mk('yest', iso('2026-01-15T04:30:00Z')), // 23:30 local yesterday: not counted
         mk('failed', iso('2026-01-15T14:00:00Z'), { status: 'failed' }),
-        mk('day1', iso('2026-01-15T14:10:00Z'), { org_id: id('A') }),
-        mk('day2', iso('2026-01-15T14:20:00Z'), { org_id: id('A') }),
-        mk('day3', iso('2026-01-15T14:30:00Z'), { org_id: id('A') }),
+        mk('day1', iso('2026-01-15T14:10:00Z'), { org_id: id('A'), caregiver_user_id: id('T') }),
+        mk('day2', iso('2026-01-15T14:20:00Z'), { org_id: id('A'), caregiver_user_id: id('T') }),
+        mk('day3', iso('2026-01-15T14:30:00Z'), { org_id: id('A'), caregiver_user_id: id('T') }),
       ],
     });
     await expect(assertRulesAllow(e, id('C'), now)).resolves.toBeTruthy(); // 2 counted

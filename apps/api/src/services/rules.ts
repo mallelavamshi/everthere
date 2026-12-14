@@ -1,3 +1,4 @@
+import { FAMILY_CALL_SQL } from '../lib/familyCall';
 import type { ChildRulesView } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
@@ -74,8 +75,8 @@ export async function assertRulesAllow(env: E, childId: string, now: number): Pr
     // Family calls that actually started today (local day); daycare sessions and failed starts don't count.
     const row = await env.DB
       .prepare(
-        `SELECT COUNT(*) AS n FROM comfort_session
-         WHERE child_id = ? AND org_id IS NULL AND kind = 'child' AND status != 'failed' AND started_at >= ? AND started_at <= ?`,
+        `SELECT COUNT(*) AS n FROM comfort_session s
+         WHERE s.child_id = ? AND ${FAMILY_CALL_SQL} AND s.kind = 'child' AND s.status != 'failed' AND s.started_at >= ? AND s.started_at <= ?`,
       )
       .bind(childId, orgDayStart(tz, now), now)
       .first<{ n: number }>();

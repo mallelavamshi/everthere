@@ -1,3 +1,4 @@
+import { FAMILY_CALL_SQL } from '../lib/familyCall';
 import type { Context } from 'hono';
 import type { AppEnv, Env } from '../env';
 import { sendPush, type FcmDeps, type PushPayload } from '../lib/fcm';
@@ -101,7 +102,7 @@ export async function notifyCallStarted(env: PushEnv, sessionId: string, notify:
        JOIN child c ON c.id = s.child_id
        LEFT JOIN user u ON u.id = s.caregiver_user_id
        LEFT JOIN child_rules r ON r.child_id = s.child_id
-       WHERE s.id = ? AND s.kind = 'child' AND s.org_id IS NULL`,
+       WHERE s.id = ? AND s.kind = 'child' AND ${FAMILY_CALL_SQL}`,
     )
     .bind(sessionId)
     .first<{ caregiver_user_id: string; child_name: string; family_id: string; caregiver_name: string | null; notify_on_start: number }>();

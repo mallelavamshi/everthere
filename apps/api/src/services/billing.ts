@@ -1,3 +1,4 @@
+import { FAMILY_CALL_SQL } from '../lib/familyCall';
 import type { PlanStatus, UsageView } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
@@ -258,7 +259,8 @@ export async function familyOfChild(env: E, childId: string): Promise<string | n
 // ---- the usage ledger -------------------------------------------------------------------------------------------
 
 /**
- * Counts a finalized family call (kind 'child', no org: daycare calls are never counted) once, in the window that
+ * Counts a finalized family call (kind 'child', no org or started by a parent of the child: a real daycare call is
+ * never counted) once, in the window that
  * held its start, with that window's included seconds. Idempotent (session_id is the key). Usage is recorded even with
  * billing off; erasing an account never deletes it. Returns whether this call added the entry.
  */
@@ -266,7 +268,7 @@ export async function recordUsage(env: E, sessionId: string, now = Date.now(), n
   const s = await env.DB
     .prepare(
       `SELECT s.started_at, s.duration_s, c.family_id FROM comfort_session s JOIN child c ON c.id = s.child_id
-       WHERE s.id = ? AND s.kind = 'child' AND s.org_id IS NULL`,
+       WHERE s.id = ? AND s.kind = 'child' AND ${FAMILY_CALL_SQL}`,
     )
     .bind(sessionId)
     .first<{ started_at: number; duration_s: number | null; family_id: string }>();

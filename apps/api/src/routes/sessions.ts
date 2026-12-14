@@ -102,18 +102,23 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
     const dailyLimit = await creditGuard.dailyLimitFor(env, actor);
     const setup = await loadSessionSetup(env, b.childId, b.avatarId, now);
     if (!setup?.agentId) throw apiError('INVALID', 'Avatar is not ready yet');
+    // The org is recorded on the row (for display and the tablet's scope), but it never decides the rules or billing on
+    // its own: a parent calling their own child is a family call even through a daycare path (an org the parent runs,
+    // or a classroom tablet they act on). Only real teacher and shared-tablet calls by non-parents are the daycare's.
     const orgId = actingOrg ?? (await daycareOrgOf(env, actor, b.childId));
+    const familyCall = orgId == null || (await isParentOf(env, actor, b.childId));
     // Parent rules apply to family calls only (parents, nannies); a daycare teacher's calls are the daycare's own.
-    const maxCallMs = orgId == null ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
+    const maxCallMs = familyCall ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
     // Family calls need the family's plan and minutes (BILLING_ENABLED only); daycare calls are never gated or counted.
-    if (orgId == null) {
+    if (familyCall) {
       const familyId = await familyOfChild(env, b.childId);
       if (familyId) await assertCanCall(env, familyId, now);
     }
     // Never the raw child id (seeded ids contain dots): a stable derived id, asserted against Napster's pattern.
     const externalClientId = await childClientId(b.childId);
     // Task 32: the avatar knows why it was called and who is with the child from its first word.
-    const situation = await loadCallSituation(env, { reason: b.reason, caregiver_user_id: actor, org_id: orgId ?? null });
+    // A parent is never introduced as "their teacher": their call is set at home, by first name.
+    const situation = await loadCallSituation(env, { reason: b.reason, caregiver_user_id: actor, org_id: familyCall ? null : orgId });
 
     // 3. Claim the child's slot atomically (also re-checks the daily limit, so parallel starts can't overshoot it).
     const sessionId = newId();
@@ -184,7 +189,7 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
       throw apiError('INVALID', 'The session was ended while it was starting');
     }
     // Parents hear that a family call started (after the response; never breaks the start).
-    if (orgId == null) await afterResponse(c, () => notifyCallStarted(env, sessionId, notifier(env, opts.push)));
+    if (familyCall) await afterResponse(c, () => notifyCallStarted(env, sessionId, notifier(env, opts.push)));
     return c.json({ sessionId, token: conn.token, maxCallMs });
   });
 

@@ -7,6 +7,7 @@ import { signActingToken, ACTING_TTL_MS } from '../src/auth/acting';
 import { testVerify, testFetchProfile, authAs, seedRows } from './helpers';
 import { childClientId } from '../src/lib/clientIds';
 import { loadCallSituation, TEST_SESSION_CONTEXT } from '../src/services/sessions';
+import { notifyCallStarted } from '../src/services/notify';
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -896,5 +897,61 @@ describe('subscription and minutes (BILLING_ENABLED)', () => {
       family_subscription: [{ family_id: w.id('FH'), status: 'trial', is_trial: 1, sub_started_at: NOW - DAY, period_end: NOW + 6 * DAY, updated_at: 1 }],
     });
     expect((await start(setup(fake(), ON), w.id('T'), startBody(w, 'CH', 'avH'))).status).toBe(200);
+  });
+});
+
+describe('a parent calling their own child is a family call (final review I8)', () => {
+  const ON = { BILLING_ENABLED: '1' };
+
+  it('the exploit: parent makes an org, co-parent links the child to it; the parent\'s calls still need the plan', async () => {
+    const s = setup(fake(), ON);
+    const w = await world('i8a_');
+    // 1. P creates an org (P is its admin) with a classroom and an enrollment code.
+    const org = await json<{ id: string }>(await call(s, w.id('P'), 'POST', '/api/orgs', { name: 'Home Org', address: '', timezone: 'UTC' }));
+    const room = await json<{ id: string }>(await call(s, w.id('P'), 'POST', `/api/orgs/${org.id}/classrooms`, { name: 'Den', emoji: '🏠' }));
+    const en = await json<{ code: string }>(await call(s, w.id('P'), 'POST', `/api/orgs/${org.id}/enrollments`, { classroomId: room.id, childName: 'Mia' }));
+    // 2. Co-parent P2 redeems it for Mia: Mia now has a daycare connection to P's org.
+    expect((await call(s, w.id('P2'), 'POST', '/api/invites/redeem', { code: en.code, existingChildId: w.id('C1') })).status).toBe(200);
+    // 3. P's call to Mia is a family call: no plan -> NO_SUBSCRIPTION, nothing reaches Napster.
+    const res = await start(s, w.id('P'), startBody(w));
+    expect(res.status).toBe(402);
+    expect(await errCode(res)).toBe('NO_SUBSCRIPTION');
+    expect(s.f.createConnection).not.toHaveBeenCalled();
+    // A real teacher's call for Mia stays a daycare call: never gated by the family's plan.
+    expect((await start(s, w.id('T'), startBody(w))).status).toBe(200);
+  });
+
+  it('a parent who is also the daycare admin: rules apply, the call is counted and the co-parent hears about it', async () => {
+    const w = await world('i8b_');
+    await seedRows(env, {
+      org_member: [{ org_id: w.id('A'), user_id: w.id('P'), role: 'admin' }],
+      child_rules: [{ child_id: w.id('C1'), max_call_min: 5, calls_per_day: null, notify_on_start: 1 }],
+      family_subscription: [{ family_id: w.id('F'), status: 'active', is_trial: 0, sub_started_at: NOW - DAY, period_end: NOW + 29 * DAY, updated_at: 1 }],
+    });
+    const res = await start(setup(fake(), ON), w.id('P'), startBody(w));
+    expect(res.status).toBe(200);
+    const out = await json<{ sessionId: string; maxCallMs: number }>(res);
+    expect(out.maxCallMs).toBe(300_000); // the family's own call-length rule
+    expect((await row(out.sessionId))!.org_id).toBe(w.id('A')); // still recorded for display
+    // The family's calls-per-day count sees it.
+    await env.DB.prepare("UPDATE comfort_session SET status = 'closed', ended_at = ?, duration_s = 60 WHERE id = ?").bind(Date.now(), out.sessionId).run();
+    await env.DB.prepare('UPDATE child_rules SET calls_per_day = 1 WHERE child_id = ?').bind(w.id('C1')).run();
+    const again = await start(setup(fake(), ON), w.id('P'), startBody(w));
+    expect(await errCode(again)).toBe('DAILY_LIMIT');
+    // The co-parent hears that it started.
+    const notify = vi.fn(async (_u: string[], _m: unknown) => undefined);
+    await notifyCallStarted(env as Env, out.sessionId, notify);
+    expect(notify).toHaveBeenCalledWith([w.id('P2')], expect.objectContaining({ data: expect.objectContaining({ kind: 'call_started' }) }));
+  });
+
+  it('acting on a classroom tablet as a parent of the child: a family call; as a real teacher: a daycare call', async () => {
+    const s = setup(fake(), ON);
+    const w = await world('i8c_');
+    await seedRows(env, { org_member: [{ org_id: w.id('A'), user_id: w.id('P'), role: 'admin' }] });
+    const asParent = await start(s, w.id('TAB'), startBody(w), { 'X-Acting-Token': await w.actingFor(w.id('P')) });
+    expect(asParent.status).toBe(402);
+    expect(await errCode(asParent)).toBe('NO_SUBSCRIPTION');
+    const asTeacher = await start(s, w.id('TAB'), startBody(w), { 'X-Acting-Token': await w.actingFor(w.id('T')) });
+    expect(asTeacher.status).toBe(200);
   });
 });

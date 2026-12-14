@@ -268,6 +268,12 @@ describe('usage ledger from finalize', () => {
     expect(await entries(daycare.id('F'))).toHaveLength(0);
   });
 
+  it('a parent of the child calling through a daycare path is still a family call: counted (final review I8)', async () => {
+    const w = await world('ub2p', { s: { caregiver_user_id: 'ub2pP', ended_at: NOW - MIN } }); // org_id set, caller a parent
+    await finalizeSession(env as Env, w.id('s'), deps());
+    expect(await entries(w.id('F'))).toHaveLength(1);
+  });
+
   it('records the window and its allowance from the subscription at the call start', async () => {
     const w = await world('ub3', { s: { org_id: null, caregiver_user_id: 'ub3P', ended_at: NOW - MIN } });
     const a = NOW - 40 * DAY;
