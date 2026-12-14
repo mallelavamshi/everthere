@@ -50,6 +50,22 @@ export const ProfileBody = z.object({
   hardThings: z.string().trim().max(300).default(''),
 });
 
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM (24 hour)');
+
+/** Parent rules for calls. Quiet hours are both set or both null. */
+export const RulesBody = z
+  .object({
+    maxCallMin: z.union([z.literal(5), z.literal(10), z.literal(15)]),
+    callsPerDay: z.number().int().min(1).max(5).nullable(),
+    quietStart: hhmm.nullable(),
+    quietEnd: hhmm.nullable(),
+    notifyOnStart: z.boolean(),
+  })
+  .refine((b) => (b.quietStart == null) === (b.quietEnd == null), { message: 'quietStart and quietEnd must both be set or both empty' });
+
+/** A parent reports something the avatar said. */
+export const ReportBody = z.object({ quote: z.string().trim().min(1).max(1000), note: z.string().trim().max(500).optional() });
+
 export const MemoryBody = z.object({ text: z.string().trim().min(1).max(300) });
 
 export const StoryBody = z.object({ title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(3000) });

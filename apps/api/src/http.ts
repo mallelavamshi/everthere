@@ -17,6 +17,11 @@ export const ERROR_STATUS = {
   /** The shared tablet's device id is not registered to this org (any more): the app must set the tablet up again. */
   DEVICE_UNKNOWN: 403,
   RATE_LIMITED: 429,
+  /** A parent rule (quiet hours, calls per day) says not now. */
+  QUIET_HOURS: 409,
+  DAILY_LIMIT: 409,
+  NO_SUBSCRIPTION: 402,
+  OUT_OF_MINUTES: 402,
   INTERNAL: 502, // deliberate upstream (Napster) failure; unhandled errors use 500 in onError
 } as const;
 

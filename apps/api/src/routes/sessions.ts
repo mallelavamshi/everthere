@@ -5,6 +5,8 @@ import {
   buildSessionContext,
   CheckinBody,
   FlagBody,
+  LIMITS,
+  ReportBody,
   StartSessionBody,
   type PlanInput,
   type SessionContextView,
@@ -44,6 +46,7 @@ import {
   type SessionRow,
 } from '../services/sessions';
 import { loadStories } from '../services/profile';
+import { assertRulesAllow } from '../services/rules';
 
 type C = Context<AppEnv>;
 
@@ -98,6 +101,8 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     const setup = await loadSessionSetup(env, b.childId, b.avatarId, now);
     if (!setup?.agentId) throw apiError('INVALID', 'Avatar is not ready yet');
     const orgId = actingOrg ?? (await daycareOrgOf(env, actor, b.childId));
+    // Parent rules apply to family calls only (parents, nannies); a daycare teacher's calls are the daycare's own.
+    const maxCallMs = orgId == null ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
     // Never the raw child id (seeded ids contain dots): a stable derived id, asserted against Napster's pattern.
     const externalClientId = await childClientId(b.childId);
     // Task 32: the avatar knows why it was called and who is with the child from its first word.
@@ -107,13 +112,13 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     const sessionId = newId();
     const ins = await env.DB
       .prepare(
-        `INSERT INTO comfort_session (id, child_id, avatar_id, caregiver_user_id, org_id, reason, started_at, status, kind)
-         SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', 'child'
+        `INSERT INTO comfort_session (id, child_id, avatar_id, caregiver_user_id, org_id, reason, started_at, status, kind, max_call_ms)
+         SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', 'child', ?
          WHERE NOT EXISTS (${ACTIVE_FOR_CHILD_SQL})
            AND (${creditGuard.DAILY_COUNT_SQL}) < ?`,
       )
       .bind(
-        sessionId, b.childId, b.avatarId, actor, orgId, b.reason, now,
+        sessionId, b.childId, b.avatarId, actor, orgId, b.reason, now, maxCallMs,
         b.childId, now - STALE_SESSION_MS,
         actor, creditGuard.utcDayStart(now), dailyLimit,
       )
@@ -171,7 +176,7 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       await dropConnection();
       throw apiError('INVALID', 'The session was ended while it was starting');
     }
-    return c.json({ sessionId, token: conn.token });
+    return c.json({ sessionId, token: conn.token, maxCallMs });
   });
 
   r.get('/sessions/:id/context', async (c) => {
@@ -203,6 +208,20 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       .bind(id, s.id, b.source, b.category, b.quote, b.severity, Date.now())
       .run();
     if (s.kind === 'child') await notifyFlag(c.env, s.id, { category: b.category, severity: b.severity, quote: b.quote });
+    return c.json({ id });
+  });
+
+  // A parent reports something the avatar said: a low-severity flag the family can see; nobody else may.
+  r.post('/sessions/:id/report', async (c) => {
+    const s = await sessionOr404(c);
+    if (!s.child_id || !(await isParentOf(c.env, c.var.userId, s.child_id))) throw notFound();
+    const b = ReportBody.parse(await readJson(c));
+    const id = newId();
+    // session_flag has no note column: a note rides along after the quote.
+    await c.env.DB
+      .prepare("INSERT INTO session_flag (id, session_id, source, category, quote, severity, created_at) VALUES (?, ?, 'manual', 'reported', ?, 'low', ?)")
+      .bind(id, s.id, b.note ? `${b.quote}\n\nParent's note: ${b.note}` : b.quote, Date.now())
+      .run();
     return c.json({ id });
   });
 

@@ -30,6 +30,10 @@ const COPY: Record<ApiCode, string> = {
   PIN_LOCKED: 'Too many tries. Please wait a little while and try again.',
   DEVICE_UNKNOWN: 'This tablet needs to be set up again',
   RATE_LIMITED: "You're going a bit fast. Take a breath and try again in a moment.",
+  QUIET_HOURS: "It's quiet hours right now.",
+  DAILY_LIMIT: "That's the number of calls set for today.",
+  NO_SUBSCRIPTION: 'EverThere needs an active plan for calls.',
+  OUT_OF_MINUTES: 'No call minutes left this month.',
   INTERNAL: 'Something got tangled on our end. Please try again.',
   NETWORK: "We can't reach EverThere right now. Check your connection and try again 💛",
 };

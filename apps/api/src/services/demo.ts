@@ -216,6 +216,8 @@ async function applyFixture(env: E, f: DemoFixture, now: number, opts: { seed: b
     P(`DELETE FROM child_memory WHERE child_id ${IN} OR child_id ${IN}`, C, DC),
     P(`DELETE FROM child_story WHERE child_id ${IN} OR child_id ${IN}`, C, DC),
     P(`DELETE FROM child_profile WHERE child_id ${IN}`, DC),
+    // Parent rules are reset to the defaults (the fixture has none).
+    P(`DELETE FROM child_rules WHERE child_id ${IN} OR child_id ${IN}`, C, DC),
     P(`DELETE FROM comfort_plan WHERE child_id ${IN} AND (child_id || '|' || avatar_id) ${NOT_IN}`, C, fx.plans),
     P(
       `DELETE FROM classroom_child WHERE (classroom_id IN ${ROOMS_O} OR child_id ${IN}) AND (classroom_id || '|' || child_id) ${NOT_IN}`,

@@ -4,6 +4,7 @@ import type { MoodAfter, Reason, Severity, Tone, FlagCategory } from './domain';
 export const API_ERROR_CODES = [
   'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'INVALID', 'SESSION_ACTIVE', 'AVATARS_BUSY',
   'RESTING', 'DEMO_READ_ONLY', 'INVITE_INVALID', 'PIN_LOCKED', 'DEVICE_UNKNOWN', 'RATE_LIMITED', 'INTERNAL',
+  'QUIET_HOURS', 'DAILY_LIMIT', 'NO_SUBSCRIPTION', 'OUT_OF_MINUTES',
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 export type ApiErrorBody = { error: { code: ApiErrorCode; message: string } };
@@ -108,6 +109,14 @@ export interface SessionContextView {
   song?: SessionSong;
   /** The parent's stories for the child (full text, for the Story button); the system message only names them. */
   stories?: { id: string; title: string; body: string }[];
+}
+/** GET/PUT /api/children/:id/rules: what the parents allow for calls. */
+export interface ChildRulesView {
+  maxCallMin: 5 | 10 | 15;
+  callsPerDay: 1 | 2 | 3 | 4 | 5 | null;
+  quietStart: string | null;
+  quietEnd: string | null;
+  notifyOnStart: boolean;
 }
 /** GET /api/children/:id/profile. */
 export interface ChildProfileView {

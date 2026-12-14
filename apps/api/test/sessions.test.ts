@@ -823,3 +823,38 @@ describe('GET /api/sessions and /api/sessions/:id', () => {
     expect((await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}`)).status).toBe(200);
   });
 });
+
+describe('call length and reporting', () => {
+  it('POST /sessions returns maxCallMs = 600000 by default and 300000 when the rule is 5', async () => {
+    const s = setup();
+    const w = await world('mcm_');
+    const a = await json<{ sessionId: string; maxCallMs: number }>(await start(s, w.id('T'), startBody(w)));
+    expect(a.maxCallMs).toBe(600_000); // a daycare call: the default cap
+    expect((await row(a.sessionId))!.max_call_ms).toBe(600_000);
+    await call(s, w.id('T'), 'POST', `/api/sessions/${a.sessionId}/end`);
+    await seedRows(env, { child_rules: [{ child_id: w.id('CH'), max_call_min: 5, calls_per_day: null, notify_on_start: 1 }] });
+    const h = await json<{ sessionId: string; maxCallMs: number }>(await start(s, w.id('T'), startBody(w, 'CH', 'avH')));
+    expect(h.maxCallMs).toBe(300_000);
+    expect((await row(h.sessionId))!.max_call_ms).toBe(300_000);
+  });
+
+  it('report creates a reported flag; a nanny gets NOT_FOUND', async () => {
+    const s = setup();
+    const w = await world('rep_');
+    const { sessionId } = await started(s, w.id('T'), startBody(w, 'CH', 'avH'));
+    await seedRows(env, { nanny_login: [{ user_id: w.id('T'), family_id: w.id('FH'), username: 'n', username_lc: w.id('n'), password_hash: 'x', created_by: w.id('PH'), created_at: NOW }] });
+    const url = `/api/sessions/${sessionId}/report`;
+    expect((await call(s, w.id('T'), 'POST', url, { quote: 'x' })).status).toBe(404);
+    expect((await call(s, w.id('P'), 'POST', url, { quote: 'x' })).status).toBe(404);
+    expect((await call(s, w.id('PH'), 'POST', url, { quote: '' })).status).toBe(400);
+    expect((await call(s, w.id('PH'), 'POST', url, { quote: 'a'.repeat(1001) })).status).toBe(400);
+    expect((await call(s, w.id('PH'), 'POST', url, { quote: 'a', note: 'n'.repeat(501) })).status).toBe(400);
+    const ok = await call(s, w.id('PH'), 'POST', url, { quote: 'She said something odd', note: 'please look' });
+    expect(ok.status).toBe(200);
+    const flags = await all('SELECT * FROM session_flag WHERE session_id = ?', sessionId);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({ source: 'manual', category: 'reported', severity: 'low' });
+    expect(flags[0]!.quote).toContain('She said something odd');
+    expect(flags[0]!.quote).toContain('please look');
+  });
+});

@@ -13,8 +13,8 @@ export const CRON_DAILY = '0 8 * * *';
 export const FINALIZE_AFTER_MS = 2 * 60_000;
 /** ...and given up on after this long (e.g. Napster never reports a cost), so they can't crowd out newer ones. */
 export const FINALIZE_GIVE_UP_MS = 24 * 60 * 60_000;
-/** Live sessions older than this are past Napster's 10-minute cap and get closed. */
-export const CAP_AFTER_MS = 11 * 60_000;
+/** A live session is closed this long after its own call length (the parent's rule, default 10 min) has run out. */
+export const CAP_GRACE_MS = 60_000;
 export const SWEEP_LIMIT = 20;
 const CAP_LIMIT = 50;
 
@@ -50,15 +50,16 @@ export async function finalizeEnded(env: Env, deps: CronDeps, napster: CronNapst
 export async function capOverdue(env: Env, napster: CronNapster, now: number): Promise<number> {
   const { results } = await env.DB
     .prepare(
-      `SELECT id, napster_session_id FROM comfort_session
-       WHERE status IN ('pending', 'started', 'active') AND ended_at IS NULL AND started_at < ?
+      `SELECT id, napster_session_id, max_call_ms FROM comfort_session
+       WHERE status IN ('pending', 'started', 'active') AND ended_at IS NULL
+         AND started_at + COALESCE(max_call_ms, ${LIMITS.sessionMaxMs}) + ${CAP_GRACE_MS} < ?
        ORDER BY started_at LIMIT ${CAP_LIMIT}`,
     )
-    .bind(now - CAP_AFTER_MS)
-    .all<{ id: string; napster_session_id: string | null }>();
-  const maxS = Math.round(LIMITS.sessionMaxMs / 1000);
+    .bind(now)
+    .all<{ id: string; napster_session_id: string | null; max_call_ms: number | null }>();
   let closed = 0;
   for (const r of results) {
+    const maxS = Math.round((r.max_call_ms ?? LIMITS.sessionMaxMs) / 1000);
     if (r.napster_session_id) {
       await napster.deleteConnection(r.napster_session_id).catch((e) => console.warn('cron: deleteConnection failed', r.id, e));
     }

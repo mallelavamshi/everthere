@@ -159,3 +159,25 @@ describe('alert rows from the cron finalize', () => {
     ]);
   });
 });
+
+describe('capOverdue with a per-call length', () => {
+  it('ends a session 60s after its max_call_ms, not before', async () => {
+    const { id } = await world('cm', {
+      s: { started_at: NOW - 6 * MIN - 30_000, status: 'started', max_call_ms: 5 * MIN }, // 5 min + 60s = 6 min: over
+      st: { started_at: NOW - 5 * MIN - 30_000, status: 'active', max_call_ms: 5 * MIN }, // 30s short of the cap: kept
+    });
+    // A test session has no rule; null max_call_ms falls back to the 10 min default (+60s).
+    await seedRows(env as Env, {
+      comfort_session: [
+        { id: id('old'), napster_session_id: id('oc'), child_id: id('C'), avatar_id: id('av'), caregiver_user_id: id('T'), started_at: NOW - 10 * MIN - 30_000, status: 'started', kind: 'child' },
+      ],
+    });
+    const d = deps();
+    await runCron(EVERY_2, env as Env, d);
+    const s = (await sessionRow(id('s')))!;
+    expect(s.ended_reason).toBe('cap');
+    expect(s.duration_s).toBeLessThanOrEqual(300);
+    expect((await sessionRow(id('st')))!.ended_at).toBeNull();
+    expect((await sessionRow(id('old')))!.ended_at).toBeNull();
+  });
+});
