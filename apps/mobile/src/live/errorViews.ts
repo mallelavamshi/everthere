@@ -129,7 +129,7 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
       return {
         asset: 'empty.resting',
         title: noPlan ? 'Start your plan to make calls' : 'Out of call minutes',
-        body: noPlan ? 'EverThere Family keeps comfort calls going. You can start with a 7-day free trial 💛' : 'Add 60 more minutes to keep comfort calls going 💛',
+        body: noPlan ? 'EverThere Family keeps comfort calls going. See the plans to start one 💛' : 'Add 60 more minutes to keep comfort calls going 💛',
         retry: false,
       };
     }

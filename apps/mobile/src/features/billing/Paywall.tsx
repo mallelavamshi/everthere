@@ -61,6 +61,13 @@ export function Paywall() {
 
   const kinds = (['monthly', 'yearly'] as const).filter((k) => !plans || plans[k]);
   const price = (k: PlanKind) => plans?.[k]?.price ?? FALLBACK_PRICE[k];
+  // Trial words only when the store says this family can still get the trial (Google gives it once per account).
+  const trialDays = plans?.[kind]?.freeTrialDays ?? null;
+  const trial = trialDays !== null;
+  const cta = !trial ? 'Subscribe' : trialDays > 0 ? `Start ${trialDays}-day free trial` : 'Start free trial';
+  const disclosure = trial
+    ? `Free ${trialDays > 0 ? `for ${trialDays} days` : 'at first'}, then ${price(kind)}${PER[kind]}. Renews automatically until you cancel in Google Play.`
+    : `You're charged ${price(kind)} today. Renews automatically at ${price(kind)}${PER[kind]} until you cancel in Google Play.`;
 
   return (
     <Screen title="Plans" back={() => navigate(-1)}>
@@ -97,14 +104,17 @@ export function Paywall() {
               ))}
             </div>
             <Button fullWidth size="lg" loading={busy} onClick={() => void start()}>
-              Start 7-day free trial
+              {cta}
             </Button>
+            <p className="text-[13px] leading-snug text-mutedText">{disclosure}</p>
           </>
         )}
 
-        <p className="text-[13px] leading-snug text-mutedText">
-          Renews automatically at $24.99/month (or $199.99/year) until you cancel in Google Play.
-        </p>
+        {plans ? null : (
+          <p className="text-[13px] leading-snug text-mutedText">
+            Plans renew automatically at $24.99/month (or $199.99/year) until you cancel in Google Play.
+          </p>
+        )}
         <div className="flex justify-center gap-6 text-[14px]">
           <a href={TERMS_URL} target="_blank" rel="noreferrer" className="min-h-[44px] py-3 text-mutedText underline underline-offset-4">
             Terms

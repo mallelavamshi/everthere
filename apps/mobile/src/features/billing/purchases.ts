@@ -1,4 +1,4 @@
-import { Purchases, PRODUCT_CATEGORY, type PurchasesPackage, type PurchasesStoreProduct } from '@revenuecat/purchases-capacitor';
+import { Purchases, PRODUCT_CATEGORY, type Period, type PurchasesPackage, type PurchasesStoreProduct } from '@revenuecat/purchases-capacitor';
 
 /**
  * The only file that imports the store SDK, so tests mock this one module.
@@ -12,6 +12,12 @@ export interface PlanOption {
   kind: PlanKind;
   /** The store's own formatted price, e.g. "$24.99". */
   price: string;
+  /**
+   * Days of free trial this family can still get on this plan, or null for none. Google Play returns only the offers
+   * the account is eligible for, and buying the package uses its default option, so a free phase there is the truth.
+   * 0 when there is a free phase of a length we don't word in days (still a trial, without a number).
+   */
+  freeTrialDays: number | null;
 }
 export interface Offerings {
   monthly?: PlanOption;
@@ -50,6 +56,19 @@ export async function configure(familyId: string): Promise<void> {
   }
 }
 
+const periodDays = (p: Period | null | undefined): number => {
+  if (!p) return 0;
+  if (p.unit === 'DAY') return p.value;
+  if (p.unit === 'WEEK') return p.value * 7;
+  return 0;
+};
+
+/** The free trial the store will actually give on this package (see PlanOption.freeTrialDays). */
+function freeTrialDays(p: PurchasesPackage): number | null {
+  const free = p.product.defaultOption?.freePhase;
+  return free ? periodDays(free.billingPeriod) : null;
+}
+
 export async function offerings(): Promise<Offerings> {
   try {
     const all = await Purchases.getOfferings();
@@ -59,7 +78,7 @@ export async function offerings(): Promise<Offerings> {
       const kind: PlanKind | null = p.packageType === 'MONTHLY' ? 'monthly' : p.packageType === 'ANNUAL' ? 'yearly' : null;
       if (!kind) continue;
       packages.set(p.identifier, p);
-      out[kind] = { id: p.identifier, kind, price: p.product.priceString };
+      out[kind] = { id: p.identifier, kind, price: p.product.priceString, freeTrialDays: freeTrialDays(p) };
     }
     return out;
   } catch (err) {

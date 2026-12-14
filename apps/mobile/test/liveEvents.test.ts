@@ -160,6 +160,9 @@ describe('errorView (friendly full-screen states)', () => {
     expect(v.retry).toBe(false);
     expect(errorView('TEST_CALLS_USED', { mode: 'test' }).body).toMatch(/approve/);
   });
+  it('a parent without a plan is never promised a free trial on the call screen (final review I6)', () => {
+    expect(errorView('NO_SUBSCRIPTION', { mode: 'test' }).body).not.toMatch(/trial|free/i);
+  });
   it('anything else falls back to the generic tangle with retry', () => {
     const v = errorView('INTERNAL', who);
     expect(v.asset).toBe('empty.error');

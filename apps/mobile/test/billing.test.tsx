@@ -20,8 +20,8 @@ const p = vi.hoisted(() => {
     BillingUnavailableError,
     configure: vi.fn(async (_id: string) => {}),
     offerings: vi.fn(async () => ({
-      monthly: { id: 'm', kind: 'monthly' as const, price: '$24.99' },
-      yearly: { id: 'y', kind: 'yearly' as const, price: '$199.99' },
+      monthly: { id: 'm', kind: 'monthly' as const, price: '$24.99', freeTrialDays: 7 as number | null },
+      yearly: { id: 'y', kind: 'yearly' as const, price: '$199.99', freeTrialDays: 7 as number | null },
     })),
     buy: vi.fn(async (_id: string) => true),
     buyMinutes: vi.fn(async () => true),
@@ -66,7 +66,7 @@ describe('Paywall', () => {
     expect(await screen.findByText(/\$24\.99\/month/, { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText(/\$199\.99\/year/, { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start 7-day free trial' })).toBeInTheDocument();
-    expect(screen.getByText('Renews automatically at $24.99/month (or $199.99/year) until you cancel in Google Play.')).toBeInTheDocument();
+    expect(screen.getByText('Free for 7 days, then $24.99/month. Renews automatically until you cancel in Google Play.')).toBeInTheDocument();
     expect(screen.getByText('About 35 calls a month. Both parents, unlimited kids, up to 3 nannies.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', expect.stringMatching(/terms$/));
     expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', expect.stringMatching(/privacy$/));
@@ -81,6 +81,21 @@ describe('Paywall', () => {
     await user.click(screen.getByRole('radio', { name: /Yearly/ }));
     await user.click(screen.getByRole('button', { name: 'Start 7-day free trial' }));
     await waitFor(() => expect(p.buy).toHaveBeenCalledWith('y'));
+  });
+
+  it('a family that already used the trial sees "Subscribe" and a charge that starts today (final review I6)', async () => {
+    stub();
+    p.offerings.mockResolvedValueOnce({
+      monthly: { id: 'm', kind: 'monthly' as const, price: '$24.99', freeTrialDays: null },
+      yearly: { id: 'y', kind: 'yearly' as const, price: '$199.99', freeTrialDays: null },
+    });
+    const user = userEvent.setup();
+    mount(<Paywall />);
+    expect(await screen.findByRole('button', { name: 'Subscribe' })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/free|trial/i);
+    expect(screen.getByText("You're charged $24.99 today. Renews automatically at $24.99/month until you cancel in Google Play.")).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /Yearly/ }));
+    expect(screen.getByText("You're charged $199.99 today. Renews automatically at $199.99/year until you cancel in Google Play.")).toBeInTheDocument();
   });
 
   it("says plans aren't available when the store can't be set up", async () => {
