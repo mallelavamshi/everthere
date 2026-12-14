@@ -75,3 +75,12 @@ describe('<AboutChild>', () => {
     expect(puts[0]).toEqual({ loves: ['Bluey', 'Dinosaurs', 'Mango'], people: [], comfortThings: [], words: [], neverTopics: [], hardThings: '' });
   });
 });
+
+describe('About copy is never gendered (final review M3)', () => {
+  it('uses the child\'s name or neutral words, in labels, hints and examples', () => {
+    const c = aboutCopy('Mia');
+    const words = Object.values(c).flatMap((f) => [f.label, f.hint, f.example, f.placeholder]).join(' ');
+    expect(words).not.toMatch(/\b(she|he|her|him|his|hers)\b/i);
+    expect(c.stories.hint).toBe('Stories you tell Mia, so the avatar tells them your way.');
+  });
+});

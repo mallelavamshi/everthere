@@ -141,7 +141,7 @@ describe('CaregiversTab nannies', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText('Jess Rivera')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nanny has her own email?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Nanny has their own email?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Invite Leo's other parent/ })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reset password for Jess Rivera' }));
     await user.click(screen.getByRole('button', { name: 'Make a new password' }));

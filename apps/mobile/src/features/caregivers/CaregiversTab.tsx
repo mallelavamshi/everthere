@@ -17,7 +17,7 @@ import { NannyCredentialsCard, type NannyCredentials } from './NannyCredentialsC
 
 const MAX_TEACHERS = 5;
 const MAX_NANNIES = 3;
-const INVITE_LINK = 'Nanny has her own email?';
+const INVITE_LINK = 'Nanny has their own email?';
 const coparentCta = (childName: string) => `Invite ${childName}'s other parent 💑`;
 
 interface Target {
