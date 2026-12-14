@@ -184,6 +184,48 @@ describe('allowance and assertCanCall', () => {
     expect(await allowance(env, f, now)).toMatchObject({ usedSeconds: 0, packSeconds: 3000 });
   });
 
+  it('overage is forgiven: 6 months of overflow with no pack, then a pack bought -> the full 3600 s', async () => {
+    const f = await family('by8');
+    const a = utc(2026, 1, 3);
+    await sub(f, { sub_started_at: a, period_end: utc(2027, 1, 3) });
+    for (let m = 0; m < 6; m++) await usage(f, PLAN_SECONDS + 600, utc(2026, 1 + m, 3));
+    const now = utc(2026, 7, 10);
+    expect((await allowance(env, f, now)).packSeconds).toBe(0);
+    await pack(f, 'by8-t1', now - DAY);
+    expect(await allowance(env, f, now)).toMatchObject({ usedSeconds: 0, packSeconds: PACK_SECONDS });
+  });
+
+  it('overflow in a window after a pack was bought consumes it; overflow before the purchase does not', async () => {
+    const f = await family('by9');
+    const a = utc(2026, 1, 3);
+    await sub(f, { sub_started_at: a, period_end: utc(2027, 1, 3) });
+    await usage(f, PLAN_SECONDS + 900, utc(2026, 1, 3)); // January: before the pack, forgiven
+    await pack(f, 'by9-t1', utc(2026, 1, 20) + 30 * DAY); // bought in February's window
+    await usage(f, PLAN_SECONDS + 600, utc(2026, 2, 3)); // February: 10 minutes from the pack
+    expect((await allowance(env, f, utc(2026, 3, 10))).packSeconds).toBe(3000);
+  });
+
+  it('overflow larger than the balance consumes only the balance', async () => {
+    const f = await family('by10');
+    const a = utc(2026, 1, 3);
+    await sub(f, { sub_started_at: a, period_end: utc(2027, 1, 3) });
+    await pack(f, 'by10-t1', a);
+    await usage(f, PLAN_SECONDS + 5000, utc(2026, 1, 3)); // 5000 s over, only 3600 s of pack
+    const now = utc(2026, 2, 10);
+    expect((await allowance(env, f, now)).packSeconds).toBe(0);
+    await pack(f, 'by10-t2', now - DAY);
+    expect((await allowance(env, f, now)).packSeconds).toBe(PACK_SECONDS); // the 1400 s past the balance were free
+    // The same cap in the current window: 5000 s over uses the 3600 s, and the call is refused, not owed.
+    await usage(f, PLAN_SECONDS + 5000, utc(2026, 2, 3));
+    expect((await allowance(env, f, now)).packSeconds).toBe(0);
+    expect(await codeOf(assertCanCall(ON, f, now))).toBe('OUT_OF_MINUTES');
+    // A pack bought later in the same window counts for that window (bought before its end), so it covers the
+    // window's remaining 1400 s of overflow first.
+    await pack(f, 'by10-t3', now);
+    expect((await allowance(env, f, now)).packSeconds).toBe(PACK_SECONDS - 1400);
+    expect(await codeOf(assertCanCall(ON, f, now))).toBeNull();
+  });
+
   it('pack seconds the trial used stay used after the trial converts (windows re-anchor)', async () => {
     const f = await family('by6');
     const t0 = utc(2026, 4, 1);
@@ -440,6 +482,45 @@ describe('POST /api/webhooks/revenuecat', () => {
     const q0 = utc(2026, 5, 17);
     await post(ev(f, { purchased_at_ms: q0, expiration_at_ms: q0 + 30 * DAY }));
     expect(await subRow(f)).toMatchObject({ status: 'active', sub_started_at: q0, period_end: q0 + 30 * DAY });
+  });
+
+  it('a BILLING_ISSUE with period_type NORMAL after a trial does not spend the re-anchor; the RENEWAL does', async () => {
+    const f = await family('rw11');
+    const t0 = utc(2026, 10, 1);
+    const p1 = t0 + 7 * DAY;
+    await post(ev(f, { period_type: 'TRIAL', purchased_at_ms: t0, expiration_at_ms: p1 }));
+    await post(ev(f, {
+      type: 'BILLING_ISSUE', period_type: 'NORMAL', purchased_at_ms: p1, expiration_at_ms: p1, grace_period_expiration_at_ms: p1 + 3 * DAY, event_timestamp_ms: p1,
+    }));
+    expect(await subRow(f)).toMatchObject({ status: 'grace', is_trial: 1, sub_started_at: t0, period_end: p1 + 3 * DAY });
+    for (const type of ['PRODUCT_CHANGE', 'UNCANCELLATION']) {
+      await post(ev(f, { type, period_type: 'NORMAL', purchased_at_ms: p1, expiration_at_ms: p1 + 3 * DAY, event_timestamp_ms: p1 + DAY }));
+      expect(await subRow(f)).toMatchObject({ is_trial: 1, sub_started_at: t0 });
+    }
+    const paid = p1 + 2 * DAY;
+    await post(ev(f, { type: 'RENEWAL', period_type: 'NORMAL', purchased_at_ms: paid, expiration_at_ms: paid + 30 * DAY, event_timestamp_ms: paid }));
+    expect(await subRow(f)).toMatchObject({ status: 'active', is_trial: 0, sub_started_at: paid, period_end: paid + 30 * DAY });
+  });
+
+  it('an event without a numeric event_timestamp_ms is malformed (200, nothing changes)', async () => {
+    const f = await family('rw12');
+    expect((await post(ev(f, { event_timestamp_ms: undefined }))).status).toBe(200);
+    expect((await post(ev(f, { event_timestamp_ms: '2026-10-01' }))).status).toBe(200);
+    expect(await subRow(f)).toBeNull();
+    expect(await all('SELECT * FROM revenuecat_event WHERE event_id LIKE ?', `%-${f}`)).toHaveLength(0);
+  });
+
+  it('subscription events for the minutes_60 product never touch the plan row', async () => {
+    const f = await family('rw13');
+    const p0 = utc(2026, 10, 1);
+    await post(ev(f, { purchased_at_ms: p0, expiration_at_ms: p0 + 30 * DAY }));
+    const before = await subRow(f);
+    for (const type of ['CANCELLATION', 'EXPIRATION', 'INITIAL_PURCHASE', 'RENEWAL']) {
+      const res = await post(ev(f, { type, product_id: 'minutes_60', purchased_at_ms: p0 + DAY, expiration_at_ms: p0 + DAY, event_timestamp_ms: p0 + 2 * DAY }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ result: 'ignored', reason: 'product' });
+    }
+    expect(await subRow(f)).toEqual(before);
   });
 
   it('the same minutes_60 transaction_id twice credits once', async () => {

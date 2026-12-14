@@ -140,25 +140,43 @@ async function usedIn(env: E, familyId: string, start: number, end: number): Pro
   return r?.s ?? 0;
 }
 
+type PackLedger = { available: number; left: number };
+
 /**
- * Pack seconds still available at the start of the window [start, end): every pack bought (60 min each) minus what
- * earlier windows used. A window uses pack seconds only past its own included seconds:
- * Σ over earlier windows of max(0, used − included), with each window's included as recorded on its entries
- * (usage_entry.included_s). A window counted without a usable plan (included 0) used no packs.
+ * Pack seconds: what's available for the current window [w.start, w.end) and what's left after its own overflow.
+ *
+ * Overage is forgiven, never a debt. A pack covers only overflow (seconds past a window's included seconds) that
+ * happens while it is owned, up to its balance; overflow beyond the balance is free. Windows are walked oldest first:
+ *   balance(window) = Σ seconds of packs bought before the window's end − consumed so far
+ *   consumed       += min(overflow(window), max(0, balance(window)))
+ * Each earlier window's included seconds come from its entries (usage_entry.included_s); a window counted without a
+ * usable plan (included 0) uses no packs. An earlier window ends at its next monthly anniversary, or at the next
+ * window's start if that comes first (a trial window ends where the paid windows begin). The current window applies
+ * the same cap, with every pack bought so far.
  */
-async function packSecondsBefore(env: E, familyId: string, start: number, end: number): Promise<number> {
-  const r = await env.DB
-    .prepare(
-      `SELECT
-         (SELECT COALESCE(SUM(minutes), 0) * 60 FROM minute_pack WHERE family_id = ?1) AS pool,
-         (SELECT COALESCE(SUM(over), 0) FROM (
-            SELECT MAX(0, SUM(seconds) - MAX(included_s)) AS over FROM usage_entry
-            WHERE family_id = ?1 AND (window_start < ?2 OR window_start >= ?3)
-            GROUP BY window_start HAVING MAX(included_s) > 0)) AS used`,
-    )
-    .bind(familyId, start, end)
-    .first<{ pool: number; used: number }>();
-  return Math.max(0, (r?.pool ?? 0) - (r?.used ?? 0));
+async function packLedger(env: E, familyId: string, w: PlanWindow, used: number, now: number): Promise<PackLedger> {
+  const [{ results: windows }, { results: packs }] = await Promise.all([
+    env.DB
+      .prepare(
+        `SELECT window_start AS start, SUM(seconds) AS used, MAX(included_s) AS included FROM usage_entry
+         WHERE family_id = ? AND window_start < ? GROUP BY window_start ORDER BY window_start`,
+      )
+      .bind(familyId, w.start)
+      .all<{ start: number; used: number; included: number }>(),
+    env.DB.prepare('SELECT minutes, purchased_at FROM minute_pack WHERE family_id = ?').bind(familyId).all<{ minutes: number; purchased_at: number }>(),
+  ]);
+  if (!packs.length) return { available: 0, left: 0 };
+  const boughtBefore = (t: number) => packs.reduce((sum, p) => (p.purchased_at < t ? sum + p.minutes * 60 : sum), 0);
+  let consumed = 0;
+  windows.forEach((win, i) => {
+    if (win.included <= 0) return;
+    const end = Math.min(addMonths(win.start, 1), windows[i + 1]?.start ?? w.start);
+    const overflow = Math.max(0, win.used - win.included);
+    consumed += Math.min(overflow, Math.max(0, boughtBefore(end) - consumed));
+  });
+  const available = Math.max(0, boughtBefore(Math.max(w.end, now + 1)) - consumed);
+  const overflow = w.included > 0 ? Math.max(0, used - w.included) : 0;
+  return { available, left: available - Math.min(overflow, available) };
 }
 
 /** Internal: the allowance plus the pack seconds available before this window's own overflow. */
@@ -166,18 +184,17 @@ async function compute(env: E, familyId: string, now: number) {
   const row = await loadSubscription(env, familyId);
   const status = effectiveStatus(row, now);
   const w: PlanWindow = row ? planWindow(row, now) : { start: now, end: now, included: 0, trial: false };
-  const [used, available] = await Promise.all([usedIn(env, familyId, w.start, w.end), packSecondsBefore(env, familyId, w.start, w.end)]);
-  // This window's own overflow (calls past the included minutes) comes out of the packs too.
-  const overflow = w.included > 0 ? Math.max(0, used - w.included) : 0;
+  const used = await usedIn(env, familyId, w.start, w.end);
+  const packs = await packLedger(env, familyId, w, used, now);
   const allowance: UsageAllowance = {
     status,
     includedSeconds: w.included,
-    packSeconds: Math.max(0, available - overflow),
+    packSeconds: packs.left,
     usedSeconds: used,
     windowStart: w.start,
     windowEnd: w.end,
   };
-  return { row, allowance, available };
+  return { row, allowance, available: packs.available };
 }
 
 export type UsageAllowance = Omit<UsageView, 'renewsAt'>;
@@ -322,11 +339,15 @@ type SubscriptionState = {
   periodEnd: number;
   productId: string | null;
   eventAt: number;
-  initial: boolean;
+  /** 'initial' / 'renewal': INITIAL_PURCHASE / RENEWAL, the only events that may move the anchor or end a trial. */
+  kind: 'initial' | 'renewal' | 'other';
+  /** period_type NORMAL: a paid period that can end a trial (re-anchor). */
+  normal: boolean;
 };
 
 function stateFromEvent(type: string, e: Record<string, unknown>, familyId: string): SubscriptionState | null {
-  if (!isNum(e.purchased_at_ms) || !isNum(e.expiration_at_ms)) return null;
+  // Events are ordered by their own event time; without one an event can't be ordered, so it's malformed.
+  if (!isNum(e.purchased_at_ms) || !isNum(e.expiration_at_ms) || !isNum(e.event_timestamp_ms)) return null;
   const isTrial = e.period_type === 'TRIAL';
   const status =
     type === 'CANCELLATION' ? 'cancelled'
@@ -341,23 +362,27 @@ function stateFromEvent(type: string, e: Record<string, unknown>, familyId: stri
     purchasedAt: e.purchased_at_ms,
     periodEnd,
     productId: (type === 'PRODUCT_CHANGE' ? str(e.new_product_id) : null) ?? str(e.product_id),
-    eventAt: isNum(e.event_timestamp_ms) ? e.event_timestamp_ms : e.purchased_at_ms,
-    initial: type === 'INITIAL_PURCHASE',
+    eventAt: e.event_timestamp_ms,
+    kind: type === 'INITIAL_PURCHASE' ? 'initial' : type === 'RENEWAL' ? 'renewal' : 'other',
+    normal: e.period_type === 'NORMAL',
   };
 }
 
 /**
  * Upserts the family's subscription from one event, so deliveries in any order converge:
- * - State (status, is_trial, period_end, product): the event with the latest event time wins (ties: the later
- *   delivery). `updated_at` holds that event time. A stale event (e.g. INITIAL_PURCHASE delivered after RENEWAL)
- *   changes no state.
+ * - State (status, period_end, product): the event with the latest event_timestamp_ms wins (ties: the later delivery).
+ *   `updated_at` holds that event time. A stale event (e.g. INITIAL_PURCHASE delivered after RENEWAL) changes no state.
+ * - is_trial: set by the first event seen, then only by a winning INITIAL_PURCHASE or NORMAL RENEWAL. So a BILLING_ISSUE,
+ *   CANCELLATION or PRODUCT_CHANGE can't end a trial: e.g. a failed first charge leaves a trial in grace on the trial
+ *   allowance, and the RENEWAL that finally charges still converts it.
  * - sub_started_at (the windows' anchor):
- *   - the first event seen sets it to its purchase time;
+ *   - the first event seen sets it to its purchase time (a trial's INITIAL_PURCHASE sets the trial start; its window
+ *     is [trial start, period_end));
  *   - INITIAL_PURCHASE: the newest event: a new subscription starts here (after an earlier one expired). A late one
  *     moves the anchor back to the original start, unless the plan began with this trial and has already converted;
- *   - a trial that converts (a newer non-trial event while the row is a trial) re-anchors it once, to that paid
- *     period's purchase time, so the paid monthly windows run from the conversion. A trial's INITIAL_PURCHASE
- *     (period_type TRIAL) sets the trial start; its window is [trial start, period_end).
+ *   - a trial converts once: a winning RENEWAL with period_type NORMAL while the row is still a trial re-anchors it
+ *     to that paid period's purchase time, so the paid monthly windows run from the conversion. No other event type
+ *     re-anchors.
  */
 function applySubscriptionEventStmt(env: E, s: SubscriptionState): D1PreparedStatement {
   const wins = 'excluded.updated_at >= family_subscription.updated_at';
@@ -367,20 +392,20 @@ function applySubscriptionEventStmt(env: E, s: SubscriptionState): D1PreparedSta
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
        ON CONFLICT (family_id) DO UPDATE SET
          status = CASE WHEN ${wins} THEN excluded.status ELSE family_subscription.status END,
-         is_trial = CASE WHEN ${wins} THEN excluded.is_trial ELSE family_subscription.is_trial END,
+         is_trial = CASE WHEN ${wins} AND (?8 = 'initial' OR (?8 = 'renewal' AND ?9 = 1)) THEN excluded.is_trial ELSE family_subscription.is_trial END,
          period_end = CASE WHEN ${wins} THEN excluded.period_end ELSE family_subscription.period_end END,
          product_id = CASE WHEN ${wins} THEN COALESCE(excluded.product_id, family_subscription.product_id) ELSE family_subscription.product_id END,
          sub_started_at = CASE
            WHEN family_subscription.sub_started_at IS NULL THEN excluded.sub_started_at
-           WHEN ?8 = 1 AND ${wins} THEN excluded.sub_started_at
-           WHEN ?8 = 1 AND (family_subscription.is_trial = 1 OR excluded.is_trial = 0)
+           WHEN ?8 = 'initial' AND ${wins} THEN excluded.sub_started_at
+           WHEN ?8 = 'initial' AND (family_subscription.is_trial = 1 OR excluded.is_trial = 0)
              THEN MIN(family_subscription.sub_started_at, excluded.sub_started_at)
-           WHEN ?8 = 0 AND ${wins} AND family_subscription.is_trial = 1 AND excluded.is_trial = 0 THEN excluded.sub_started_at
+           WHEN ?8 = 'renewal' AND ?9 = 1 AND ${wins} AND family_subscription.is_trial = 1 THEN excluded.sub_started_at
            ELSE family_subscription.sub_started_at
          END,
          updated_at = MAX(family_subscription.updated_at, excluded.updated_at)`,
     )
-    .bind(s.familyId, s.status, s.isTrial ? 1 : 0, s.purchasedAt, s.periodEnd, s.productId, s.eventAt, s.initial ? 1 : 0);
+    .bind(s.familyId, s.status, s.isTrial ? 1 : 0, s.purchasedAt, s.periodEnd, s.productId, s.eventAt, s.kind, s.normal ? 1 : 0);
 }
 
 /**
@@ -410,6 +435,9 @@ export async function applyRevenueCatEvent(env: E, body: unknown, now: number): 
       .prepare('INSERT OR IGNORE INTO minute_pack (id, family_id, minutes, purchased_at, store_txn_id) VALUES (?, ?, ?, ?, ?)')
       .bind(newId(), familyId, PACK_MINUTES, isNum(ev.purchased_at_ms) ? ev.purchased_at_ms : now, txn);
   } else {
+    // A pack is a one-time product: an event for it can never touch the plan row. Pack refunds (RevenueCat sends a
+    // CANCELLATION for the refunded purchase) are deliberately not revoked: the minutes stay credited.
+    if (ev.product_id === PACK_PRODUCT_ID) return { result: 'ignored', reason: 'product' };
     const state = stateFromEvent(type, ev, familyId);
     if (!state) return { result: 'ignored', reason: 'malformed' };
     change = applySubscriptionEventStmt(env, state);
