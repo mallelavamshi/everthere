@@ -5,7 +5,7 @@ import type { AssetKey } from '../../assets/manifest';
 
 /** How the child felt going in, from the reason the call was started for. */
 const BEFORE: Record<Reason, { emoji: string; phrase: (parentTitle: string) => string }> = {
-  missing_parent: { emoji: '🥺', phrase: (p) => `Felt sad missing ${p}` },
+  missing_parent: { emoji: '🥺', phrase: (p) => (p ? `Felt sad missing ${p}` : 'Felt sad') },
   upset_nap: { emoji: '😴', phrase: () => 'Felt upset at nap' },
   new_nervous: { emoji: '😟', phrase: () => 'Felt new and nervous' },
   boo_boo: { emoji: '🤕', phrase: () => 'Had a boo-boo' },
@@ -52,8 +52,11 @@ export function sessionTone(s: Pick<SessionItem, 'moodAfter' | 'moodSignal'>): '
   return m === 'better' ? 'mint' : m === 'unclear' ? 'white' : 'sky';
 }
 
-/** "😴 → 😊" with a spoken version. Needs a check-in (the model's guess is not shown as a mood). */
-export function moodPill(s: Pick<SessionItem, 'reason' | 'moodAfter'>, parentTitle = 'Mom'): { text: string; label: string } | null {
+/**
+ * "😴 → 😊" with a spoken version. Needs a check-in (the model's guess is not shown as a mood). An empty parentTitle
+ * means the call's parent has left the family (the server sends ''): the wording is neutral, never a guessed "Mom".
+ */
+export function moodPill(s: Pick<SessionItem, 'reason' | 'moodAfter'>, parentTitle = ''): { text: string; label: string } | null {
   if (!s.moodAfter) return null;
   const after = AFTER[s.moodAfter];
   const before = s.reason ? BEFORE[s.reason] : null;
@@ -61,7 +64,12 @@ export function moodPill(s: Pick<SessionItem, 'reason' | 'moodAfter'>, parentTit
   return { text: `${before.emoji} → ${after.emoji}`, label: `${before.phrase(parentTitle)}, then ${after.word}` };
 }
 
-export const reasonLabel = (reason: Reason | null, parentTitle = 'Mom'): string | null => (reason ? REASONS[reason].label(parentTitle) : null);
+/** The reason as a short label. Without a parent title (the call's parent left the family) it never guesses one. */
+export const reasonLabel = (reason: Reason | null, parentTitle = ''): string | null => {
+  if (!reason) return null;
+  if (reason === 'missing_parent' && !parentTitle) return 'Comfort call';
+  return REASONS[reason].label(parentTitle);
+};
 
 export const lengthLabel = (durationS: number | null): string | null => (durationS ? `${Math.max(1, Math.round(durationS / 60))} min` : null);
 

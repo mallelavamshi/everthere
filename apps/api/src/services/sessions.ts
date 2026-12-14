@@ -135,10 +135,12 @@ type ItemRow = SessionRow & { child_name: string | null; caregiver_name: string 
 
 /**
  * `view_parent_title`: what the child calls the parent whose avatar was in this session (the comfort plan title for
- * (child, avatar), else the avatar's own title, else "Mom"), so a co-parent sees "Daddy" on Dad's sessions.
+ * (child, avatar), else the avatar's own title, else "Mom"), so a co-parent sees "Daddy" on Dad's sessions. A call
+ * whose avatar went with a parent who left the family (avatar_id 'deleted') gets '': the app words it neutrally.
  */
 const ITEM_SELECT = `SELECT s.*, c.name AS child_name, u.name AS caregiver_name,
-    COALESCE(NULLIF(cp.parent_title, ''), NULLIF(a.parent_title, ''), 'Mom') AS view_parent_title
+    CASE WHEN s.avatar_id = 'deleted' THEN ''
+         ELSE COALESCE(NULLIF(cp.parent_title, ''), NULLIF(a.parent_title, ''), 'Mom') END AS view_parent_title
   FROM comfort_session s LEFT JOIN child c ON c.id = s.child_id LEFT JOIN user u ON u.id = s.caregiver_user_id
   LEFT JOIN avatar a ON a.id = s.avatar_id
   LEFT JOIN comfort_plan cp ON cp.child_id = s.child_id AND cp.avatar_id = s.avatar_id`;

@@ -125,7 +125,7 @@ function Body({ s }: { s: SessionDetailView }) {
         transcriptShown ? (
           <section className="flex flex-col gap-2.5 pt-1">
             <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText">Conversation</h2>
-            <Transcript lines={lines} sessionId={s.id} childName={name} avatarName={parentTitle ? `${parentTitle}'s avatar` : 'Your avatar'} />
+            <Transcript lines={lines} sessionId={s.id} childName={name} avatarName={parentTitle ? `${parentTitle}'s avatar` : 'The avatar'} />
           </section>
         ) : (
           <Card tone="white" lift={false}>

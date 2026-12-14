@@ -990,3 +990,20 @@ describe("a parent's report stays with the family (final review I4)", () => {
     expect(adminView.flags.map((f) => f.category)).toEqual(['illness']);
   });
 });
+
+describe('calls with a departed parent\'s avatar (final review M1)', () => {
+  it("parentTitle is '' (never a guessed \"Mom\") in the list and the detail", async () => {
+    const s = setup();
+    const w = await world('m1_');
+    await seedRows(env, {
+      comfort_session: [{
+        id: w.id('s'), child_id: w.id('C1'), avatar_id: 'deleted', caregiver_user_id: w.id('T'), org_id: w.id('A'), reason: 'missing_parent',
+        started_at: NOW - 1000, ended_at: NOW, duration_s: 60, status: 'closed', kind: 'child',
+      }],
+    });
+    const d = await json(await call(s, w.id('P'), 'GET', `/api/sessions/${w.id('s')}`));
+    expect(d.parentTitle).toBe('');
+    const list = await json<{ items: { id: string; parentTitle: string }[] }>(await call(s, w.id('P'), 'GET', `/api/sessions?childId=${w.id('C1')}`));
+    expect(list.items.find((i) => i.id === w.id('s'))!.parentTitle).toBe('');
+  });
+});

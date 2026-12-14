@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionCard } from '../src/features/sessions/SessionCard';
 import { SessionDetail } from '../src/features/sessions/SessionDetail';
 import { SessionsTab } from '../src/features/sessions/SessionsTab';
-import { dayLabel, groupByDay, moodPill, sessionTitle, summaryPending } from '../src/features/sessions/sessionCopy';
+import { dayLabel, groupByDay, moodPill, reasonLabel, sessionTitle, summaryPending } from '../src/features/sessions/sessionCopy';
 import { setTokenGetter } from '../src/lib/api';
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
@@ -132,6 +132,26 @@ describe('session copy', () => {
   it('shows only the after mood when the reason is unknown, and nothing without a check-in', () => {
     expect(moodPill(item('x', { reason: null, moodAfter: 'calmer' }), 'Mom')?.text).toBe('😊');
     expect(moodPill(item('x', { moodAfter: null }), 'Mom')).toBeNull();
+  });
+});
+
+describe('a call whose parent has left the family (final review M1)', () => {
+  // The server sends parentTitle '' when the avatar is gone (avatar_id 'deleted'): never guess "Mom".
+  it('copy is neutral: no "Missing Mom"', () => {
+    expect(reasonLabel('missing_parent', '')).toBe('Comfort call');
+    expect(reasonLabel('upset_nap', '')).toBe('Upset at nap');
+    expect(moodPill(item('x', { reason: 'missing_parent', moodAfter: 'calmer' }), '')?.label).toBe('Felt sad, then calmer');
+  });
+  it('the history card and the detail never say Mom', async () => {
+    const gone = item('s1', { parentTitle: '', reason: 'missing_parent', moodAfter: 'calmer' });
+    const { unmount } = render(<MemoryRouter><SessionCard s={gone} /></MemoryRouter>);
+    expect(document.body).not.toHaveTextContent(/Mom/);
+    expect(document.body).toHaveTextContent('Comfort call');
+    unmount();
+    stubApi({}, (u) => (/\/sessions\/s1/.test(u) ? { ...gone, caregiverNote: null, transcript: [{ role: 'Assistant', text: 'Hi love', timestamp: null }] } : undefined));
+    mount(<SessionDetail />, '/parent/sessions/s1', '/parent/sessions/:id');
+    expect(await screen.findByTestId('facts')).toHaveTextContent('Comfort call');
+    expect(document.body).not.toHaveTextContent(/Mom|Your avatar/);
   });
 });
 

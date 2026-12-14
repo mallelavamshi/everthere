@@ -13,7 +13,7 @@ export function PendingSummary() {
 export function SessionCard({ s, onClick, now }: { s: SessionItem; onClick?: () => void; now?: number }) {
   const name = s.child?.name || 'Your little one';
   // The parent whose avatar was in this call (Daddy's call says Daddy, whoever is looking).
-  const parentTitle = s.parentTitle || 'Mom';
+  const parentTitle = s.parentTitle; // '' when the call's parent has left the family: neutral copy
   const pill = moodPill(s, parentTitle);
   const meta = [clockLabel(s.startedAt), lengthLabel(s.durationS), reasonLabel(s.reason, parentTitle), s.caregiverName ? `with ${s.caregiverName}` : null]
     .filter(Boolean)
