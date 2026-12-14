@@ -10,6 +10,8 @@ interface ImportMetaEnv {
   readonly VITE_BILLING_ENABLED?: string;
   /** The store SDK's public Android key. Never committed. */
   readonly VITE_REVENUECAT_ANDROID_KEY?: string;
+  /** '1' registers for push (needs android/app/google-services.json in the build). Unset: no push, no Firebase calls. */
+  readonly VITE_PUSH_ENABLED?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;

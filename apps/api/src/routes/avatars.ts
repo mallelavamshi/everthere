@@ -28,6 +28,7 @@ import {
   type AvatarRow,
 } from '../services/avatars';
 import type { UploadPurpose } from '../lib/mediaKeys';
+import { requestNotifier, type PushSender } from '../services/notify';
 
 async function view(env: Env, a: AvatarRow) {
   return {
@@ -128,7 +129,7 @@ async function assertPlanIfRequired(env: Env, userId: string): Promise<void> {
 
 const ETHNICITIES_TTL_MS = 24 * 60 * 60_000;
 
-export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
+export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender } = {}) {
   const r = new Hono<AppEnv>();
   const client = (env: Env): AvatarNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
 
@@ -230,7 +231,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
 
   r.get('/avatars/:id', async (c) => {
     const a = await ownedAvatar(c.env, c.req.param('id'), c.var.userId);
-    return c.json(await view(c.env, await advanceAvatar(c.env, client(c.env), a)));
+    return c.json(await view(c.env, await advanceAvatar(c.env, client(c.env), a, Date.now(), requestNotifier(c, opts.push))));
   });
 
   r.patch('/avatars/:id', forbidDemo, async (c) => {

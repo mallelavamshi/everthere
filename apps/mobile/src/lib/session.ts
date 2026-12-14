@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { clearCall } from '../features/caregiver/pendingCall';
 import { setTokenGetter } from './api';
 import { clearStashedCode } from './pendingCode';
+import { unregisterPush } from './push';
 import { clearSessionStorage } from './storage';
 
 /** Drop everything tied to the previous person: acting token, role preference, token getter and query cache. */
@@ -17,6 +18,8 @@ export async function clearLocalSession(qc: QueryClient): Promise<void> {
  * clearLocalSession, which also runs at sign-in, where the stashed code must survive for Join.
  */
 export async function signOutAndClear(signOut: () => Promise<unknown>, qc: QueryClient): Promise<boolean> {
+  // While the session still works: this phone stops getting the person's pushes (best-effort, never throws).
+  await unregisterPush();
   let ok = true;
   try {
     await signOut();

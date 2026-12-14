@@ -6,6 +6,7 @@ import { hmacHexBytes, timingSafeEqualHex } from '../lib/crypto';
 import { napster as napsterClient } from '../napster/client';
 import { advanceAvatar, type AvatarNapster, type AvatarRow } from '../services/avatars';
 import { finalizeSession, markEndedStmt, type FinalizeDeps } from '../services/finalize';
+import { requestNotifier } from '../services/notify';
 
 const utf8 = new TextEncoder();
 
@@ -133,7 +134,7 @@ export function webhookRoutes(deps: Omit<FinalizeDeps, 'napster'> & { napster?: 
             .first<AvatarRow>();
           if (avatar) {
             const napster = isAvatarNapster(deps.napster) ? deps.napster : napsterClient(c.env.NAPSTER_API_KEY);
-            await advanceAvatar(c.env, napster, avatar, now);
+            await advanceAvatar(c.env, napster, avatar, now, requestNotifier(c, deps.push));
           }
         } catch (e) {
           console.error('napster webhook: advanceAvatar failed', companionId, e);

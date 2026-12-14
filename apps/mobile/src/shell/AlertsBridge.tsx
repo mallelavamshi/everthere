@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { startAlertsPoller, stopAlertsPoller } from '../lib/alertsPoller';
 import { notificationPrimer, onNotificationTap, setPrimerAllowed, useNotificationPrimer } from '../lib/notifications';
+import { onPushTap, registerPush } from '../lib/push';
 import { Button, Sheet } from '../ui';
 import { useSession } from './SessionContext';
 
@@ -37,7 +38,7 @@ function NotificationPrimer() {
 
 /**
  * Signed-in plumbing for alerts: polls while the app is in the foreground (parents on their own phone, not a shared
- * classroom tablet) and opens the right screen when a notification is tapped.
+ * classroom tablet), registers for push, and opens the right screen when a notification (local or push) is tapped.
  */
 export function AlertsBridge() {
   const { me, roles, device } = useSession();
@@ -60,6 +61,12 @@ export function AlertsBridge() {
   useEffect(() => setPrimerAllowed(calm), [calm]);
 
   useEffect(() => onNotificationTap((path) => navigate(path)), [navigate]);
+
+  // Push (when the build has it): register this phone for the signed-in person, but never a shared classroom tablet.
+  useEffect(() => {
+    if (!device) void registerPush(userId);
+  }, [device, userId]);
+  useEffect(() => onPushTap((path) => navigate(path)), [navigate]);
 
   return <NotificationPrimer />;
 }

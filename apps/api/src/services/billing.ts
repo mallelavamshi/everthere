@@ -2,6 +2,7 @@ import type { PlanStatus, UsageView } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
 import { newId } from '../lib/ids';
+import type { Notify } from './notify';
 
 type E = Pick<Env, 'DB'>;
 
@@ -261,7 +262,7 @@ export async function familyOfChild(env: E, childId: string): Promise<string | n
  * held its start, with that window's included seconds. Idempotent (session_id is the key). Usage is recorded even with
  * billing off; erasing an account never deletes it. Returns whether this call added the entry.
  */
-export async function recordUsage(env: E, sessionId: string, now = Date.now()): Promise<boolean> {
+export async function recordUsage(env: E, sessionId: string, now = Date.now(), notify?: Notify): Promise<boolean> {
   const s = await env.DB
     .prepare(
       `SELECT s.started_at, s.duration_s, c.family_id FROM comfort_session s JOIN child c ON c.id = s.child_id
@@ -282,7 +283,7 @@ export async function recordUsage(env: E, sessionId: string, now = Date.now()): 
     .bind(sessionId, s.family_id, seconds, w?.start ?? s.started_at, w?.included ?? 0, now)
     .run();
   if (!ins.meta.changes) return false;
-  if (w && w.included > 0 && now < w.end) await alertIfRunningLow(env, s.family_id, w, now);
+  if (w && w.included > 0 && now < w.end) await alertIfRunningLow(env, s.family_id, w, now, notify);
   return true;
 }
 
@@ -292,7 +293,7 @@ export const USAGE_ALERT_TITLE = 'Minutes running low';
  * One `usage` alert per parent per window once 80% of the included minutes are used. ref_id `${familyId}:${start}`
  * marks the window, and each insert checks it, so concurrent finalizes can't alert twice.
  */
-async function alertIfRunningLow(env: E, familyId: string, w: PlanWindow, now: number): Promise<void> {
+async function alertIfRunningLow(env: E, familyId: string, w: PlanWindow, now: number, notify?: Notify): Promise<void> {
   const used = await usedIn(env, familyId, w.start, w.end);
   if (used < w.included * USAGE_ALERT_SHARE) return;
   const { results } = await env.DB
@@ -305,7 +306,7 @@ async function alertIfRunningLow(env: E, familyId: string, w: PlanWindow, now: n
   const body = w.trial
     ? `${usedMin} of your ${w.included / 60} free trial minutes used.`
     : `${usedMin} of ${w.included / 60} minutes used this month.`;
-  await env.DB.batch(
+  const inserted = await env.DB.batch(
     results.map((r) =>
       env.DB
         .prepare(
@@ -316,6 +317,9 @@ async function alertIfRunningLow(env: E, familyId: string, w: PlanWindow, now: n
         .bind(newId(), r.user_id, ref, USAGE_ALERT_TITLE, body, now, r.user_id, ref),
     ),
   );
+  // Push only to the parents this call alerted (once per window, like the alert itself).
+  const fresh = results.filter((_, i) => (inserted[i]?.meta.changes ?? 0) > 0).map((r) => r.user_id);
+  if (fresh.length) await notify?.(fresh, { title: USAGE_ALERT_TITLE, body, data: { route: '/parent/plan', kind: 'usage' } });
 }
 
 // ---- RevenueCat -------------------------------------------------------------------------------------------------

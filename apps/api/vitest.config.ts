@@ -12,6 +12,8 @@ const HERMETIC_TEST_VARS = {
   ADMIN_TOKEN: '',
   ACTING_TOKEN_KEY: 'test-acting-token-key-not-a-secret',
   MEDIA_SIGNING_KEY: 'test-media-signing-key-not-a-secret',
+  // Never a real Firebase account in tests: push is a no-op unless a test passes its own (throwaway) one.
+  FCM_SERVICE_ACCOUNT: '',
 };
 
 export default defineConfig(async () => {

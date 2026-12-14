@@ -3,6 +3,7 @@ import type { Env } from '../env';
 import type { NapsterClient, ProviderSettings } from '../napster/client';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from '../routes/media';
 import { apiError } from '../http';
+import { AVATAR_READY_BODY, PUSH_TITLE, type Notify } from './notify';
 
 /** The slice of the Napster client the avatar flows use (injectable for tests). */
 export type AvatarNapster = Pick<
@@ -118,8 +119,17 @@ export async function loadAvatar(env: Pick<Env, 'DB'>, id: string): Promise<Avat
  * companion failed, or creating for over 30 minutes (a day for a video twin) -> `failed`. Idempotent; also used by the cron.
  * Transient Napster errors leave the avatar `creating` (retried on the next poll).
  */
-export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: AvatarRow, now = Date.now()): Promise<AvatarRow> {
+export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: AvatarRow, now = Date.now(), notify?: Notify): Promise<AvatarRow> {
   if (avatar.status !== 'creating') return avatar;
+
+  // Only the writer whose update turned the avatar `ready` tells the owner (never throws).
+  const announceReady = async (): Promise<void> => {
+    await notify?.([avatar.user_id], {
+      title: PUSH_TITLE,
+      body: AVATAR_READY_BODY,
+      data: { route: '/parent/avatar', kind: 'avatar_ready', avatarId: avatar.id },
+    });
+  };
 
   let readiness: 'creating' | 'ready' | 'failed' = 'creating';
   if (avatar.napster_companion_id) {
@@ -132,10 +142,11 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
 
   const setStatus = async (status: AvatarStatus): Promise<AvatarRow> => {
     // Guarded on the companion id so a concurrent photo change (new companion) is never overwritten.
-    await env.DB
+    const res = await env.DB
       .prepare(`UPDATE avatar SET status = ? WHERE id = ? AND status = 'creating' AND napster_companion_id IS ?`)
       .bind(status, avatar.id, avatar.napster_companion_id)
       .run();
+    if (status === 'ready' && res.meta.changes) await announceReady();
     return (await loadAvatar(env, avatar.id)) ?? avatar;
   };
 
@@ -178,6 +189,7 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
     )
     .bind(agentId, avatar.id, avatar.napster_companion_id, avatar.voice_id)
     .run();
+  if (res.meta.changes) await announceReady();
   if (!res.meta.changes) {
     const cur = await loadAvatar(env, avatar.id);
     if (cur && cur.status === 'creating' && cur.napster_companion_id === avatar.napster_companion_id && !cur.napster_agent_id) {
@@ -187,6 +199,7 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
         .bind(agentId, avatar.id, avatar.napster_companion_id)
         .run();
       if (r2.meta.changes) {
+        await announceReady();
         if (cur.voice_id && !isCustomVoice(cur.voice_id)) await napster.patchAgent(agentId, { voiceId: cur.voice_id }).catch((e) => console.error('voice patch failed', avatar.id, e));
         return (await loadAvatar(env, avatar.id)) ?? avatar;
       }

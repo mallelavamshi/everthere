@@ -6,6 +6,7 @@ import { resetDemoWorld } from './services/demo';
 import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
+import { notifier, type PushSender } from './services/notify';
 
 export const CRON_SWEEP = '*/2 * * * *';
 export const CRON_DAILY = '0 8 * * *';
@@ -23,6 +24,8 @@ export type CronNapster = AvatarNapster & Pick<NapsterClient, 'getSession' | 'de
 export type CronDeps = SummaryDeps & {
   napster?: CronNapster;
   resetDemoWorld?: (env: Env) => Promise<void>;
+  /** Push sender (tests); defaults to FCM. Sends are awaited here, and never throw. */
+  push?: PushSender;
 };
 
 /** (a) Finalize ended, unsummarized sessions (child and test). Each session is isolated. */
@@ -79,13 +82,13 @@ export async function capOverdue(env: Env, napster: CronNapster, now: number): P
 }
 
 /** (c) Nudge avatars still generating (and time out stuck ones), like GET /avatars/:id does. */
-export async function advanceCreating(env: Env, napster: CronNapster): Promise<number> {
+export async function advanceCreating(env: Env, napster: CronNapster, push?: PushSender): Promise<number> {
   const { results } = await env.DB
     .prepare(`SELECT * FROM avatar WHERE status = 'creating' ORDER BY created_at LIMIT ${SWEEP_LIMIT}`)
     .all<AvatarRow>();
   for (const a of results) {
     try {
-      await advanceAvatar(env, napster, a);
+      await advanceAvatar(env, napster, a, Date.now(), notifier(env, push));
     } catch (e) {
       console.error('cron: advanceAvatar failed', a.id, e);
     }
@@ -127,7 +130,7 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
   const now = Date.now();
   await isolated('finalizeEnded', () => finalizeEnded(env, deps, napster, now));
   await isolated('capOverdue', () => capOverdue(env, napster, now));
-  await isolated('advanceCreating', () => advanceCreating(env, napster));
+  await isolated('advanceCreating', () => advanceCreating(env, napster, deps.push));
   await isolated('clearExpiredNotes', () => clearExpiredNotes(env, now));
   await isolated('abortStaleUploads', () => abortStaleUploads(env, now));
   await isolated('deleteDueRawFiles', () => deleteDueRawFiles(env, now));

@@ -5,6 +5,7 @@ import { routeForAlert } from './alertsRoute';
 import { loadSeenState, saveSeen } from './alertsSeen';
 import { onAppBackground, onAppResume } from './native';
 import { showAlertNotifications } from './notifications';
+import { pushActive } from './push';
 import { qk } from './queries';
 
 export const POLL_MS = 30_000;
@@ -138,7 +139,8 @@ export function startAlertsPoller(userId: string, qc: QueryClient): void {
     userId,
     fetchUnread: () => api<{ items: AlertView[] }>('/alerts?unread=1').then((r) => r.items ?? []),
     onAlerts: (items) => qc.setQueryData(qk.alerts(true), items),
-    notify: showAlertNotifications,
+    // With push registered, the push itself is the notification: the poller only keeps the bell in step.
+    notify: (fresh) => (pushActive() ? Promise.resolve() : showAlertNotifications(fresh)),
   });
   active.start();
 }

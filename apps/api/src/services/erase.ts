@@ -192,6 +192,7 @@ export async function eraseAccount(env: Env, userId: string, deps: EraseAccountD
     P('DELETE FROM staff_pin WHERE user_id = ?'),
     P('DELETE FROM connection WHERE caregiver_user_id = ?'),
     P('DELETE FROM alert WHERE user_id = ?'),
+    P('DELETE FROM push_token WHERE user_id = ?'),
     P('DELETE FROM invite_code WHERE created_by = ? AND used_at IS NULL'),
     P(`UPDATE invite_code SET used_by = NULL WHERE used_by = ?`),
     // The note a teacher left about a child is part of that family's record, so it stays.

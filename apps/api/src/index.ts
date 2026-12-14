@@ -27,6 +27,8 @@ import { webhookRoutes } from './routes/webhooks';
 import { revenuecatRoutes } from './routes/revenuecat';
 import { billingRoutes } from './routes/billing';
 import { alertRoutes } from './routes/alerts';
+import { pushRoutes } from './routes/push';
+import type { PushSender } from './services/notify';
 import { demoRoutes } from './routes/demo';
 import { adminRoutes } from './routes/admin';
 import { devNapsterRoutes } from './routes/devNapster';
@@ -54,6 +56,8 @@ export type CreateAppOptions = {
   signInToken?: SignInTokenMinter;
   /** Clerk Backend API calls for nanny logins (create, revoke sessions, delete); defaults to the real API. */
   clerkAdmin?: ClerkAdmin;
+  /** Push sender for notifications (avatar ready, call started, summaries, flags, usage); defaults to FCM (notifyUsers). */
+  push?: PushSender;
   /** Tests only: mount extra routes after all middleware. */
   extraRoutes?: (app: Hono<AppEnv>) => void;
 };
@@ -95,11 +99,11 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', inviteRoutes);
   app.route('/api', familyRoutes);
   app.route('/api', childRoutes({ napsterDeleteSession: opts.napsterDeleteSession }));
-  app.route('/api', avatarRoutes({ napster: opts.napster }));
+  app.route('/api', avatarRoutes({ napster: opts.napster, push: opts.push }));
   app.route('/api', planRoutes);
   app.route('/api', profileRoutes);
   app.route('/api', rulesRoutes);
-  app.route('/api', sessionRoutes({ napster: opts.napster }));
+  app.route('/api', sessionRoutes({ napster: opts.napster, push: opts.push }));
   app.route('/api', caregiverRoutes);
   app.route('/api', orgRoutes);
   app.route('/api', classroomRoutes);
@@ -107,6 +111,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', mediaRoutes);
   app.route('/api', uploadRoutes);
   app.route('/api', alertRoutes);
+  app.route('/api', pushRoutes);
   app.route('/api', billingRoutes);
   // Public (in PUBLIC_PATHS): rate-limited per IP; mints a Clerk ticket for a seeded demo persona.
   app.route('/api', demoRoutes({ signInToken: opts.signInToken }));
@@ -118,7 +123,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   // Dev only: 404 unless env.DEV_ROUTES === '1' (checked per request). Clerk-authenticated like other /api routes.
   app.route('/api', devNapsterRoutes({ napster: opts.napster }));
   // Public (in PUBLIC_PATHS): authorized by the Napster HMAC signature only.
-  app.route('/api', webhookRoutes({ napster: opts.napster, meta: opts.meta, ai: opts.ai }));
+  app.route('/api', webhookRoutes({ napster: opts.napster, meta: opts.meta, ai: opts.ai, push: opts.push }));
   // Public (in PUBLIC_PATHS): authorized by RevenueCat's Authorization header only (REVENUECAT_WEBHOOK_AUTH).
   app.route('/api', revenuecatRoutes);
   // Public by design (outside /api, so no auth guard): authorized by HMAC signature + expiry only.

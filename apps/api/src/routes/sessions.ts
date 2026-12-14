@@ -48,6 +48,7 @@ import {
 import { loadStories } from '../services/profile';
 import { assertRulesAllow } from '../services/rules';
 import { assertCanCall, familyOfChild } from '../services/billing';
+import { afterResponse, notifier, notifyCallStarted, requestNotifier, type PushSender } from '../services/notify';
 
 type C = Context<AppEnv>;
 
@@ -78,7 +79,7 @@ async function sessionOr404(c: C): Promise<SessionRow> {
   return s;
 }
 
-export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
+export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSender } = {}) {
   const r = new Hono<AppEnv>();
   const client = (env: Env): SessionNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
 
@@ -182,6 +183,8 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       await dropConnection();
       throw apiError('INVALID', 'The session was ended while it was starting');
     }
+    // Parents hear that a family call started (after the response; never breaks the start).
+    if (orgId == null) await afterResponse(c, () => notifyCallStarted(env, sessionId, notifier(env, opts.push)));
     return c.json({ sessionId, token: conn.token, maxCallMs });
   });
 
@@ -213,7 +216,7 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       .prepare('INSERT INTO session_flag (id, session_id, source, category, quote, severity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, s.id, b.source, b.category, b.quote, b.severity, Date.now())
       .run();
-    if (s.kind === 'child') await notifyFlag(c.env, s.id, { category: b.category, severity: b.severity, quote: b.quote });
+    if (s.kind === 'child') await notifyFlag(c.env, s.id, { category: b.category, severity: b.severity, quote: b.quote }, requestNotifier(c, opts.push));
     return c.json({ id });
   });
 
