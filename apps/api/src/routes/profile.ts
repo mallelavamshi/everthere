@@ -3,7 +3,6 @@ import { MemoryBody, ProfileBody, StoryBody } from '@everthere/shared';
 import type { AppEnv } from '../env';
 import { apiError, readJson } from '../http';
 import { isParentOf } from '../auth/access';
-import { forbidDemo } from '../auth/demo';
 import { newId } from '../lib/ids';
 import { MAX_MEMORIES, MAX_STORIES, profileView } from '../services/profile';
 
@@ -21,7 +20,7 @@ profileRoutes.get('/children/:id/profile', async (c) => {
   return c.json(await profileView(c.env, childId));
 });
 
-profileRoutes.put('/children/:id/profile', forbidDemo, async (c) => {
+profileRoutes.put('/children/:id/profile', async (c) => {
   const childId = await parentOr404(c);
   const b = ProfileBody.parse(await readJson(c));
   await c.env.DB
@@ -40,7 +39,7 @@ profileRoutes.put('/children/:id/profile', forbidDemo, async (c) => {
   return c.json(await profileView(c.env, childId));
 });
 
-profileRoutes.post('/children/:id/memories', forbidDemo, async (c) => {
+profileRoutes.post('/children/:id/memories', async (c) => {
   const childId = await parentOr404(c);
   const b = MemoryBody.parse(await readJson(c));
   const id = newId();
@@ -56,14 +55,14 @@ profileRoutes.post('/children/:id/memories', forbidDemo, async (c) => {
   return c.json({ id });
 });
 
-profileRoutes.delete('/children/:id/memories/:memoryId', forbidDemo, async (c) => {
+profileRoutes.delete('/children/:id/memories/:memoryId', async (c) => {
   const childId = await parentOr404(c);
   const r = await c.env.DB.prepare('DELETE FROM child_memory WHERE id = ? AND child_id = ?').bind(c.req.param('memoryId'), childId).run();
   if (!r.meta.changes) throw apiError('NOT_FOUND', 'Memory not found');
   return c.json({ ok: true });
 });
 
-profileRoutes.post('/children/:id/stories', forbidDemo, async (c) => {
+profileRoutes.post('/children/:id/stories', async (c) => {
   const childId = await parentOr404(c);
   const b = StoryBody.parse(await readJson(c));
   const id = newId();
@@ -78,7 +77,7 @@ profileRoutes.post('/children/:id/stories', forbidDemo, async (c) => {
   return c.json({ id });
 });
 
-profileRoutes.put('/children/:id/stories/:storyId', forbidDemo, async (c) => {
+profileRoutes.put('/children/:id/stories/:storyId', async (c) => {
   const childId = await parentOr404(c);
   const b = StoryBody.parse(await readJson(c));
   const r = await c.env.DB
@@ -89,7 +88,7 @@ profileRoutes.put('/children/:id/stories/:storyId', forbidDemo, async (c) => {
   return c.json({ id: c.req.param('storyId') });
 });
 
-profileRoutes.delete('/children/:id/stories/:storyId', forbidDemo, async (c) => {
+profileRoutes.delete('/children/:id/stories/:storyId', async (c) => {
   const childId = await parentOr404(c);
   const r = await c.env.DB.prepare('DELETE FROM child_story WHERE id = ? AND child_id = ?').bind(c.req.param('storyId'), childId).run();
   if (!r.meta.changes) throw apiError('NOT_FOUND', 'Story not found');

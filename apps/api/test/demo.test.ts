@@ -336,6 +336,25 @@ describe('PUT /api/admin/seed', () => {
   });
 });
 
+describe('demo child_profile', () => {
+  it("seeds a child_profile from the fixture's favorites and never-topics, and a reset restores it and clears memories and stories", async () => {
+    const s = setup();
+    await seed(s);
+    const prof = await one<{ loves: string; never_topics: string }>('SELECT loves, never_topics FROM child_profile WHERE child_id = ?', MIA);
+    expect(JSON.parse(prof!.loves)).toEqual(['dinosaurs']);
+    expect(JSON.parse(prof!.never_topics)).toEqual(['the dentist']);
+    // A judge edits the profile and adds a memory and a story.
+    expect((await s.request(`/api/children/${MIA}/profile`, as(U.sarah, 'PUT', { loves: ['trucks'] }))).status).toBe(200);
+    expect((await s.request(`/api/children/${MIA}/memories`, as(U.sarah, 'POST', { text: 'A day at the zoo' }))).status).toBe(200);
+    expect((await s.request(`/api/children/${MIA}/stories`, as(U.sarah, 'POST', { title: 'T', body: 'B' }))).status).toBe(200);
+    await resetDemoWorld(s.e);
+    const after = await one<{ loves: string }>('SELECT loves FROM child_profile WHERE child_id = ?', MIA);
+    expect(JSON.parse(after!.loves)).toEqual(['dinosaurs']);
+    expect(await one('SELECT 1 FROM child_memory WHERE child_id = ?', MIA)).toBeNull();
+    expect(await one('SELECT 1 FROM child_story WHERE child_id = ?', MIA)).toBeNull();
+  });
+});
+
 describe('POST /api/demo/sign-in', () => {
   it('is 404 when DEMO_ENABLED is "0" (production), and mints no ticket', async () => {
     const s = setup({ DEMO_ENABLED: '0' });
