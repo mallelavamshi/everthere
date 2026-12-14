@@ -3,9 +3,18 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { apiError } from '../http';
 import { hmacHexBytes, timingSafeEqualHex } from '../lib/crypto';
+import { napster as napsterClient } from '../napster/client';
+import { advanceAvatar, type AvatarNapster, type AvatarRow } from '../services/avatars';
 import { finalizeSession, markEndedStmt, type FinalizeDeps } from '../services/finalize';
 
 const utf8 = new TextEncoder();
+
+/** Napster companion webhook event names (developers.napster.com/docs/monitoring-your-omniagent/webhooks). */
+export const COMPANION_EVENTS = {
+  created: 'companion.created',
+  updated: 'companion.updated',
+  deleted: 'companion.deleted',
+} as const;
 
 function base64Bytes(s: string): Uint8Array | null {
   const t = s.trim();
@@ -73,7 +82,16 @@ function keysOf(data: unknown): string {
     .join(',');
 }
 
-export function webhookRoutes(deps: FinalizeDeps = {}) {
+/** Companion id of a companion.* event: documented at `data.companion.id`; a few other shapes are tolerated. */
+export function parseCompanionId(data: unknown): string | null {
+  if (!isObj(data)) return null;
+  const companion = isObj(data.companion) ? data.companion : undefined;
+  return [companion?.id, data.companionId, data.id].map(idStr).find((v) => v != null) ?? null;
+}
+
+const isAvatarNapster = (n: object | undefined): n is AvatarNapster => !!n && 'getCompanion' in n && 'createAgent' in n;
+
+export function webhookRoutes(deps: Omit<FinalizeDeps, 'napster'> & { napster?: FinalizeDeps['napster'] & Partial<AvatarNapster> } = {}) {
   const r = new Hono<AppEnv>();
 
   r.post('/webhooks/napster', async (c) => {
@@ -101,7 +119,30 @@ export function webhookRoutes(deps: FinalizeDeps = {}) {
       return c.json(ins.meta.changes ? { ok: true } : { ok: true, duplicate: true });
     };
 
-    // session.started, companion.* and anything unknown: record and acknowledge.
+    if (ev.data.eventType === COMPANION_EVENTS.created || ev.data.eventType === COMPANION_EVENTS.updated) {
+      // advanceAvatar re-reads the companion from Napster itself, so the payload only has to identify it. The cron
+      // poll stays as the fallback: whatever goes wrong here, acknowledge so Napster does not retry forever.
+      const companionId = parseCompanionId(ev.data.data);
+      const ins = await recordEvent().run();
+      if (!ins.meta.changes) return c.json({ ok: true, duplicate: true });
+      if (companionId) {
+        try {
+          const avatar = await c.env.DB
+            .prepare(`SELECT * FROM avatar WHERE napster_companion_id = ? AND status = 'creating' LIMIT 1`)
+            .bind(companionId)
+            .first<AvatarRow>();
+          if (avatar) {
+            const napster = isAvatarNapster(deps.napster) ? deps.napster : napsterClient(c.env.NAPSTER_API_KEY);
+            await advanceAvatar(c.env, napster, avatar, now);
+          }
+        } catch (e) {
+          console.error('napster webhook: advanceAvatar failed', companionId, e);
+        }
+      }
+      return c.json({ ok: true });
+    }
+
+    // session.started, companion.deleted and anything unknown: record and acknowledge.
     if (ev.data.eventType !== 'session.closed') return ack();
 
     const data = parseClosedData(ev.data.data);
