@@ -4,6 +4,7 @@ import type { AvatarKind, AvatarView } from '@everthere/shared';
 import { img, type AssetKey } from '../../assets/manifest';
 import { alt } from '../../assets/alt';
 import { Button, Screen } from '../../ui';
+import { ensureNotificationPermission } from '../../lib/notifications';
 import { fetchAvatar } from './avatarApi';
 import { useAppAway } from './useAppAway';
 
@@ -53,6 +54,12 @@ export function Creating({ avatarId, onReady, onRetake, onBack, kind: kindProp }
   const reduced = useReducedMotion();
   const ready = useRef(onReady);
   ready.current = onReady;
+
+  // "We'll let you know when it's ready": the ready push needs the phone's OK, so offer the friendly nudge sheet here
+  // (once per launch; it opens only where the calm-screen rules allow, and never asks again after "Not now").
+  useEffect(() => {
+    void ensureNotificationPermission('avatar');
+  }, []);
 
   // The poll runs only while mounted AND in the foreground; it restarts (with an immediate check) on resume.
   useEffect(() => {

@@ -5,8 +5,8 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { routeForAlert } from './alertsRoute';
 
 // Local notifications for new alerts. The OS permission (Android 13+) is asked for only when the first
-// notification is about to show, and only after a friendly "why" sheet. If it is declined, the in-app bell
-// badge still does the job.
+// notification is about to show, or on the "making your avatar" wait (its ready push), and only after a friendly
+// "why" sheet. If it is declined, the in-app bell badge still does the job.
 
 const CHANNEL = 'everthere-alerts';
 /** More than this many new alerts at once become a single "N new updates" notification. */
@@ -21,6 +21,11 @@ const isNative = () => {
 };
 
 // ---- the "why" sheet ---------------------------------------------------------------------------------------------
+
+/** What the sheet is about: call updates (the default), or the avatar being ready (the Creating screen). */
+export type PrimerTopic = 'alerts' | 'avatar';
+let topic: PrimerTopic = 'alerts';
+export const primerTopic = (): PrimerTopic => topic;
 
 let primerOpen = false;
 let primerAnswer: ((ok: boolean) => void) | null = null;
@@ -60,8 +65,11 @@ export const notificationPrimer = {
 export const useNotificationPrimer = (): boolean =>
   useSyncExternalStore(notificationPrimer.subscribe, notificationPrimer.getSnapshot, () => false);
 
-// The sheet is only for calm places (Home, Sessions, Alerts): never mid avatar setup, onboarding or a live call.
-// A notification that wants to ask waits here until the parent is somewhere calm.
+// The sheet is only for calm places (Home, Sessions, Alerts, and the "making your avatar" wait, where the parent has
+// nothing left to do): never mid avatar setup, onboarding or a live call. A notification that wants to ask waits here
+// until the parent is somewhere calm.
+export const primerAllowedAt = (pathname: string): boolean =>
+  /^\/parent(\/(sessions|alerts)(\/[^/]+)?)?\/?$/.test(pathname) || /^\/parent\/avatar\/creating\/[^/]+\/?$/.test(pathname);
 let allowed = true;
 let waiters: Array<(ok: boolean) => void> = [];
 export function setPrimerAllowed(v: boolean): void {
@@ -73,7 +81,7 @@ export function setPrimerAllowed(v: boolean): void {
 }
 const whenAllowed = (): Promise<boolean> => (allowed ? Promise.resolve(true) : new Promise((res) => waiters.push(res)));
 
-function askFirst(): Promise<boolean> {
+function askFirst(t: PrimerTopic): Promise<boolean> {
   if (primerAnswer) return new Promise((res) => {
     const prev = primerAnswer!;
     primerAnswer = (ok) => {
@@ -83,6 +91,7 @@ function askFirst(): Promise<boolean> {
   });
   return new Promise((res) => {
     primerAnswer = res;
+    topic = t;
     primerOpen = true;
     emit();
   });
@@ -97,8 +106,11 @@ export function onNotificationsGranted(cb: () => void): () => void {
 }
 const emitGranted = () => [...grantedListeners].forEach((l) => l());
 
-/** true when notifications may be shown. Asks (politely, once per launch) when the OS has not been asked yet. */
-export async function ensureNotificationPermission(): Promise<boolean> {
+/**
+ * true when notifications may be shown. Asks (politely, once per launch) when the OS has not been asked yet; `t` picks
+ * the sheet's words ('avatar' on the Creating screen: "We'll let you know when it's ready").
+ */
+export async function ensureNotificationPermission(t: PrimerTopic = 'alerts'): Promise<boolean> {
   if (!isNative()) return false;
   try {
     const cur = (await LocalNotifications.checkPermissions()).display;
@@ -107,7 +119,7 @@ export async function ensureNotificationPermission(): Promise<boolean> {
       return true;
     }
     if (cur === 'denied' || declined) return false;
-    if (!(await whenAllowed()) || !(await askFirst())) return false;
+    if (!(await whenAllowed()) || !(await askFirst(t))) return false;
     const ok = (await LocalNotifications.requestPermissions()).display === 'granted';
     if (ok) emitGranted();
     return ok;
