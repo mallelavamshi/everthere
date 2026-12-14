@@ -44,3 +44,8 @@ export async function seedRows(e: Env, rows: Record<string, Record<string, unkno
   }
   if (stmts.length) await e.DB.batch(stmts);
 }
+
+/** One request against the app with a modified copy of the test env (e.g. a production-only flag set). */
+export function makeAppFor(e: Env, path: string, init?: RequestInit, extra: Parameters<typeof makeApp>[0] = {}) {
+  return createApp({ verify: testVerify, fetchProfile: testFetchProfile, ...extra }).request(path, init, e);
+}

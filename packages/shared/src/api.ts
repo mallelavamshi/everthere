@@ -11,7 +11,7 @@ export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 export type ApiErrorBody = { error: { code: ApiErrorCode; message: string } };
 
 export interface MeResponse {
-  user: { id: string; name: string; email: string; isDemo: boolean };
+  user: { id: string; name: string; email: string; isDemo: boolean; parentConsentAt?: number | null };
   roles: {
     parent: boolean;
     adminOrgs: { id: string; name: string }[];

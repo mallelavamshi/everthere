@@ -115,6 +115,17 @@ export function childRoutes(opts: { napsterDeleteSession?: NapsterSessionDeleter
   r.post('/children', forbidNanny, async (c) => {
     const userId = c.var.userId;
     const body = ChildBody.parse(await readJson(c));
+    if (c.env.REQUIRE_PARENT_CONSENT === '1') {
+      const me = c.get('me');
+      if (me.parentConsentAt == null) {
+        // Only the first child needs it: a parent who already has a child in one of their families has been through signup.
+        const has = await c.env.DB
+          .prepare('SELECT 1 AS x FROM child c JOIN family_member fm ON fm.family_id = c.family_id WHERE fm.user_id = ? LIMIT 1')
+          .bind(userId)
+          .first();
+        if (!has) throw apiError('INVALID', "Please confirm you're the parent or guardian");
+      }
+    }
     const fam = await ensureFamily(c.env, userId);
     if (body.photoKey) assertOwnPhotoKey(body.photoKey, fam.id);
     const id = newId();

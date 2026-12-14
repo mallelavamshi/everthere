@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { makeApp, authAs, seedRows } from './helpers';
+import { makeApp, makeAppFor, authAs, seedRows } from './helpers';
 
 const deleteSession = vi.fn(async (_id: string) => {});
 const { env, request } = makeApp({ napsterDeleteSession: (id) => deleteSession(id) });
@@ -291,5 +291,54 @@ describe('GET /api/caregiver/children', () => {
 
   it('requires sign-in', async () => {
     expect((await request('/api/caregiver/children')).status).toBe(401);
+  });
+});
+
+describe('parent consent before the first child', () => {
+  const prod = { ...env, REQUIRE_PARENT_CONSENT: '1' } as typeof env;
+  const { request: prodRequest } = { request: (path: string, init?: RequestInit) => makeAppFor(prod, path, init) };
+  const pcall = (method: string, path: string, user: string, body?: unknown) =>
+    prodRequest(path, {
+      method,
+      headers: { ...authAs(user), 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  it('creating the first child without consent is refused; after POST /me/consent it succeeds', async () => {
+    await users('pc1');
+    const refused = await pcall('POST', '/api/children', 'pc1', kid);
+    expect(refused.status).toBe(400);
+    expect(await errCode(refused)).toBe('INVALID');
+    expect(await q('SELECT 1 FROM child c JOIN family_member fm ON fm.family_id = c.family_id WHERE fm.user_id = ?', 'pc1')).toHaveLength(0);
+    expect((await pcall('POST', '/api/me/consent', 'pc1')).status).toBe(200);
+    expect((await pcall('POST', '/api/children', 'pc1', kid)).status).toBe(201);
+  });
+
+  it('the refusal says to confirm parent or guardian', async () => {
+    await users('pc2');
+    const res = await pcall('POST', '/api/children', 'pc2', kid);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toBe("Please confirm you're the parent or guardian");
+  });
+
+  it('consent is idempotent and keeps the first timestamp; /me exposes it', async () => {
+    await users('pc3');
+    const a = (await (await pcall('POST', '/api/me/consent', 'pc3')).json()) as { parentConsentAt: number };
+    await new Promise((r) => setTimeout(r, 5));
+    const b = (await (await pcall('POST', '/api/me/consent', 'pc3')).json()) as { parentConsentAt: number };
+    expect(a.parentConsentAt).toBeGreaterThan(0);
+    expect(b.parentConsentAt).toBe(a.parentConsentAt);
+    const me = (await (await pcall('GET', '/api/me', 'pc3')).json()) as { user: { parentConsentAt: number | null } };
+    expect(me.user.parentConsentAt).toBe(a.parentConsentAt);
+  });
+
+  it('a second child needs no new consent check beyond the first (existing parents are unaffected)', async () => {
+    await users('pc4');
+    await call('POST', '/api/children', 'pc4', kid); // before the rule: flag off
+    expect((await pcall('POST', '/api/children', 'pc4', { ...kid, name: 'Zed' })).status).toBe(201);
+  });
+
+  it('with the flag off (hackathon) no consent is needed', async () => {
+    await users('pc5');
+    expect((await call('POST', '/api/children', 'pc5', kid)).status).toBe(201);
   });
 });
