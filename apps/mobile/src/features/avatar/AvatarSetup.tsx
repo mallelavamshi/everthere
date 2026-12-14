@@ -66,6 +66,13 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
   const [error, setError] = useState<string | null>(null);
   const uploaded = useRef<{ photo: Blob; key: string } | null>(null);
   const submitted = useRef(false);
+  // "Make a new avatar" (My Avatar, after a test call, or a twin's photo edit): the set-up runs over a live avatar,
+  // which stays in use until the new one is approved. Kept for the whole flow (the steps' own navigations drop state).
+  // Sticky: once seen it holds, even when the router reuses this screen between the set-up and retake routes.
+  const location = useLocation();
+  const remakeSeen = useRef(false);
+  if ((location.state as { remake?: boolean } | null)?.remake) remakeSeen.current = true;
+  const remake = remakeSeen.current;
 
   const base = useMemo(() => pathname.replace(/\/(choose|video|photo|voice|record-voice|consent)\/?$/, '').replace(/\/$/, ''), [pathname]);
   const steps = stepsFor(intent, kind);
@@ -73,7 +80,7 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
   const ethnicities = useQuery({ queryKey: ['avatars', 'ethnicities'], queryFn: ({ signal }) => fetchEthnicities(signal), enabled: needsLooks, staleTime: Infinity });
   const childName = children.data?.[0]?.name;
   const existing = avatars.data?.[0];
-  const leave = intent === 'new' ? '/parent' : '/parent/avatar';
+  const leave = intent === 'new' && !remake ? '/parent' : '/parent/avatar';
   const progress = (step: 'video' | 'photo' | 'voice' | 'consent') => (steps.length > 1 ? { total: steps.length, current: steps.indexOf(step) + 1 } : null);
   const go = (step: Step) => navigate(`${base}/${step}`);
 
@@ -88,9 +95,14 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
     );
   }
   if (avatars.isPending) return <Screen />;
-  // Editing needs something to edit; a brand-new setup is pointless when one exists (unless we are mid-submit).
+  // Editing needs something to edit; a new set-up over an existing avatar needs the parent's own "Make a new avatar".
   if (intent !== 'new' && !existing) return <Navigate to="/parent/avatar/setup" replace />;
-  if (intent === 'new' && existing && existing.status !== 'failed' && !submitted.current) return <Navigate to="/parent/avatar" replace />;
+  if (intent === 'new' && existing && existing.status !== 'failed' && !submitted.current && !remake) return <Navigate to="/parent/avatar" replace />;
+  // A video or own-voice avatar is made from its own recordings: a new photo means a new avatar, and its cloned voice
+  // is never swapped for a stock one.
+  const twin = existing?.kind === 'video' || existing?.kind === 'photo_voice';
+  if (intent === 'photo' && twin) return <Navigate to="/parent/avatar/setup" replace state={{ remake: true }} />;
+  if (intent === 'voice' && twin) return <Navigate to="/parent/avatar" replace />;
 
   const afterSave = (a: AvatarView) => {
     submitted.current = true;

@@ -20,6 +20,7 @@ import { SessionsTab } from '../sessions/SessionsTab';
 import { ChildForm } from './ChildForm';
 import { ParentHome } from './ParentHome';
 import { ParentScreen } from './ParentScreen';
+import { retryPath } from './CreateAvatarCard';
 
 function CreatingRoute() {
   const { id = '' } = useParams();
@@ -31,7 +32,7 @@ function CreatingRoute() {
       avatarId={id}
       onBack={() => navigate('/parent/avatar', { replace: true })}
       kind={kind}
-      onRetake={(k) => navigate(k === 'video' ? '/parent/avatar/setup' : '/parent/avatar/retake', { replace: true })}
+      onRetake={(k) => navigate(retryPath(k), { replace: true })}
       onReady={() => {
         void qc.invalidateQueries({ queryKey: qk.avatar() });
         navigate(`/parent/avatar/test/${id}`, { replace: true });
@@ -59,9 +60,9 @@ export function ParentRoutes() {
     <Routes>
       <Route index element={<ParentHome />} />
       <Route path="avatar" element={<MyAvatar />} />
-      <Route path="avatar/setup/*" element={<AvatarSetup intent="new" />} />
-      <Route path="avatar/retake/*" element={<AvatarSetup intent="photo" />} />
-      <Route path="avatar/voice/*" element={<AvatarSetup intent="voice" />} />
+      <Route path="avatar/setup/*" element={<AvatarSetup key="new" intent="new" />} />
+      <Route path="avatar/retake/*" element={<AvatarSetup key="photo" intent="photo" />} />
+      <Route path="avatar/voice/*" element={<AvatarSetup key="voice" intent="voice" />} />
       <Route path="avatar/creating/:id" element={<CreatingRoute />} />
       <Route path="avatar/test/:id" element={<TestRoute />} />
       <Route path="sessions" element={<SessionsTab />} />

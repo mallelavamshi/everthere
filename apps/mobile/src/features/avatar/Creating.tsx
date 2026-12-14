@@ -118,7 +118,7 @@ export function Creating({ avatarId, onReady, onRetake, onBack, kind: kindProp }
               : "It happens! A bright, front-facing photo with your whole face usually does the trick. Let's try again 💛"}
           </p>
           <Button size="lg" icon={isVideo ? '🎥' : '📸'} haptic onClick={() => onRetake(polledKind ?? kindProp)}>
-            {isVideo ? 'Record again' : 'Retake my photo'}
+            {isVideo ? 'Record again' : (polledKind ?? kindProp) === 'photo_voice' ? 'Start again' : 'Retake my photo'}
           </Button>
         </div>
       </Screen>

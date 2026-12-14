@@ -952,3 +952,145 @@ describe('fix round 1', () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 });
+
+// ---- final review I3: twins are remade, never edited; a photo avatar can be remade (e.g. as a video) ---------------
+
+describe('making a new avatar (final review I3)', () => {
+  const routes = (
+    <Routes>
+      <Route path="/parent/avatar" element={<MyAvatar />} />
+      <Route path="/parent/avatar/setup/*" element={<span>setup flow</span>} />
+      <Route path="/parent/avatar/retake/*" element={<span>retake flow</span>} />
+      <Route path="/parent/avatar/voice/*" element={<span>voice flow</span>} />
+    </Routes>
+  );
+
+  it('a video or own-voice avatar offers "Make a new avatar" instead of changing its photo or voice', async () => {
+    for (const kind of ['video', 'photo_voice'] as const) {
+      vi.stubGlobal('fetch', vi.fn(async () => json([avatar({ kind, voiceId: 'custom:abc' })])));
+      const user = userEvent.setup();
+      const r = render(<Shell at="/parent/avatar">{routes}</Shell>);
+      await user.click(await screen.findByRole('button', { name: /Make a new avatar/ }));
+      expect(screen.queryByRole('button', { name: /Change photo/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Change voice/ })).toBeNull();
+      expect(screen.getByText(/Your current avatar keeps working until you approve the new one/)).toBeInTheDocument();
+      expect(screen.getByText(/3 times a month/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Continue/ }));
+      expect(await screen.findByText('setup flow')).toBeInTheDocument();
+      r.unmount();
+    }
+  });
+
+  it('a photo avatar keeps its photo and voice changes, and can also be made again (say, as a video)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json([avatar()])));
+    render(<Shell at="/parent/avatar">{routes}</Shell>);
+    expect(await screen.findByRole('button', { name: /Change photo/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Change voice/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Make a new avatar/ })).toBeInTheDocument();
+  });
+
+  it('a failed own-voice avatar starts again from the beginning, never the photo retake', async () => {
+    const { continuePath } = await import('../src/features/parent/CreateAvatarCard');
+    expect(continuePath(avatar({ kind: 'photo_voice', status: 'failed' }))).toBe('/parent/avatar/setup');
+    expect(continuePath(avatar({ kind: 'video', status: 'failed' }))).toBe('/parent/avatar/setup');
+    expect(continuePath(avatar({ kind: 'photo_stock', status: 'failed' }))).toBe('/parent/avatar/retake');
+  });
+
+  it('after a test call, a twin offers "Make a new avatar", not retake photo / change voice', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(avatar({ kind: 'video', status: 'ready', voiceId: 'custom:abc' }))));
+    render(
+      <Shell at="/t" state={{ endedSessionId: 's1' }}>
+        <Routes>
+          <Route path="/t" element={<TestAndApprove avatarId="av1" />} />
+        </Routes>
+      </Shell>,
+    );
+    expect(await screen.findByText('How did that feel?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Make a new avatar/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Retake photo/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Change voice/ })).toBeNull();
+  });
+
+  it('the setup opens over a live avatar when the parent chose to make a new one; otherwise it goes to My Avatar', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/children') ? json({ children: [child] }) : json([avatar()]))));
+    const r = render(
+      <Shell at="/parent/avatar/setup" state={{ remake: true }}>
+        <Routes>
+          <Route path="/parent/avatar/setup/*" element={<AvatarSetup intent="new" />} />
+          <Route path="/parent/avatar" element={<span>my avatar</span>} />
+        </Routes>
+      </Shell>,
+    );
+    expect(await screen.findByLabelText(/call you/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Record a video/ })).toBeInTheDocument();
+    r.unmount();
+    render(
+      <Shell at="/parent/avatar/setup">
+        <Routes>
+          <Route path="/parent/avatar/setup/*" element={<AvatarSetup intent="new" />} />
+          <Route path="/parent/avatar" element={<span>my avatar</span>} />
+        </Routes>
+      </Shell>,
+    );
+    expect(await screen.findByText('my avatar')).toBeInTheDocument();
+  });
+
+  it('editing a twin by address goes to a new avatar instead (photo) or back (voice)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/children') ? json({ children: [child] }) : json([avatar({ kind: 'video', voiceId: 'custom:abc' })]))));
+    const r = render(
+      <Shell at="/parent/avatar/voice">
+        <Routes>
+          <Route path="/parent/avatar/voice/*" element={<AvatarSetup intent="voice" />} />
+          <Route path="/parent/avatar" element={<span>my avatar</span>} />
+        </Routes>
+      </Shell>,
+    );
+    expect(await screen.findByText('my avatar')).toBeInTheDocument();
+    r.unmount();
+    render(
+      <Shell at="/parent/avatar/retake">
+        <Routes>
+          <Route path="/parent/avatar/retake/*" element={<AvatarSetup intent="photo" />} />
+          <Route path="/parent/avatar/setup/*" element={<AvatarSetup intent="new" />} />
+        </Routes>
+      </Shell>,
+    );
+    expect(await screen.findByLabelText(/call you/i)).toBeInTheDocument();
+  });
+
+  it("a remake past the monthly limit shows the server's own words", async () => {
+    const rig = installCanvas();
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => fakeBitmap(3024, 4032)));
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:preview', revokeObjectURL: () => {} }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes('/media')) return json({ key: 'avatar/u1/new.jpg', url: 'https://m/new.jpg' });
+        if (u.includes('/children')) return json({ children: [child] });
+        if (u.includes('/avatars/mine')) return json([avatar()]);
+        if (u.endsWith('/avatars') && init?.method === 'POST') return json({ error: { code: 'INVALID', message: 'You can redo your avatar 3 times a month' } }, 400);
+        return json({});
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <Shell at="/parent/avatar/setup" state={{ remake: true }}>
+        <Routes>
+          <Route path="/parent/avatar/setup/*" element={<AvatarSetup intent="new" />} />
+        </Routes>
+      </Shell>,
+    );
+    await user.click(await screen.findByRole('button', { name: /Use a photo/ }));
+    await user.click(await screen.findByRole('button', { name: 'Open the camera' }));
+    await user.click(await screen.findByRole('button', { name: 'Use this' }));
+    await user.click(await screen.findByRole('button', { name: /Pick a voice/ }));
+    await user.click(await screen.findByRole('radio', { name: /Coral/ }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.type(await screen.findByLabelText(/full legal name/i), 'Sarah Lee');
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: /Create my avatar/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('You can redo your avatar 3 times a month');
+    rig.restore();
+  });
+});

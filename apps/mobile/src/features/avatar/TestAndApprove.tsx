@@ -118,13 +118,19 @@ export function TestAndApprove({ avatarId, home = '/parent' }: TestAndApprovePro
 
   // ---- after the call ------------------------------------------------------------------------------------------
   const already = a.status === 'approved';
+  // A video or own-voice avatar can't take a new photo or a stock voice: it is made again instead.
+  const twin = a.kind === 'video' || a.kind === 'photo_voice';
   return (
     <Screen bg="sunGradient" back={() => navigate(home)}>
       <fm.div {...motion.page} className="flex min-h-full flex-col items-center justify-center gap-4 text-center">
         <Illustration asset="moment.feltBetter" size={168} priority />
         <h1 className="text-[28px] font-semibold leading-tight">How did that feel?</h1>
         <p className="max-w-[20rem] text-[16px] leading-relaxed text-mutedText">
-          {already ? 'Your avatar is already approved. You can approve again after any change.' : 'If it looks and sounds like you, approve it. If not, change the photo or voice and test again.'}
+          {already
+            ? 'Your avatar is already approved. You can approve again after any change.'
+            : twin
+              ? 'If it looks and sounds like you, approve it. If not, you can make a new one.'
+              : 'If it looks and sounds like you, approve it. If not, change the photo or voice and test again.'}
         </p>
         <div className="flex w-full max-w-[22rem] flex-col gap-3">
           {!already ? (
@@ -132,12 +138,20 @@ export function TestAndApprove({ avatarId, home = '/parent' }: TestAndApprovePro
               Approve my avatar 💛
             </Button>
           ) : null}
-          <Button variant="white" fullWidth icon="📸" onClick={() => navigate('/parent/avatar/retake')}>
-            Retake photo
-          </Button>
-          <Button variant="white" fullWidth icon="🎙️" onClick={() => navigate('/parent/avatar/voice')}>
-            Change voice
-          </Button>
+          {twin ? (
+            <Button variant="white" fullWidth icon="✨" onClick={() => navigate('/parent/avatar/setup', { state: { remake: true } })}>
+              Make a new avatar
+            </Button>
+          ) : (
+            <>
+              <Button variant="white" fullWidth icon="📸" onClick={() => navigate('/parent/avatar/retake')}>
+                Retake photo
+              </Button>
+              <Button variant="white" fullWidth icon="🎙️" onClick={() => navigate('/parent/avatar/voice')}>
+                Change voice
+              </Button>
+            </>
+          )}
           <Button variant="ghost" fullWidth onClick={startCall}>
             Try another test call
           </Button>
