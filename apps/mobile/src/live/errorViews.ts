@@ -7,7 +7,7 @@ export interface ErrorViewInput {
   parentTitle?: string;
   /** Where the app runs: permission help points at the browser, iOS Settings or Android app settings (the default). */
   platform?: AppPlatform;
-  /** The server's own message for the failure, used where it names the child (quiet hours, daily limit). */
+  /** The server's own message for the failure, used where it names the child (quiet hours, daily limit) or the test-call cap. */
   message?: string;
   /** Who is looking: a parent can fix a plan problem, a nanny can only ask. Defaults to parent for test calls, else nanny. */
   audience?: 'parent' | 'nanny';
@@ -105,6 +105,14 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
             body: `Something in the setup for ${who.parentTitle?.trim() || 'the avatar'} needs a quick look. Try again in a moment, or ask a parent to check the app 💛`,
             retry: true,
           };
+    case 'TEST_CALLS_USED':
+      // The free test calls for this avatar are used: retrying can't help, approving can.
+      return {
+        asset: 'empty.resting',
+        title: 'That was the last test call',
+        body: who.message?.trim() || "You've used your 3 test calls for this avatar. You can approve it now.",
+        retry: false,
+      };
     case 'NO_SUBSCRIPTION':
     case 'OUT_OF_MINUTES': {
       const noPlan = code === 'NO_SUBSCRIPTION';

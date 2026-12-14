@@ -34,6 +34,7 @@ const COPY: Record<ApiCode, string> = {
   DAILY_LIMIT: "That's the number of calls set for today.",
   NO_SUBSCRIPTION: 'EverThere needs an active plan for calls.',
   OUT_OF_MINUTES: 'No call minutes left this month.',
+  TEST_CALLS_USED: "You've used your 3 test calls for this avatar. You can approve it now.",
   INTERNAL: 'Something got tangled on our end. Please try again.',
   NETWORK: "We can't reach EverThere right now. Check your connection and try again 💛",
 };
