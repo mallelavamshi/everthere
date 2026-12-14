@@ -399,6 +399,8 @@ export const usageEntry = sqliteTable(
     seconds: integer('seconds').notNull(),
     windowStart: integer('window_start').notNull(),
     createdAt: integer('created_at').notNull(),
+    /** The window's included seconds when this was counted (0: no usable plan). Migration 0008. */
+    includedS: integer('included_s').notNull().default(0),
   },
   (t) => [index('usage_entry_family_window_idx').on(t.familyId, t.windowStart)],
 );

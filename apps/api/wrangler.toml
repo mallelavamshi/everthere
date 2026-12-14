@@ -68,6 +68,8 @@ APP_ORIGINS = "https://localhost,capacitor://localhost,https://REPLACE_WITH_DOMA
 CLERK_AUTHORIZED_PARTIES = "https://localhost,capacitor://localhost,https://REPLACE_WITH_DOMAIN"
 DEV_ROUTES = "0"
 DEMO_ENABLED = "0"
+# Calls need a plan and minutes; test calls are capped. Never set at the top level: the hackathon demo has no plans.
+BILLING_ENABLED = "1"
 # Production Napster resources are created later; empty means "not attached".
 NAPSTER_FAQ_COLLECTION_ID = ""
 NAPSTER_KNOWLEDGE_BASE_ID = ""

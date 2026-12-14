@@ -47,6 +47,7 @@ import {
 } from '../services/sessions';
 import { loadStories } from '../services/profile';
 import { assertRulesAllow } from '../services/rules';
+import { assertCanCall, familyOfChild } from '../services/billing';
 
 type C = Context<AppEnv>;
 
@@ -103,6 +104,11 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     const orgId = actingOrg ?? (await daycareOrgOf(env, actor, b.childId));
     // Parent rules apply to family calls only (parents, nannies); a daycare teacher's calls are the daycare's own.
     const maxCallMs = orgId == null ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
+    // Family calls need the family's plan and minutes (BILLING_ENABLED only); daycare calls are never gated or counted.
+    if (orgId == null) {
+      const familyId = await familyOfChild(env, b.childId);
+      if (familyId) await assertCanCall(env, familyId, now);
+    }
     // Never the raw child id (seeded ids contain dots): a stable derived id, asserted against Napster's pattern.
     const externalClientId = await childClientId(b.childId);
     // Task 32: the avatar knows why it was called and who is with the child from its first word.

@@ -20,6 +20,8 @@ export interface Env {
   DEMO_ENABLED?: string;
   /** '1': the avatar needs a trial/subscription (production); validated where used. */
   AVATAR_NEEDS_TRIAL?: string;
+  /** '1': calls need a plan and minutes, and test calls are capped (production only); unset: off (hackathon demo). */
+  BILLING_ENABLED?: string;
   // secrets
   /** Authorization header RevenueCat sends to the webhook; validated where used. */
   REVENUECAT_WEBHOOK_AUTH?: string;

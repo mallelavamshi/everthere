@@ -6,6 +6,7 @@ import { napster as makeNapster, type NapsterClient } from '../napster/client';
 import * as creditGuard from './creditGuard';
 import { notifyFlag, notifySummary } from './alerts';
 import { summarize, type SummaryDeps, type SummaryFlag } from './summary';
+import { recordUsage } from './billing';
 
 export type FinalizeNapster = Pick<NapsterClient, 'getSession'>;
 export type FinalizeDeps = SummaryDeps & { napster?: FinalizeNapster };
@@ -120,6 +121,9 @@ export async function finalizeSession(env: Env, sessionId: string, deps: Finaliz
   const record = creditGuard.recordIfChangedStmt(env, cost);
   if (record) stmts.push(record);
   await env.DB.batch(stmts);
+  // Family calls (no org) count against the family's minutes: once per session (INSERT OR IGNORE), from duration_s as
+  // set above. A failure here throws, so the cron retries the whole finalize instead of losing the minutes.
+  if (s.kind === 'child') await recordUsage(env, s.id, now);
 
   // 3. Summary (never throws; falls back to a friendly placeholder).
   const result = await summarize(env, ns.items, {

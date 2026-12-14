@@ -24,6 +24,8 @@ import type { AvatarNapster } from './services/avatars';
 import type { SessionNapster } from './services/sessions';
 import { sessionRoutes } from './routes/sessions';
 import { webhookRoutes } from './routes/webhooks';
+import { revenuecatRoutes } from './routes/revenuecat';
+import { billingRoutes } from './routes/billing';
 import { alertRoutes } from './routes/alerts';
 import { demoRoutes } from './routes/demo';
 import { adminRoutes } from './routes/admin';
@@ -105,6 +107,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', mediaRoutes);
   app.route('/api', uploadRoutes);
   app.route('/api', alertRoutes);
+  app.route('/api', billingRoutes);
   // Public (in PUBLIC_PATHS): rate-limited per IP; mints a Clerk ticket for a seeded demo persona.
   app.route('/api', demoRoutes({ signInToken: opts.signInToken }));
   // Parent-made nanny logins. POST /api/nanny/sign-in is public (in PUBLIC_PATHS) and rate-limited; the rest are
@@ -116,6 +119,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', devNapsterRoutes({ napster: opts.napster }));
   // Public (in PUBLIC_PATHS): authorized by the Napster HMAC signature only.
   app.route('/api', webhookRoutes({ napster: opts.napster, meta: opts.meta, ai: opts.ai }));
+  // Public (in PUBLIC_PATHS): authorized by RevenueCat's Authorization header only (REVENUECAT_WEBHOOK_AUTH).
+  app.route('/api', revenuecatRoutes);
   // Public by design (outside /api, so no auth guard): authorized by HMAC signature + expiry only.
   app.route('/', publicMediaRoutes);
   opts.extraRoutes?.(app);

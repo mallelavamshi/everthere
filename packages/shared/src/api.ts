@@ -143,6 +143,24 @@ export interface AlertView {
   createdAt: number;
 }
 
+/** A family's plan status as the server applies it now (a cancelled plan stays usable until its period ends). */
+export type PlanStatus = 'none' | 'trial' | 'active' | 'grace' | 'cancelled' | 'expired';
+
+/** GET /api/families/:id/usage (parents only). Times are epoch ms; durations are seconds. */
+export interface UsageView {
+  status: PlanStatus;
+  /** 9000 (150 min) a month while active, in grace or cancelled-but-paid; 1800 (30 min) for the whole trial; else 0. */
+  includedSeconds: number;
+  /** Pack seconds left (after any used this window): minutes left = max(0, included - used) + packSeconds. */
+  packSeconds: number;
+  usedSeconds: number;
+  /** The current minutes window; the minutes reset at windowEnd (monthly, or the trial's end). */
+  windowStart: number;
+  windowEnd: number;
+  /** When the store renews the plan; null when it won't (cancelled, expired, none). */
+  renewsAt: number | null;
+}
+
 export interface RosterTile {
   enrollmentId: string;
   childId?: string;

@@ -311,6 +311,35 @@ describe('avatars', () => {
     expect(sess).toMatchObject({ kind: 'test', avatar_id: id, caregiver_user_id: 'b6', child_id: null, napster_session_id: 'conn1' });
   });
 
+  it('a 4th test call for one avatar is refused; test calls never write usage_entry', async () => {
+    const s = setup(fake(), { NAPSTER_FLAG_FUNCTION_ID: 'fn1', BILLING_ENABLED: '1' });
+    await seedRows(env, { user: [u('tc1', 'P')] });
+    const id = await ready(s, 'tc1');
+    for (let i = 0; i < 3; i++) {
+      const res = await s.request(`/api/avatars/${id}/test-session`, json('tc1', 'POST'));
+      expect(res.status).toBe(200);
+      const { sessionId } = (await res.json()) as { sessionId: string };
+      const sess = await env.DB.prepare('SELECT max_call_ms FROM comfort_session WHERE id=?').bind(sessionId).first<{ max_call_ms: number }>();
+      expect(sess!.max_call_ms).toBe(120_000);
+    }
+    const fourth = await s.request(`/api/avatars/${id}/test-session`, json('tc1', 'POST'));
+    expect(fourth.status).toBe(400);
+    expect(((await fourth.json()) as { error: { message: string } }).error.message).toBe("You've used the 3 test calls for this avatar");
+    expect(s.f.createConnection).toHaveBeenCalledTimes(3);
+    const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM comfort_session WHERE avatar_id=? AND kind='test'").bind(id).first<{ n: number }>();
+    expect(c!.n).toBe(3);
+    const ids = (await env.DB.prepare('SELECT id FROM comfort_session WHERE avatar_id=?').bind(id).all<{ id: string }>()).results.map((r) => r.id);
+    const used = await env.DB.prepare(`SELECT COUNT(*) AS n FROM usage_entry WHERE session_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).first<{ n: number }>();
+    expect(used!.n).toBe(0);
+  });
+
+  it('with billing off (the hackathon stack) test calls have no 3-call cap', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('tc2', 'P')] });
+    const id = await ready(s, 'tc2');
+    for (let i = 0; i < 4; i++) expect((await s.request(`/api/avatars/${id}/test-session`, json('tc2', 'POST'))).status).toBe(200);
+  });
+
   it('test-session: Napster BUSY -> AVATARS_BUSY 503 and no dangling session row', async () => {
     const s = setup(fake({ conn: async () => { throw new NapsterError(409, 'BUSY'); } }));
     await seedRows(env, { user: [u('b7', 'P')] });

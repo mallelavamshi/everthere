@@ -117,7 +117,7 @@ export async function upsertUser(env: Env, claims: Claims, fetchProfile?: Profil
 }
 
 /** Paths under /api that do not require a session. Everything else under /api/* is guarded. */
-export const PUBLIC_PATHS: readonly string[] = ['/api/health', '/api/webhooks/napster', '/api/demo/sign-in', '/api/nanny/sign-in'];
+export const PUBLIC_PATHS: readonly string[] = ['/api/health', '/api/webhooks/napster', '/api/webhooks/revenuecat', '/api/demo/sign-in', '/api/nanny/sign-in'];
 
 /** Path prefixes under /api that skip Clerk. /api/admin/ authenticates with X-Admin-Token only (routes/admin.ts). */
 export const PUBLIC_PREFIXES: readonly string[] = ['/api/admin/'];

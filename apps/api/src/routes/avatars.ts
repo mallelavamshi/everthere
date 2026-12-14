@@ -11,7 +11,7 @@ import { isOwnedKey } from '../lib/mediaKeys';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
 import { napster as makeNapster, NapsterError } from '../napster/client';
 import * as creditGuard from '../services/creditGuard';
-import { hasActivePlan } from '../services/billing';
+import { billingEnabled, hasActivePlan, TEST_CALL_MAX_MS, TEST_CALLS_PER_AVATAR } from '../services/billing';
 import {
   advanceAvatar,
   approveAvatar,
@@ -298,10 +298,18 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
     if ((a.status !== 'ready' && a.status !== 'approved') || !a.napster_agent_id) throw apiError('INVALID', 'Avatar is not ready yet');
     await creditGuard.check(c.env, userId, { kind: 'test' }); // spend cap only; test calls don't count toward 20/day
     const sessionId = newId();
-    await c.env.DB
-      .prepare(`INSERT INTO comfort_session (id, avatar_id, caregiver_user_id, child_id, started_at, kind) VALUES (?, ?, ?, NULL, ?, 'test')`)
-      .bind(sessionId, a.id, userId, Date.now())
+    // With billing on, test calls are free but capped: 3 per avatar (a failed start deletes its row, so it doesn't
+    // count), 2 minutes each. The count and the insert are one statement, so parallel taps can't make a 4th.
+    const billing = billingEnabled(c.env);
+    const ins = await c.env.DB
+      .prepare(
+        `INSERT INTO comfort_session (id, avatar_id, caregiver_user_id, child_id, started_at, kind, max_call_ms)
+         SELECT ?, ?, ?, NULL, ?, 'test', ?
+         WHERE ? = 0 OR (SELECT COUNT(*) FROM comfort_session WHERE avatar_id = ? AND kind = 'test') < ?`,
+      )
+      .bind(sessionId, a.id, userId, Date.now(), billing ? TEST_CALL_MAX_MS : null, billing ? 1 : 0, a.id, TEST_CALLS_PER_AVATAR)
       .run();
+    if (!ins.meta.changes) throw apiError('INVALID', `You've used the ${TEST_CALLS_PER_AVATAR} test calls for this avatar`);
     try {
       const conn = await client(c.env).createConnection(a.napster_agent_id, {
         channelType: 'webrtc',

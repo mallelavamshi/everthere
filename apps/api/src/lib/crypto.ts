@@ -12,6 +12,12 @@ export async function hmacHexBytes(keyBytes: Uint8Array, msg: string): Promise<s
   return [...sig].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Lowercase hex SHA-256 of the UTF-8 string `s`. */
+export async function sha256Hex(s: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8.encode(s)));
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** Constant-time comparison of two strings (byte-wise); differing lengths compare unequal without early exit. */
 export function timingSafeEqualHex(a: string, b: string): boolean {
   const x = utf8.encode(a);

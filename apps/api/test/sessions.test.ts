@@ -21,9 +21,9 @@ function fake(conn?: ConnOver) {
 }
 type Fake = ReturnType<typeof fake>;
 
-function setup(f: Fake | Record<string, unknown> = fake()) {
+function setup(f: Fake | Record<string, unknown> = fake(), vars: Partial<Env> = {}) {
   const app = createApp({ verify: testVerify, fetchProfile: testFetchProfile, napster: f as never });
-  const e = env as Env;
+  const e = { ...(env as Env), ...vars } as Env;
   return { f: f as Fake, request: (p: string, init?: RequestInit) => app.request(p, init, e) };
 }
 type S = ReturnType<typeof setup>;
@@ -856,5 +856,45 @@ describe('call length and reporting', () => {
     expect(flags[0]).toMatchObject({ source: 'manual', category: 'reported', severity: 'low' });
     expect(flags[0]!.quote).toContain('She said something odd');
     expect(flags[0]!.quote).toContain('please look');
+  });
+});
+
+describe('subscription and minutes (BILLING_ENABLED)', () => {
+  const ON = { BILLING_ENABLED: '1' };
+
+  it("NO_SUBSCRIPTION for a family without a subscription; a daycare teacher's call for that child still starts", async () => {
+    const s = setup(fake(), ON);
+    const w = await world('bil1_');
+    // OUT is Mia's nanny at home (a family call); T is her teacher at daycare A.
+    await seedRows(env, { connection: [{ id: w.id('cnN'), child_id: w.id('C1'), kind: 'home', caregiver_user_id: w.id('OUT'), transcript_access: 0 }] });
+    const res = await start(s, w.id('OUT'), startBody(w));
+    expect(res.status).toBe(402);
+    expect(await errCode(res)).toBe('NO_SUBSCRIPTION');
+    expect(s.f.createConnection).not.toHaveBeenCalled();
+    expect(await all('SELECT id FROM comfort_session WHERE child_id = ?', w.id('C1'))).toHaveLength(0);
+    // The daycare's own call is never gated by (or counted against) the family's plan.
+    const t = await start(s, w.id('T'), startBody(w));
+    expect(t.status).toBe(200);
+  });
+
+  it('OUT_OF_MINUTES once the month is used up; with billing off the same family may still call', async () => {
+    const w = await world('bil2_');
+    const a = NOW - 5 * DAY;
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('FH'), status: 'active', is_trial: 0, sub_started_at: a, period_end: a + 30 * DAY, updated_at: 1 }],
+      usage_entry: [{ session_id: w.id('old'), family_id: w.id('FH'), seconds: 9000, window_start: a, included_s: 9000, created_at: a }],
+    });
+    const res = await start(setup(fake(), ON), w.id('T'), startBody(w, 'CH', 'avH')); // T: Hugo's home caregiver
+    expect(res.status).toBe(402);
+    expect(await errCode(res)).toBe('OUT_OF_MINUTES');
+    expect((await start(setup(fake()), w.id('T'), startBody(w, 'CH', 'avH'))).status).toBe(200);
+  });
+
+  it('a family on a plan with minutes left starts', async () => {
+    const w = await world('bil3_');
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('FH'), status: 'trial', is_trial: 1, sub_started_at: NOW - DAY, period_end: NOW + 6 * DAY, updated_at: 1 }],
+    });
+    expect((await start(setup(fake(), ON), w.id('T'), startBody(w, 'CH', 'avH'))).status).toBe(200);
   });
 });
