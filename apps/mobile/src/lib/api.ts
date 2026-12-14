@@ -56,6 +56,8 @@ export interface ApiInit extends Omit<RequestInit, 'body'> {
   /** Sent as a JSON body. */
   json?: unknown;
   body?: BodyInit | null;
+  /** Overrides the default 15 s timeout (a big upload part on a slow connection needs longer). */
+  timeoutMs?: number;
 }
 
 const KNOWN: ReadonlySet<string> = new Set(Object.keys(COPY));
@@ -85,12 +87,12 @@ async function once(path: string, init: ApiInit, token: string | null): Promise<
   }
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? API_TIMEOUT_MS);
   const outer = init.signal;
   const onOuterAbort = () => ctrl.abort();
   outer?.addEventListener('abort', onOuterAbort);
   try {
-    const { json: _json, ...rest } = init;
+    const { json: _json, timeoutMs: _timeoutMs, ...rest } = init;
     return await fetch(urlFor(path), { ...rest, body, headers, signal: ctrl.signal });
   } catch (e) {
     // The caller cancelled (e.g. TanStack Query dropped the request): not a connectivity problem.

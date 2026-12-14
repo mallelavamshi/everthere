@@ -1,4 +1,4 @@
-import type { AvatarView, Voice } from '@everthere/shared';
+import type { AvatarView, TwinGender, Voice } from '@everthere/shared';
 import { api } from '../../lib/api';
 
 export type MediaPurpose = 'avatar' | 'child' | 'logo';
@@ -17,8 +17,16 @@ export interface ConsentBody {
   consentAccepted: true;
 }
 
-export const createAvatar = (b: ConsentBody & { photoKey: string; voiceId: Voice; parentTitle: string }) =>
-  api<AvatarView>('/avatars', { method: 'POST', json: b });
+/** POST /api/avatars: one shape per way of making the avatar. */
+export type CreateAvatarInput = ConsentBody & { parentTitle: string } & (
+  | { kind: 'photo_stock'; photoKey: string; voiceId: Voice }
+  | { kind: 'photo_voice'; photoKey: string; voiceKey: string; gender: TwinGender; ethnicity: string }
+  | { kind: 'video'; videoKey: string; photoKey?: string; gender: TwinGender; ethnicity: string }
+);
+
+export const createAvatar = (b: CreateAvatarInput) => api<AvatarView>('/avatars', { method: 'POST', json: b });
+
+export const fetchEthnicities = (signal?: AbortSignal) => api<string[]>('/avatars/ethnicities', { signal });
 
 /** A photo change REQUIRES fresh consent; a voice change does not. */
 export const changePhoto = (id: string, photoKey: string, consent: ConsentBody) =>

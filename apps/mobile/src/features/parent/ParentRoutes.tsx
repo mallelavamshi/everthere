@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import type { AvatarKind } from '@everthere/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk, useChildren } from '../../lib/queries';
 import { Skeleton } from '../../ui';
@@ -21,11 +22,13 @@ function CreatingRoute() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const kind = (useLocation().state as { kind?: AvatarKind } | null)?.kind;
   return (
     <Creating
       avatarId={id}
       onBack={() => navigate('/parent/avatar', { replace: true })}
-      onRetake={() => navigate('/parent/avatar/retake', { replace: true })}
+      kind={kind}
+      onRetake={(k) => navigate(k === 'video' ? '/parent/avatar/setup' : '/parent/avatar/retake', { replace: true })}
       onReady={() => {
         void qc.invalidateQueries({ queryKey: qk.avatar() });
         navigate(`/parent/avatar/test/${id}`, { replace: true });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AvatarView, Voice } from '@everthere/shared';
 import { ApiError, friendlyMessage } from '../../lib/api';
 import { toNapsterFrame, loadBitmap } from '../../lib/image';
@@ -9,24 +9,35 @@ import { haptics } from '../../lib/native';
 import { qk, useAvatar, useChildren } from '../../lib/queries';
 import { EmptyState, Field, Screen } from '../../ui';
 import { useSession } from '../../shell/SessionContext';
-import { changePhoto, changeVoice, createAvatar, uploadMedia } from './avatarApi';
+import { changePhoto, changeVoice, createAvatar, fetchEthnicities, uploadMedia, type ConsentBody } from './avatarApi';
 import { stockVoice } from './voices';
+import { ChooseKind, type SetupKind } from './ChooseKind';
 import { ConsentStep } from './ConsentStep';
 import { PhotoStep } from './PhotoStep';
+import { uploadInParts, type UploadPurpose, type UploadState } from './uploadInParts';
+import { VideoRecorder } from './VideoRecorder';
+import { VoiceRecorder } from './VoiceRecorder';
 import { VoiceStep } from './VoiceStep';
 
-/** What this run of the flow does. `new`: photo, voice, consent. `photo`: retake (photo, consent). `voice`: just the voice. */
+/** What this run of the flow does. `new`: choose, then video + consent or photo + voice + consent. `photo`: retake (photo, consent). `voice`: just the voice. */
 export type SetupIntent = 'new' | 'photo' | 'voice';
 
-const STEPS: Record<SetupIntent, ('photo' | 'voice' | 'consent')[]> = {
-  new: ['photo', 'voice', 'consent'],
-  photo: ['photo', 'consent'],
-  voice: ['voice'],
-};
+type Step = 'choose' | 'video' | 'photo' | 'voice' | 'record-voice' | 'consent';
+
+const stepsFor = (intent: SetupIntent, kind: SetupKind | null): ('video' | 'photo' | 'voice' | 'consent')[] =>
+  intent === 'photo' ? ['photo', 'consent'] : intent === 'voice' ? ['voice'] : kind === 'video' ? ['video', 'consent'] : ['photo', 'voice', 'consent'];
+
+/** A recording on its way to the server; `state` lets a retry send only what is missing. */
+interface Sent {
+  blob: Blob;
+  state: UploadState;
+  key?: string;
+}
 
 const TITLES = ['Mom', 'Dad', 'Mommy', 'Daddy', 'Mama', 'Papa'];
 
-const messageFor = (e: unknown) => friendlyMessage(e instanceof ApiError ? e.code : 'INTERNAL');
+/** The server writes plain messages for INVALID ("We need at least 90 seconds of you talking."): show those as they are. */
+const messageFor = (e: unknown) => (e instanceof ApiError ? (e.code === 'INVALID' && e.message ? e.message : friendlyMessage(e.code)) : friendlyMessage('INTERNAL'));
 
 /** Mounted at /parent/avatar/{setup|retake|voice}/*. Holds the choices while the parent moves between the steps. */
 export function AvatarSetup({ intent }: { intent: SetupIntent }) {
@@ -36,21 +47,30 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
   const { me } = useSession();
   const avatars = useAvatar();
   const children = useChildren();
+  const [kind, setKind] = useState<SetupKind | null>(null);
   const [photo, setPhoto] = useState<Blob | null>(null);
+  const [video, setVideo] = useState<{ blob: Blob; still: Blob | null } | null>(null);
   const [voice, setVoice] = useState<Voice | null>(null);
+  const [voiceTake, setVoiceTake] = useState<Blob | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [sending, setSending] = useState<{ label: string; fraction: number } | null>(null);
+  const [sendFailed, setSendFailed] = useState(false);
+  const sent = useRef<{ video?: Sent; voice?: Sent }>({});
   const [parentTitle, setParentTitle] = useState('Mom');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const uploaded = useRef<{ photo: Blob; key: string } | null>(null);
   const submitted = useRef(false);
 
-  const base = useMemo(() => pathname.replace(/\/(photo|voice|consent)\/?$/, '').replace(/\/$/, ''), [pathname]);
-  const steps = STEPS[intent];
+  const base = useMemo(() => pathname.replace(/\/(choose|video|photo|voice|record-voice|consent)\/?$/, '').replace(/\/$/, ''), [pathname]);
+  const steps = stepsFor(intent, kind);
+  const needsLooks = intent === 'new' && (kind === 'video' || (kind === 'photo' && voiceTake !== null));
+  const ethnicities = useQuery({ queryKey: ['avatars', 'ethnicities'], queryFn: ({ signal }) => fetchEthnicities(signal), enabled: needsLooks, staleTime: Infinity });
   const childName = children.data?.[0]?.name;
   const existing = avatars.data?.[0];
   const leave = intent === 'new' ? '/parent' : '/parent/avatar';
-  const progress = (step: 'photo' | 'voice' | 'consent') => (steps.length > 1 ? { total: steps.length, current: steps.indexOf(step) + 1 } : null);
-  const go = (step: string) => navigate(`${base}/${step}`);
+  const progress = (step: 'video' | 'photo' | 'voice' | 'consent') => (steps.length > 1 ? { total: steps.length, current: steps.indexOf(step) + 1 } : null);
+  const go = (step: Step) => navigate(`${base}/${step}`);
 
   // Remember where the flow starts in the history, so approving can drop it again (device test M-8).
   useEffect(() => markFlowStart(), []);
@@ -65,20 +85,21 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
   if (avatars.isPending) return <Screen />;
   // Editing needs something to edit; a brand-new setup is pointless when one exists (unless we are mid-submit).
   if (intent !== 'new' && !existing) return <Navigate to="/parent/avatar/setup" replace />;
-  if (intent === 'new' && existing && !submitted.current) return <Navigate to="/parent/avatar" replace />;
+  if (intent === 'new' && existing && existing.status !== 'failed' && !submitted.current) return <Navigate to="/parent/avatar" replace />;
 
   const afterSave = (a: AvatarView) => {
     submitted.current = true;
     bindFlowAvatar(a.id);
     haptics.success();
     void qc.invalidateQueries({ queryKey: qk.avatar() });
-    navigate(a.status === 'ready' ? `/parent/avatar/test/${a.id}` : `/parent/avatar/creating/${a.id}`, { replace: true });
+    navigate(a.status === 'ready' ? `/parent/avatar/test/${a.id}` : `/parent/avatar/creating/${a.id}`, { replace: true, state: { kind: a.kind } });
   };
 
   const run = async (job: () => Promise<AvatarView>) => {
     if (busy) return;
     setBusy(true);
     setError(null);
+    setSendFailed(false);
     try {
       afterSave(await job());
     } catch (e) {
@@ -100,6 +121,24 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
       return key;
     } finally {
       if ('close' in bmp) bmp.close();
+    }
+  };
+
+  /** Sends a recording once; a retry carries on from the parts that already went through. */
+  const send = async (slot: 'video' | 'voice', blob: Blob, purpose: UploadPurpose, label: string): Promise<string> => {
+    let entry = sent.current[slot];
+    if (!entry || entry.blob !== blob) entry = sent.current[slot] = { blob, state: { parts: {} } };
+    if (entry.key) return entry.key;
+    setSending({ label, fraction: 0 });
+    try {
+      const type = blob.type || (slot === 'video' ? 'video/mp4' : 'audio/mp4');
+      entry.key = await uploadInParts(blob, purpose, type, (fraction) => setSending({ label, fraction }), { state: entry.state });
+      return entry.key;
+    } catch (e) {
+      setSendFailed(true);
+      throw e;
+    } finally {
+      setSending(null);
     }
   };
 
@@ -128,23 +167,70 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
     </div>
   );
 
+  const toConsent = () => go('consent');
+  const photoStep = (
+    <PhotoStep
+      childName={childName}
+      steps={progress('photo')}
+      onBack={() => navigate(intent === 'new' ? `${base}/choose` : leave, intent === 'new' ? { replace: true } : undefined)}
+      onPhoto={(p) => {
+        setPhoto(p);
+        if (intent === 'new') go('voice');
+        else toConsent();
+      }}
+    />
+  );
+
+  // A reload loses the recordings and photos (they only live in memory): start again from the beginning.
+  const hasMedia = kind === 'video' ? video !== null : photo !== null && (voice !== null || voiceTake !== null);
+  const consentReady = intent === 'new' ? hasMedia && kind !== null : photo !== null;
+
   return (
     <Routes>
-      <Route index element={<Navigate to={steps[0]!} replace />} />
+      <Route index element={<Navigate to={intent === 'new' ? 'choose' : steps[0]!} replace />} />
       <Route
-        path="photo"
+        path="choose"
         element={
-          <PhotoStep
-            childName={childName}
-            steps={progress('photo')}
-            onBack={() => navigate(leave)}
-            onPhoto={(p) => {
-              setPhoto(p);
-              go(steps[1]!);
-            }}
-          />
+          intent === 'new' ? (
+            <ChooseKind
+              childName={childName}
+              before={titleField}
+              ready={parentTitle.trim() !== ''}
+              onBack={() => navigate(leave)}
+              onChoose={(k) => {
+                setKind(k);
+                go(k);
+              }}
+            />
+          ) : (
+            <Navigate to={base} replace />
+          )
         }
       />
+      <Route
+        path="video"
+        element={
+          intent !== 'new' ? (
+            <Navigate to={base} replace />
+          ) : (
+            <VideoRecorder
+              fullName={fullName}
+              onFullNameChange={setFullName}
+              childName={childName}
+              onBack={() => navigate(`${base}/choose`, { replace: true })}
+              onUsePhoto={() => {
+                setKind('photo');
+                go('photo');
+              }}
+              onDone={(blob, still) => {
+                setVideo({ blob, still });
+                toConsent();
+              }}
+            />
+          )
+        }
+      />
+      <Route path="photo" element={photoStep} />
       <Route
         path="voice"
         element={
@@ -163,38 +249,75 @@ export function AvatarSetup({ intent }: { intent: SetupIntent }) {
               }}
             />
           ) : (
-            <VoiceStep value={voice} onChange={setVoice} steps={progress('voice')} onBack={() => go('photo')} onNext={() => go('consent')} />
+            <VoiceStep
+              value={voice}
+              onChange={(v) => {
+                setVoice(v);
+                setVoiceTake(null);
+              }}
+              steps={progress('voice')}
+              onRecord={() => go('record-voice')}
+              onBack={() => go('photo')}
+              onNext={toConsent}
+            />
           )
+        }
+      />
+      <Route
+        path="record-voice"
+        element={
+          <VoiceRecorder
+            childName={childName}
+            onBack={() => go('voice')}
+            onPickVoice={() => go('voice')}
+            onDone={(blob) => {
+              setVoiceTake(blob);
+              setVoice(null);
+              toConsent();
+            }}
+          />
         }
       />
       <Route
         path="consent"
         element={
-          // A reload loses the photo (it only lives in memory): start again from the camera.
-          !photo || (intent === 'new' && !voice) ? (
-            <Navigate to={`${base}/photo`} replace />
+          !consentReady ? (
+            <Navigate to={`${base}/${intent === 'new' ? 'choose' : 'photo'}`} replace />
           ) : (
             <ConsentStep
               steps={progress('consent')}
               busy={busy}
               error={error}
-              ctaLabel={intent === 'photo' ? 'Save my new photo ✨' : 'Create my avatar ✨'}
+              initialName={fullName}
+              ctaLabel={sendFailed ? 'Retry' : intent === 'photo' ? 'Save my new photo ✨' : 'Create my avatar ✨'}
               onBack={() => go(steps[steps.length - 2]!)}
-              before={intent === 'new' ? titleField : undefined}
               blocked={intent === 'new' && parentTitle.trim() === ''}
-              onSubmit={({ consentName }) =>
+              progress={sending}
+              looks={needsLooks ? { ethnicities: ethnicities.data, failed: ethnicities.isError, onRetry: () => void ethnicities.refetch() } : undefined}
+              onSubmit={({ consentName, gender, ethnicity }) =>
                 void run(async () => {
-                  const key = await photoKey(photo);
-                  const consent = { consentName, consentAccepted: true } as const;
-                  if (intent === 'photo' && existing) return changePhoto(existing.id, key, consent);
-                  return createAvatar({ photoKey: key, voiceId: voice!, parentTitle: parentTitle.trim(), ...consent });
+                  const consent: ConsentBody = { consentName, consentAccepted: true };
+                  if (intent === 'photo' && existing) return changePhoto(existing.id, await photoKey(photo!), consent);
+                  const title = { parentTitle: parentTitle.trim() };
+                  if (kind === 'video' && video && gender && ethnicity) {
+                    const videoKey = await send('video', video.blob, 'avatar-video', 'Sending your video…');
+                    // The still is only shown in the app: if it cannot be sent, the avatar is made without it.
+                    const still = video.still ? await photoKey(video.still).catch(() => undefined) : undefined;
+                    return createAvatar({ kind: 'video', videoKey, photoKey: still, gender, ethnicity, ...title, ...consent });
+                  }
+                  const pk = await photoKey(photo!);
+                  if (voiceTake && gender && ethnicity) {
+                    const voiceKey = await send('voice', voiceTake, 'avatar-voice', 'Sending your voice…');
+                    return createAvatar({ kind: 'photo_voice', photoKey: pk, voiceKey, gender, ethnicity, ...title, ...consent });
+                  }
+                  return createAvatar({ kind: 'photo_stock', photoKey: pk, voiceId: voice!, ...title, ...consent });
                 })
               }
             />
           )
         }
       />
-      <Route path="*" element={<Navigate to={steps[0]!} replace />} />
+      <Route path="*" element={<Navigate to={intent === 'new' ? 'choose' : steps[0]!} replace />} />
     </Routes>
   );
 }
