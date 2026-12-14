@@ -132,7 +132,7 @@ export function ConsentStep({ onSubmit, onBack, steps = { total: 3, current: 3 }
               </option>
             ))}
           </Pick>
-          <Pick label="Ethnicity" value={ethnicity} onChange={setEthnicity} disabled={!looks.ethnicities}>
+          <Pick label="Ethnicity" value={ethnicity} onChange={setEthnicity} disabled={looks.ethnicities === undefined}>
             {(looks.ethnicities ?? []).map((e) => (
               <option key={e} value={e}>
                 {titleCase(e)}

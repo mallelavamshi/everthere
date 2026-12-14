@@ -26,7 +26,7 @@ export type CreateAvatarInput = ConsentBody & { parentTitle: string } & (
 
 export const createAvatar = (b: CreateAvatarInput) => api<AvatarView>('/avatars', { method: 'POST', json: b });
 
-export const fetchEthnicities = (signal?: AbortSignal) => api<string[]>('/avatars/ethnicities', { signal });
+export const fetchEthnicities = (signal?: AbortSignal) => api<{ ethnicities: string[] }>('/avatars/ethnicities', { signal }).then((r) => r.ethnicities);
 
 /** A photo change REQUIRES fresh consent; a voice change does not. */
 export const changePhoto = (id: string, photoKey: string, consent: ConsentBody) =>

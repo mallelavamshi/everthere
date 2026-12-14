@@ -1,4 +1,4 @@
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 /** R2 wants every part but the last to be the same size (and at least 5 MiB). */
 export const PART_SIZE = 8 * 1024 * 1024;
@@ -21,6 +21,16 @@ export interface UploadOptions {
 }
 
 export type UploadPurpose = 'avatar-video' | 'avatar-voice';
+
+/** The upload is gone (or already finished and the answer was lost): the next try starts a fresh one. */
+const resetState = (state: UploadState) => {
+  state.uploadId = undefined;
+  state.key = undefined;
+  state.parts = {};
+  state.done = false;
+};
+/** Only a slow or busy server is worth another try; any other 4xx will not change. */
+const retryable = (e: unknown) => !(e instanceof ApiError) || e.status < 400 || e.status >= 500 || e.status === 408 || e.status === 429;
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -69,7 +79,11 @@ export async function uploadInParts(
         state.parts[n] = etag;
         break;
       } catch (e) {
-        if (attempt >= PART_RETRIES) throw e;
+        if (e instanceof ApiError && e.code === 'NOT_FOUND') {
+          resetState(state);
+          throw e;
+        }
+        if (attempt >= PART_RETRIES || !retryable(e)) throw e;
         await wait(delay * (attempt + 1));
       }
     }
@@ -77,7 +91,13 @@ export async function uploadInParts(
   }
 
   const parts = Array.from({ length: total }, (_, i) => ({ n: i + 1, etag: state.parts[i + 1]! }));
-  const done = await api<{ key: string; size: number }>(`/uploads/${id}/complete`, { method: 'POST', json: { parts } });
+  let done: { key: string; size: number };
+  try {
+    done = await api<{ key: string; size: number }>(`/uploads/${id}/complete`, { method: 'POST', json: { parts } });
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'NOT_FOUND') resetState(state);
+    throw e;
+  }
   state.key = done.key;
   state.done = true;
   onProgress(1);

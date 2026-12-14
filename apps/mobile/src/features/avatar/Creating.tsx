@@ -61,19 +61,23 @@ export function Creating({ avatarId, onReady, onRetake, onBack, kind: kindProp }
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ctrl = new AbortController();
+    let kindNow = kindProp;
     setFailed(false);
 
     const tick = async () => {
       try {
         const a = await fetchAvatar(avatarId, ctrl.signal);
         if (!live) return;
-        if (a.kind) setPolledKind(a.kind);
+        if (a.kind) {
+          kindNow = a.kind;
+          setPolledKind(a.kind);
+        }
         if (a.status === 'ready' || a.status === 'approved') {
           done = true;
           ready.current(a);
           return;
         }
-        if (a.status === 'failed' || Date.now() - startedAt.current > (a.kind === 'video' || kindProp === 'video' ? VIDEO_GIVE_UP_MS : GIVE_UP_MS)) {
+        if (a.status === 'failed' || Date.now() - startedAt.current > (kindNow === 'video' ? VIDEO_GIVE_UP_MS : GIVE_UP_MS)) {
           done = true;
           setFailed(true);
           return;
@@ -82,7 +86,7 @@ export function Creating({ avatarId, onReady, onRetake, onBack, kind: kindProp }
         // A blip in the network must not end the wait: just ask again on the next beat.
         if (!live) return;
       }
-      if (live && !done) timer = setTimeout(() => void tick(), kindProp === 'video' ? VIDEO_POLL_MS : POLL_MS);
+      if (live && !done) timer = setTimeout(() => void tick(), kindNow === 'video' ? VIDEO_POLL_MS : POLL_MS);
     };
     void tick();
     return () => {

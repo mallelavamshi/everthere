@@ -869,3 +869,86 @@ describe('AvatarSetup choose', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/parent/avatar/setup/photo');
   });
 });
+
+describe('fix round 1', () => {
+  it('reaches the consent step on the video path with the server shape for ethnicities', async () => {
+    stubRecording();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes('/avatars/ethnicities')) return json({ ethnicities: ['asian', 'middle eastern'] });
+        if (u.includes('/children')) return json({ children: [child] });
+        return json([]);
+      }),
+    );
+    render(
+      <Shell at="/parent/avatar/setup">
+        <Routes>
+          <Route path="/parent/avatar/setup/*" element={<AvatarSetup intent="new" />} />
+        </Routes>
+      </Shell>,
+    );
+    for (let i = 0; i < 5; i++) await act(async () => vi.advanceTimersByTimeAsync(50));
+    fireEvent.click(screen.getByRole('button', { name: /Record a video/ }));
+    fireEvent.change(screen.getByLabelText(/full legal name/i), { target: { value: 'Sarah Lee' } });
+    fireEvent.click(screen.getByRole('button', { name: /I'm ready/ }));
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
+    await act(async () => vi.advanceTimersByTimeAsync(101_000));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByRole('option', { name: 'Middle Eastern' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Ethnicity')).toBeEnabled();
+  });
+
+  it('a NOT_FOUND from the server resets the upload so the next retry starts fresh; other 4xx are not retried', async () => {
+    let uploads = 0;
+    let partCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.endsWith('/uploads')) return json({ uploadId: `up${++uploads}`, key: 'k' });
+        if (/\/parts\/1$/.test(u)) {
+          partCalls++;
+          return uploads === 1 ? json({ error: { code: 'NOT_FOUND', message: 'gone' } }, 404) : json({ etag: 'e1' });
+        }
+        return json({ key: 'k', size: 1 });
+      }),
+    );
+    const state = { parts: {} } as import('../src/features/avatar/uploadInParts').UploadState;
+    const blob = new Blob(['x'], { type: 'audio/mp4' });
+    await expect(uploadInParts(blob, 'avatar-voice', 'audio/mp4', () => {}, { state, retryDelayMs: 0 })).rejects.toBeDefined();
+    expect(partCalls).toBe(1);
+    expect(state.uploadId).toBeUndefined();
+    await expect(uploadInParts(blob, 'avatar-voice', 'audio/mp4', () => {}, { state, retryDelayMs: 0 })).resolves.toBe('k');
+    expect(uploads).toBe(2);
+
+    partCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).endsWith('/uploads')) return json({ uploadId: 'u', key: 'k' });
+        partCalls++;
+        return json({ error: { code: 'INVALID', message: 'bad' } }, 400);
+      }),
+    );
+    await expect(uploadInParts(blob, 'avatar-voice', 'audio/mp4', () => {}, { retryDelayMs: 0 })).rejects.toBeDefined();
+    expect(partCalls).toBe(1);
+  });
+
+  it('a video opened via continuePath (no kind prop) polls slowly once the answer says video', async () => {
+    vi.useFakeTimers();
+    const f = vi.fn(async () => json(avatar({ kind: 'video', status: 'creating' })));
+    vi.stubGlobal('fetch', f);
+    render(<Creating avatarId="av1" onReady={() => {}} onRetake={() => {}} />);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(f).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(11_000));
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+});

@@ -37,7 +37,12 @@ interface Sent {
 const TITLES = ['Mom', 'Dad', 'Mommy', 'Daddy', 'Mama', 'Papa'];
 
 /** The server writes plain messages for INVALID ("We need at least 90 seconds of you talking."): show those as they are. */
-const messageFor = (e: unknown) => (e instanceof ApiError ? (e.code === 'INVALID' && e.message ? e.message : friendlyMessage(e.code)) : friendlyMessage('INTERNAL'));
+const messageFor = (e: unknown) => {
+  if (!(e instanceof ApiError)) return friendlyMessage('INTERNAL');
+  if (e.code !== 'INVALID') return friendlyMessage(e.code);
+  // Schema failures arrive as "field.path: message": those are not for parents.
+  return e.message && !/^[\w.[\]]+: /.test(e.message) ? e.message : "Something didn't look right. Please try again.";
+};
 
 /** Mounted at /parent/avatar/{setup|retake|voice}/*. Holds the choices while the parent moves between the steps. */
 export function AvatarSetup({ intent }: { intent: SetupIntent }) {
