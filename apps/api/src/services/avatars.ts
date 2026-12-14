@@ -10,7 +10,8 @@ export type AvatarNapster = Pick<
   'createCompanion' | 'createDigitalTwin' | 'listEthnicities' | 'getCompanion' | 'createAgent' | 'patchAgent' | 'createConnection' | 'deleteAgent' | 'deleteCompanion'
 >;
 
-export type AvatarStatus = 'creating' | 'ready' | 'approved' | 'failed';
+/** `retired`: replaced by an approved redo, waiting for a live call on it to end before it is deleted. */
+export type AvatarStatus = 'creating' | 'ready' | 'approved' | 'failed' | 'retired';
 
 export type AvatarRow = {
   id: string;
@@ -213,19 +214,32 @@ const allKeys = (a: Pick<AvatarRow, 'photo_key' | 'source_video_key' | 'source_v
 const sourceKeys = (a: Pick<AvatarRow, 'source_video_key' | 'source_voice_key'>): string[] =>
   [a.source_video_key, a.source_voice_key].filter((k): k is string => !!k);
 
-/** Best-effort: deletes the R2 objects and their finished upload rows; failures are logged, never thrown. */
-export async function deleteRawFiles(env: Pick<Env, 'DB' | 'MEDIA'>, keys: string[]): Promise<void> {
-  for (const key of keys) {
+/**
+ * Best-effort: deletes the R2 objects and their upload rows, skipping any key an avatar row (other than
+ * `exceptAvatarId`) still points at: a redo may reuse the earlier selfie or voice. Failures are logged, never thrown.
+ */
+export async function deleteRawFiles(env: Pick<Env, 'DB' | 'MEDIA'>, keys: string[], exceptAvatarId: string | null = null): Promise<void> {
+  if (!keys.length) return;
+  const { results: inUse } = await env.DB
+    .prepare(
+      `SELECT k.value AS key FROM json_each(?) k
+       WHERE EXISTS (SELECT 1 FROM avatar a WHERE a.id IS NOT ? AND k.value IN (a.photo_key, a.source_video_key, a.source_voice_key))`,
+    )
+    .bind(JSON.stringify(keys), exceptAvatarId)
+    .all<{ key: string }>();
+  const keep = new Set(inUse.map((r) => r.key));
+  const doomed = keys.filter((k) => !keep.has(k));
+  for (const key of doomed) {
     try {
       await env.MEDIA.delete(key);
     } catch (e) {
       console.error('R2 delete failed', key, e);
     }
   }
-  if (keys.length) {
+  if (doomed.length) {
     await env.DB
       .prepare(`DELETE FROM upload WHERE key IN (SELECT value FROM json_each(?))`)
-      .bind(JSON.stringify(keys))
+      .bind(JSON.stringify(doomed))
       .run()
       .catch((e) => console.error('upload row cleanup failed', e));
   }
@@ -271,11 +285,17 @@ export async function releaseCreation(env: Pick<Env, 'DB'>, userId: string, now 
     .catch((e) => console.error('releaseCreation failed', userId, e));
 }
 
+/** A call on this avatar may still be live (the same statuses capOverdue closes). */
+const LIVE_SESSION_ON = (avatarIdSql: string) =>
+  `EXISTS (SELECT 1 FROM comfort_session s WHERE s.avatar_id = ${avatarIdSql} AND s.status IN ('pending', 'started', 'active') AND s.ended_at IS NULL)`;
+
 /**
  * Approves a `ready` avatar (false if it isn't ready) and starts the 7-day raw-file clock. A redo replaces the
- * parent's earlier avatars only now: their comfort plans and call history move to this one, their rows are deleted,
- * all their files (photo included) go at once, and their Napster agent and companion are deleted best-effort (logged, never blocking).
- * Avatars still `creating` (a newer attempt) and seeded synthetic ones are left alone.
+ * parent's OLDER avatars only now (older by created_at, then insertion order; avatars still `creating` and seeded
+ * synthetic ones are left alone). Each older one is first `retired`: out of sight at once (no new calls, not listed),
+ * its comfort plans moved to this avatar. Every step is guarded on this avatar still being approved, so concurrent
+ * approvals can never wipe each other. `finishRetirement` then deletes it, now or (if a child is on a call with it)
+ * from the cron once that call has ended.
  */
 export async function approveAvatar(env: Env, napster: AvatarNapster, avatar: AvatarRow, now = Date.now()): Promise<boolean> {
   const res = await env.DB
@@ -289,26 +309,71 @@ export async function approveAvatar(env: Env, napster: AvatarNapster, avatar: Av
   if (avatar.is_synthetic) return true;
 
   const { results: olds } = await env.DB
-    .prepare(`SELECT * FROM avatar WHERE user_id = ? AND id != ? AND is_synthetic = 0 AND status != 'creating'`)
-    .bind(avatar.user_id, avatar.id)
+    .prepare(
+      `SELECT o.* FROM avatar o JOIN avatar n ON n.id = ?
+       WHERE o.user_id = n.user_id AND o.id != n.id AND o.is_synthetic = 0 AND o.status NOT IN ('creating', 'retired')
+         AND (o.created_at, o.rowid) < (n.created_at, n.rowid)`,
+    )
+    .bind(avatar.id)
     .all<AvatarRow>();
+  const stillApproved = `EXISTS (SELECT 1 FROM avatar n WHERE n.id = ? AND n.status = 'approved')`;
   for (const old of olds) {
-    await env.DB.batch([
+    const [, , retired] = await env.DB.batch([
       // A plan the parent already wrote for the new avatar wins; the old one's other plans move over.
-      env.DB.prepare('UPDATE OR IGNORE comfort_plan SET avatar_id = ? WHERE avatar_id = ?').bind(avatar.id, old.id),
-      env.DB.prepare('DELETE FROM comfort_plan WHERE avatar_id = ?').bind(old.id),
-      env.DB.prepare('UPDATE comfort_session SET avatar_id = ? WHERE avatar_id = ?').bind(avatar.id, old.id),
-      env.DB.prepare('DELETE FROM avatar WHERE id = ?').bind(old.id),
+      env.DB.prepare(`UPDATE OR IGNORE comfort_plan SET avatar_id = ? WHERE avatar_id = ? AND ${stillApproved}`).bind(avatar.id, old.id, avatar.id),
+      env.DB.prepare(`DELETE FROM comfort_plan WHERE avatar_id = ? AND ${stillApproved}`).bind(old.id, avatar.id),
+      env.DB.prepare(`UPDATE avatar SET status = 'retired' WHERE id = ? AND status NOT IN ('creating', 'retired') AND ${stillApproved}`).bind(old.id, avatar.id),
     ]);
-    if (old.napster_agent_id) {
-      await napster.deleteAgent(old.napster_agent_id).catch((e) => console.error('redo: deleteAgent failed', old.id, old.napster_agent_id, e));
-    }
-    if (old.napster_companion_id) {
-      await napster.deleteCompanion(old.napster_companion_id).catch((e) => console.error('redo: deleteCompanion failed', old.id, old.napster_companion_id, e));
-    }
-    await deleteRawFiles(env, allKeys(old));
+    if (retired!.meta.changes) await finishRetirement(env, napster, old, avatar.id);
   }
   return true;
+}
+
+/**
+ * Deletes a `retired` avatar unless a call on it is still live (then it waits for the cron): call history moves to
+ * `successorId`, the row goes, then its Napster agent and companion (best-effort, logged) and every file of it that
+ * no other avatar uses. True when it was deleted.
+ */
+export async function finishRetirement(env: Env, napster: AvatarNapster, old: AvatarRow, successorId: string): Promise<boolean> {
+  const notLive = `NOT ${LIVE_SESSION_ON('?')}`;
+  const [, gone] = await env.DB.batch([
+    env.DB.prepare(`UPDATE comfort_session SET avatar_id = ? WHERE avatar_id = ? AND ${notLive}`).bind(successorId, old.id, old.id),
+    env.DB.prepare(`DELETE FROM avatar WHERE id = ? AND status = 'retired' AND ${notLive}`).bind(old.id, old.id),
+  ]);
+  if (!gone!.meta.changes) return false;
+  // Best-effort: a failure leaves an orphan at Napster (logged with its ids), never a broken approval.
+  if (old.napster_agent_id) {
+    try {
+      await napster.deleteAgent(old.napster_agent_id);
+    } catch (e) {
+      console.error('redo: deleteAgent failed', old.id, old.napster_agent_id, e);
+    }
+  }
+  if (old.napster_companion_id) {
+    try {
+      await napster.deleteCompanion(old.napster_companion_id);
+    } catch (e) {
+      console.error('redo: deleteCompanion failed', old.id, old.napster_companion_id, e);
+    }
+  }
+  await deleteRawFiles(env, allKeys(old));
+  return true;
+}
+
+/** Cron: finishes retirements that waited for a live call to end (successor: the owner's newest approved avatar). */
+export async function finishDeferredRetirements(env: Env, napster: AvatarNapster, limit = 20): Promise<number> {
+  const { results } = await env.DB
+    .prepare(
+      `SELECT o.*, (SELECT n.id FROM avatar n WHERE n.user_id = o.user_id AND n.status = 'approved' ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1) AS successor_id
+       FROM avatar o WHERE o.status = 'retired' AND NOT ${LIVE_SESSION_ON('o.id')} ORDER BY o.created_at LIMIT ${limit}`,
+    )
+    .all<AvatarRow & { successor_id: string | null }>();
+  let done = 0;
+  for (const o of results) {
+    if (!o.successor_id) continue; // no approved avatar to hand the history to: keep it out of sight, retry later
+    if (await finishRetirement(env, napster, o, o.successor_id)) done++;
+  }
+  return done;
 }
 
 /** Cron: deletes the raw source video and voice of avatars whose raw_delete_after has passed, then clears those keys. */
@@ -322,7 +387,7 @@ export async function deleteDueRawFiles(env: Env, now: number, limit = 20): Prom
     .bind(now)
     .all<Pick<AvatarRow, 'id' | 'source_video_key' | 'source_voice_key'>>();
   for (const a of results) {
-    await deleteRawFiles(env, sourceKeys(a));
+    await deleteRawFiles(env, sourceKeys(a), a.id);
     // The photo is the display image: never touched here. Guarded on the keys read.
     await env.DB
       .prepare(

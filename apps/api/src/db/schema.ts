@@ -68,7 +68,8 @@ export const avatar = sqliteTable(
     napsterAgentId: text('napster_agent_id'),
     voiceId: text('voice_id'),
     photoKey: text('photo_key'),
-    status: text('status', { enum: ['creating', 'ready', 'approved', 'failed'] })
+    // 'retired': replaced by an approved redo, deleted once no live call uses it (no CHECK constraint: no migration).
+    status: text('status', { enum: ['creating', 'ready', 'approved', 'failed', 'retired'] })
       .notNull()
       .default('creating'),
     approvedAt: integer('approved_at'),

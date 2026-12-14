@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { createApp } from '../src/index';
 import type { Env } from '../src/env';
 import { NapsterError } from '../src/napster/client';
-import { agentProviderSettings, companionReadiness } from '../src/services/avatars';
+import { agentProviderSettings, companionReadiness, finishDeferredRetirements } from '../src/services/avatars';
 import { makeMediaKey, makeUploadKey } from '../src/lib/mediaKeys';
 import { testClientId, twinClientId } from '../src/lib/clientIds';
 import { testVerify, testFetchProfile, authAs, seedRows } from './helpers';
@@ -693,6 +693,82 @@ describe('avatar kinds (Task 14)', () => {
     for (const url of [videoArg!.videoUrl, voiceArg!.pictureUrl, voiceArg!.voiceUrl]) expect(exp(url), url).toBeGreaterThanOrEqual(min);
     // The app's display link is unchanged (1 hour).
     expect(exp(v.out.photoUrl)).toBeLessThan(Date.now() + 3 * 3_600_000);
+  });
+
+  it('a redo that reuses the old selfie keeps it: approval deletes only files no avatar still uses', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('r1', 'Pat')] });
+    const photoKey = makeMediaKey('avatar', 'r1', 'image/jpeg');
+    const { out: first } = await post(s, 'r1', { photoKey, voiceId: 'coral', ...consent });
+    await s.request(`/api/avatars/${first.id}`, { headers: authAs('r1') });
+    await s.request(`/api/avatars/${first.id}/approve`, json('r1', 'POST'));
+    await env.MEDIA.put(photoKey, new Uint8Array([1]));
+    // "Keep my selfie, use my own voice."
+    const voiceKey = await finishedUpload('r1', 'avatar-voice');
+    const { out: second } = await post(s, 'r1', { kind: 'photo_voice', photoKey, voiceKey, ...twin, ...consent });
+    await s.request(`/api/avatars/${second.id}`, { headers: authAs('r1') });
+    expect((await s.request(`/api/avatars/${second.id}/approve`, json('r1', 'POST'))).status).toBe(200);
+    expect(await row(first.id)).toBeNull();
+    expect(await env.MEDIA.get(photoKey)).not.toBeNull();
+    expect((await row(second.id))!.photo_key).toBe(photoKey);
+  });
+
+  it('approving an older avatar does not delete a newer one', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('r2', 'Pat')] });
+    const older = await createStock(s, 'r2');
+    await s.request(`/api/avatars/${older}`, { headers: authAs('r2') });
+    await env.DB.prepare('UPDATE avatar SET created_at = created_at - 60000 WHERE id = ?').bind(older).run();
+    const newer = await createStock(s, 'r2');
+    await s.request(`/api/avatars/${newer}`, { headers: authAs('r2') });
+    expect((await s.request(`/api/avatars/${older}/approve`, json('r2', 'POST'))).status).toBe(200);
+    expect((await row(newer))!.status).toBe('ready');
+    expect(s.f.deleteAgent).not.toHaveBeenCalled();
+    // Approving the newer one then retires the older.
+    expect((await s.request(`/api/avatars/${newer}/approve`, json('r2', 'POST'))).status).toBe(200);
+    expect(await row(older)).toBeNull();
+  });
+
+  it("approving a redo while a child is on a call with the old avatar defers deleting the old agent until that call ends", async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('r3', 'Pat')], family: [{ id: 'r3.fam', created_at: NOW }], child: [{ id: 'r3.kid', family_id: 'r3.fam', name: 'Mia', timezone: 'UTC' }] });
+    const first = await createStock(s, 'r3');
+    await s.request(`/api/avatars/${first}`, { headers: authAs('r3') });
+    await s.request(`/api/avatars/${first}/approve`, json('r3', 'POST'));
+    await env.DB.prepare('UPDATE avatar SET created_at = created_at - 60000 WHERE id = ?').bind(first).run();
+    await seedRows(env, {
+      comfort_session: [{ id: 'r3.live', child_id: 'r3.kid', avatar_id: first, caregiver_user_id: 'r3', started_at: Date.now(), status: 'active' }],
+      comfort_plan: [{ child_id: 'r3.kid', avatar_id: first, parent_title: 'Mama' }],
+    });
+    const second = await createStock(s, 'r3');
+    await s.request(`/api/avatars/${second}`, { headers: authAs('r3') });
+    expect((await s.request(`/api/avatars/${second}/approve`, json('r3', 'POST'))).status).toBe(200);
+    expect(s.f.deleteAgent).not.toHaveBeenCalled();
+    expect(s.f.deleteCompanion).not.toHaveBeenCalled();
+    // The old one is out of sight (no new calls, not listed) but its row stays for the live call.
+    expect((await row(first))!.status).toBe('retired');
+    const mine = (await (await s.request('/api/avatars/mine', { headers: authAs('r3') })).json()) as { id: string }[];
+    expect(mine.map((a) => a.id)).toEqual([second]);
+    expect((await s.request(`/api/avatars/${first}`, { headers: authAs('r3') })).status).toBe(404);
+    expect((await env.DB.prepare('SELECT avatar_id FROM comfort_plan WHERE child_id = ?').bind('r3.kid').first())!.avatar_id).toBe(second);
+    // The sweep while the call is live: still nothing deleted.
+    await finishDeferredRetirements(env as Env, s.f as never);
+    expect(s.f.deleteAgent).not.toHaveBeenCalled();
+    // The call ends: the next sweep deletes the old agent and companion and the row; the session moves over.
+    await env.DB.prepare(`UPDATE comfort_session SET status = 'closed', ended_at = ? WHERE id = 'r3.live'`).bind(Date.now()).run();
+    await finishDeferredRetirements(env as Env, s.f as never);
+    expect(s.f.deleteAgent).toHaveBeenCalledWith('agent1');
+    expect(s.f.deleteCompanion).toHaveBeenCalledWith('comp1');
+    expect(await row(first)).toBeNull();
+    expect((await env.DB.prepare('SELECT avatar_id FROM comfort_session WHERE id = ?').bind('r3.live').first())!.avatar_id).toBe(second);
+  });
+
+  it('an unfinished recording gets plain copy, no tech words', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('r4', 'Pat')] });
+    const videoKey = await finishedUpload('r4', 'avatar-video', { completed_at: null });
+    const { out } = await post(s, 'r4', { kind: 'video', videoKey, ...twin, ...consent });
+    expect(out.error.message).toBe("That recording didn't finish uploading. Please try again.");
   });
 
   it('GET /avatars/ethnicities proxies Napster and caches the list', async () => {

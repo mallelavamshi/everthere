@@ -16,6 +16,7 @@ import {
   advanceAvatar,
   approveAvatar,
   companionDescription,
+  deleteRawFiles,
   firstNameOf,
   lastNameOf,
   loadAvatar,
@@ -45,10 +46,10 @@ async function view(env: Env, a: AvatarRow) {
   };
 }
 
-/** Owner-only: anyone else gets NOT_FOUND so existence is not leaked. */
+/** Owner-only: anyone else gets NOT_FOUND so existence is not leaked. A retired (replaced) avatar is gone too. */
 async function ownedAvatar(env: Env, id: string, userId: string): Promise<AvatarRow> {
   const a = await loadAvatar(env, id);
-  if (!a || a.user_id !== userId) throw apiError('NOT_FOUND', 'Avatar not found');
+  if (!a || a.user_id !== userId || a.status === 'retired') throw apiError('NOT_FOUND', 'Avatar not found');
   return a;
 }
 
@@ -109,7 +110,10 @@ async function assertFinishedUpload(env: Env, key: string, purpose: UploadPurpos
         .bind(key, userId, purpose)
         .first<{ ok: number }>()
     : null;
-  if (!row) throw apiError('INVALID', `${field} is not a finished upload of yours`);
+  if (!row) {
+    console.warn('avatar create: not a finished upload of the caller', field, userId);
+    throw apiError('INVALID', "That recording didn't finish uploading. Please try again.");
+  }
 }
 
 /** With AVATAR_NEEDS_TRIAL = '1', making an avatar needs the family on a trial or a plan. */
@@ -218,7 +222,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
 
   r.get('/avatars/mine', async (c) => {
     const { results } = await c.env.DB
-      .prepare('SELECT * FROM avatar WHERE user_id = ? ORDER BY created_at DESC, id')
+      .prepare(`SELECT * FROM avatar WHERE user_id = ? AND status != 'retired' ORDER BY created_at DESC, id`)
       .bind(c.var.userId)
       .all<AvatarRow>();
     return c.json(await Promise.all(results.map((a) => view(c.env, a))));
@@ -276,13 +280,8 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
       // Best-effort cleanup of the replaced agent and companion; never fails the request.
       if (oldAgent) await napster.deleteAgent(oldAgent).catch((e) => console.error('deleteAgent failed', oldAgent, e));
       if (oldCompanion) await napster.deleteCompanion(oldCompanion).catch((e) => console.error('deleteCompanion failed', oldCompanion, e));
-      if (oldKey && oldKey !== b.photoKey) {
-        try {
-          await c.env.MEDIA.delete(oldKey);
-        } catch (e) {
-          console.error('R2 delete failed', oldKey, e);
-        }
-      }
+      // Skipped if another avatar of theirs still shows the same photo.
+      if (oldKey && oldKey !== b.photoKey) await deleteRawFiles(c.env, [oldKey]);
     }
     return c.json(await view(c.env, (await loadAvatar(c.env, a.id))!));
   });

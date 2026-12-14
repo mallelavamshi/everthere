@@ -1,7 +1,7 @@
 import { LIMITS } from '@everthere/shared';
 import type { Env } from './env';
 import { napster as makeNapster, type NapsterClient } from './napster/client';
-import { advanceAvatar, deleteDueRawFiles, type AvatarNapster, type AvatarRow } from './services/avatars';
+import { advanceAvatar, deleteDueRawFiles, finishDeferredRetirements, type AvatarNapster, type AvatarRow } from './services/avatars';
 import { resetDemoWorld } from './services/demo';
 import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
@@ -131,6 +131,7 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
   await isolated('clearExpiredNotes', () => clearExpiredNotes(env, now));
   await isolated('abortStaleUploads', () => abortStaleUploads(env, now));
   await isolated('deleteDueRawFiles', () => deleteDueRawFiles(env, now));
+  await isolated('finishDeferredRetirements', () => finishDeferredRetirements(env, napster));
 }
 
 /** Workers `scheduled` handler: the work runs under ctx.waitUntil so the invocation stays alive until it's done. */

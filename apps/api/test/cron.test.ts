@@ -232,3 +232,27 @@ describe('raw avatar files in the sweep (Task 14)', () => {
     expect(await all("SELECT id FROM upload WHERE id = 'raw.up'")).toEqual([]);
   });
 });
+
+describe('deferred avatar retirement in the sweep (Task 14 fix round)', () => {
+  it('deletes a retired avatar once no live call uses it, and moves its history to the approved one', async () => {
+    await seedRows(env as Env, {
+      avatar: [
+        { id: 'ret.old', user_id: 'retu', status: 'retired', napster_agent_id: 'ret.agent', napster_companion_id: 'ret.comp', created_at: NOW - 1000 },
+        { id: 'ret.new', user_id: 'retu', status: 'approved', created_at: NOW },
+        { id: 'ret.busy', user_id: 'retb', status: 'retired', napster_agent_id: 'retb.agent', created_at: NOW - 1000 },
+        { id: 'ret.bnew', user_id: 'retb', status: 'approved', created_at: NOW },
+      ],
+      comfort_session: [
+        { id: 'ret.s', avatar_id: 'ret.old', caregiver_user_id: 'retu', started_at: NOW - 60_000, ended_at: NOW - 1000, status: 'closed', kind: 'test' },
+        { id: 'ret.live', avatar_id: 'ret.busy', caregiver_user_id: 'retb', started_at: Date.now(), status: 'active', kind: 'test' },
+      ],
+    });
+    const d = deps();
+    await runCron(EVERY_2, env as Env, d);
+    expect(d.napster!.deleteAgent).toHaveBeenCalledWith('ret.agent');
+    expect(d.napster!.deleteCompanion).toHaveBeenCalledWith('ret.comp');
+    expect(d.napster!.deleteAgent).not.toHaveBeenCalledWith('retb.agent');
+    expect(await all("SELECT id FROM avatar WHERE id LIKE 'ret.%' ORDER BY id")).toEqual([{ id: 'ret.bnew' }, { id: 'ret.busy' }, { id: 'ret.new' }]);
+    expect(await all("SELECT avatar_id FROM comfort_session WHERE id = 'ret.s'")).toEqual([{ avatar_id: 'ret.new' }]);
+  });
+});

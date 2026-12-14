@@ -32,7 +32,7 @@ async function familyAvatarsOf(env: Env, familyId: string, userId: string): Prom
     .prepare(
       `SELECT a.id, a.user_id, u.name, a.parent_title, a.status, a.photo_key
        FROM avatar a JOIN family_member fm ON fm.user_id = a.user_id JOIN user u ON u.id = a.user_id
-       WHERE fm.family_id = ? ORDER BY a.id`,
+       WHERE fm.family_id = ? AND a.status != 'retired' ORDER BY a.id`,
     )
     .bind(familyId)
     .all<{ id: string; user_id: string; name: string; parent_title: string; status: string; photo_key: string | null }>();
