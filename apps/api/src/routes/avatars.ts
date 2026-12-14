@@ -22,6 +22,7 @@ import {
   pictureUrl,
   releaseCreation,
   reserveCreation,
+  twinSourceUrl,
   type AvatarNapster,
   type AvatarRow,
 } from '../services/avatars';
@@ -175,8 +176,8 @@ export function avatarRoutes(opts: { napster?: AvatarNapster } = {}) {
         try {
           ({ id: companionId } = await napster.createDigitalTwin(
             b.kind === 'video'
-              ? { ...twin, version: 'v2', videoUrl: await pictureUrl(c.env, b.videoKey) }
-              : { ...twin, version: 'v1', pictureUrl: await pictureUrl(c.env, b.photoKey), voiceUrl: await pictureUrl(c.env, b.voiceKey) },
+              ? { ...twin, version: 'v2', videoUrl: await twinSourceUrl(c.env, b.videoKey) }
+              : { ...twin, version: 'v1', pictureUrl: await twinSourceUrl(c.env, b.photoKey), voiceUrl: await twinSourceUrl(c.env, b.voiceKey) },
           ));
         } catch (e) {
           throw createError(e, `createDigitalTwin (${b.kind})`);

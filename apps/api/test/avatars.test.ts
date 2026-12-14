@@ -679,6 +679,22 @@ describe('avatar kinds (Task 14)', () => {
     expect(((await g2.json()) as { status: string }).status).toBe('failed');
   });
 
+  it('links handed to Napster for a twin live at least 23 hours (it may fetch a video late); app links keep the short TTL', async () => {
+    const s = setup();
+    await seedRows(env, { user: [u('k15', 'Pat')] });
+    const exp = (url: unknown) => Number(new URL(String(url)).searchParams.get('exp'));
+    const videoKey = await finishedUpload('k15', 'avatar-video');
+    const photoKey = makeMediaKey('avatar', 'k15', 'image/jpeg');
+    const v = await post(s, 'k15', { kind: 'video', videoKey, photoKey, ...twin, ...consent });
+    const voiceKey = await finishedUpload('k15', 'avatar-voice');
+    await post(s, 'k15', { kind: 'photo_voice', photoKey, voiceKey, ...twin, ...consent });
+    const [videoArg, voiceArg] = s.f.createDigitalTwin.mock.calls.map((c) => c[0] as Record<string, string>);
+    const min = Date.now() + 23 * 3_600_000;
+    for (const url of [videoArg!.videoUrl, voiceArg!.pictureUrl, voiceArg!.voiceUrl]) expect(exp(url), url).toBeGreaterThanOrEqual(min);
+    // The app's display link is unchanged (1 hour).
+    expect(exp(v.out.photoUrl)).toBeLessThan(Date.now() + 3 * 3_600_000);
+  });
+
   it('GET /avatars/ethnicities proxies Napster and caches the list', async () => {
     const s = setup();
     await seedRows(env, { user: [u('k12', 'Pat')] });

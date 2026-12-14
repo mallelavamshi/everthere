@@ -198,7 +198,7 @@ describe('stale uploads in the sweep', () => {
 });
 
 describe('raw avatar files in the sweep (Task 14)', () => {
-  it('cron deletes source_video_key and photo object after raw_delete_after', async () => {
+  it('cron deletes the raw video and voice after raw_delete_after; the display photo stays', async () => {
     const past = Date.now() - 1000;
     const future = Date.now() + 3_600_000;
     const keys = {
@@ -219,13 +219,13 @@ describe('raw avatar files in the sweep (Task 14)', () => {
     });
     await runCron(EVERY_2, env as Env, deps());
     expect(await env.MEDIA.get(keys.video)).toBeNull();
-    expect(await env.MEDIA.get(keys.photo)).toBeNull();
     expect(await env.MEDIA.get(keys.voice)).toBeNull();
+    expect(await env.MEDIA.get(keys.photo)).not.toBeNull(); // the face parents and caregivers see
     expect(await env.MEDIA.get(keys.keepVideo)).not.toBeNull();
     expect(await env.MEDIA.get(keys.keepPhoto)).not.toBeNull();
     const rows = await all("SELECT id, photo_key, source_video_key, source_voice_key, raw_delete_after, status FROM avatar WHERE id LIKE 'raw.%' ORDER BY id");
     expect(rows).toEqual([
-      { id: 'raw.due', photo_key: null, source_video_key: null, source_voice_key: null, raw_delete_after: null, status: 'approved' },
+      { id: 'raw.due', photo_key: keys.photo, source_video_key: null, source_voice_key: null, raw_delete_after: null, status: 'approved' },
       { id: 'raw.due2', photo_key: null, source_video_key: null, source_voice_key: null, raw_delete_after: null, status: 'approved' },
       { id: 'raw.later', photo_key: keys.keepPhoto, source_video_key: keys.keepVideo, source_voice_key: null, raw_delete_after: future, status: 'approved' },
     ]);

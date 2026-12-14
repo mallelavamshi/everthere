@@ -29,7 +29,7 @@ export type AvatarRow = {
   kind: AvatarKind;
   source_video_key: string | null;
   source_voice_key: string | null;
-  /** Set on approval: the raw video, selfie and voice files are deleted after this (cron). */
+  /** Set on approval: the raw source recordings (video, voice) are deleted after this (cron). The photo stays. */
   raw_delete_after: number | null;
   gender: string | null;
   ethnicity: string | null;
@@ -100,6 +100,12 @@ export function companionDescription(firstName: string, parentTitle: string): st
 
 export async function pictureUrl(env: Env, photoKey: string): Promise<string> {
   return signMediaUrl(env, photoKey, MEDIA_URL_TTL_MS);
+}
+
+/** Links handed to Napster for digital-twin creation live a day: Napster may fetch a video hours later. */
+export const TWIN_SOURCE_URL_TTL_MS = 24 * 60 * 60_000;
+export async function twinSourceUrl(env: Env, key: string): Promise<string> {
+  return signMediaUrl(env, key, TWIN_SOURCE_URL_TTL_MS);
 }
 
 export async function loadAvatar(env: Pick<Env, 'DB'>, id: string): Promise<AvatarRow | null> {
@@ -192,14 +198,20 @@ export async function advanceAvatar(env: Env, napster: AvatarNapster, avatar: Av
 
 // ---- raw files, redo limit, approval (Task 14) --------------------------------------------------------------------
 
-/** Raw recordings (video, selfie, voice) are kept this long after approval, then deleted by the cron. */
+/**
+ * Raw source recordings (video, voice) are kept this long after approval, then deleted by the cron. The photo is
+ * kept: it is the display image on parent and caregiver screens, and goes only with the avatar itself.
+ */
 export const RAW_KEEP_MS = 7 * 24 * 60 * 60_000;
 export const AVATAR_CREATES_PER_MONTH = 3;
 export const REDO_LIMIT_MESSAGE = 'You can redo your avatar 3 times a month';
 
-/** The raw R2 objects an avatar row points at. */
-const rawKeys = (a: Pick<AvatarRow, 'photo_key' | 'source_video_key' | 'source_voice_key'>): string[] =>
+/** Every R2 object an avatar row points at (deleted with the avatar). */
+const allKeys = (a: Pick<AvatarRow, 'photo_key' | 'source_video_key' | 'source_voice_key'>): string[] =>
   [a.photo_key, a.source_video_key, a.source_voice_key].filter((k): k is string => !!k);
+/** The raw source recordings only (deleted 7 days after approval). */
+const sourceKeys = (a: Pick<AvatarRow, 'source_video_key' | 'source_voice_key'>): string[] =>
+  [a.source_video_key, a.source_voice_key].filter((k): k is string => !!k);
 
 /** Best-effort: deletes the R2 objects and their finished upload rows; failures are logged, never thrown. */
 export async function deleteRawFiles(env: Pick<Env, 'DB' | 'MEDIA'>, keys: string[]): Promise<void> {
@@ -262,7 +274,7 @@ export async function releaseCreation(env: Pick<Env, 'DB'>, userId: string, now 
 /**
  * Approves a `ready` avatar (false if it isn't ready) and starts the 7-day raw-file clock. A redo replaces the
  * parent's earlier avatars only now: their comfort plans and call history move to this one, their rows are deleted,
- * their raw files go at once, and their Napster agent and companion are deleted best-effort (logged, never blocking).
+ * all their files (photo included) go at once, and their Napster agent and companion are deleted best-effort (logged, never blocking).
  * Avatars still `creating` (a newer attempt) and seeded synthetic ones are left alone.
  */
 export async function approveAvatar(env: Env, napster: AvatarNapster, avatar: AvatarRow, now = Date.now()): Promise<boolean> {
@@ -294,30 +306,30 @@ export async function approveAvatar(env: Env, napster: AvatarNapster, avatar: Av
     if (old.napster_companion_id) {
       await napster.deleteCompanion(old.napster_companion_id).catch((e) => console.error('redo: deleteCompanion failed', old.id, old.napster_companion_id, e));
     }
-    await deleteRawFiles(env, rawKeys(old));
+    await deleteRawFiles(env, allKeys(old));
   }
   return true;
 }
 
-/** Cron: deletes the raw files of avatars whose raw_delete_after has passed, then clears the keys. */
+/** Cron: deletes the raw source video and voice of avatars whose raw_delete_after has passed, then clears those keys. */
 export async function deleteDueRawFiles(env: Env, now: number, limit = 20): Promise<number> {
   const { results } = await env.DB
     .prepare(
-      `SELECT id, photo_key, source_video_key, source_voice_key FROM avatar
+      `SELECT id, source_video_key, source_voice_key FROM avatar
        WHERE raw_delete_after IS NOT NULL AND raw_delete_after <= ?
        ORDER BY raw_delete_after LIMIT ${limit}`,
     )
     .bind(now)
-    .all<Pick<AvatarRow, 'id' | 'photo_key' | 'source_video_key' | 'source_voice_key'>>();
+    .all<Pick<AvatarRow, 'id' | 'source_video_key' | 'source_voice_key'>>();
   for (const a of results) {
-    await deleteRawFiles(env, rawKeys(a));
-    // Guarded on the keys read, so a photo set meanwhile (a redo of the likeness) is not cleared unseen.
+    await deleteRawFiles(env, sourceKeys(a));
+    // The photo is the display image: never touched here. Guarded on the keys read.
     await env.DB
       .prepare(
-        `UPDATE avatar SET photo_key = NULL, source_video_key = NULL, source_voice_key = NULL, raw_delete_after = NULL
-         WHERE id = ? AND photo_key IS ? AND source_video_key IS ? AND source_voice_key IS ?`,
+        `UPDATE avatar SET source_video_key = NULL, source_voice_key = NULL, raw_delete_after = NULL
+         WHERE id = ? AND source_video_key IS ? AND source_voice_key IS ?`,
       )
-      .bind(a.id, a.photo_key, a.source_video_key, a.source_voice_key)
+      .bind(a.id, a.source_video_key, a.source_voice_key)
       .run();
   }
   return results.length;
