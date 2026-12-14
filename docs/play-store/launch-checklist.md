@@ -16,6 +16,7 @@ Names of secrets only; never paste a value into the repo or a chat. Nothing belo
 - [ ] `npx wrangler d1 migrations apply everthere-prod --remote --env production` (applies all, including 0007 and 0008; check the list it prints).
 - [ ] In `[env.production.vars]` replace `REPLACE_WITH_PROD_API_HOST` (PUBLIC_API_BASE) and `REPLACE_WITH_DOMAIN` (APP_ORIGINS, CLERK_AUTHORIZED_PARTIES) with the real hosts.
 - [ ] Verify `[env.production.vars]` has `BILLING_ENABLED="1"`, `REQUIRE_PARENT_CONSENT="1"`, `DEMO_ENABLED="0"` (anything but "1" stops the nightly demo reset), `DEV_ROUTES="0"`. Do not copy the top-level `DEMO_ENABLED="1"` (hackathon only).
+- [ ] You choose the **spending cap** (US dollars of avatar-provider spend) before the first real call; see section 4, step 2. The fresh database starts at $120, and that cap is lifetime, not monthly.
 
 ## 2. Third-party accounts (You)
 
@@ -41,23 +42,32 @@ Run each from `apps/api` as `npx wrangler secret put <NAME> --env production` (i
 
 ## 4. Deploy the API and pages (with the user)
 
-- [ ] `cd apps/api && npx wrangler deploy --env production`. Attach the custom domain/route for the API host.
+- [ ] 1. `cd apps/api && npx wrangler deploy --env production`. Attach the custom domain/route for the API host.
+- [ ] 2. Credit guard, right after the deploy (the migrations ran in section 1): set the cap you chose, with the production `ADMIN_TOKEN` (typed into your own shell, never pasted into a file or chat):
+  `curl -X PUT https://<prod-api>/api/admin/credit-guard -H "X-Admin-Token: $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"capUsd": <your value>}'`
+  It answers `{"capUsd":...,"spentUsd":...}`; check it any time with the same URL and `-X GET`. The cap is **lifetime and cumulative**: `spentUsd` is never reset, so when total spend across all families reaches the cap, every call (paying families included) shows "taking a little rest" until you raise it. Watch `spentUsd` and raise the cap as the app grows (a monthly reset can come later).
 - [ ] Web pages (privacy, terms, delete-account): from `apps/mobile`, build with the production env (section 5) and `npx wrangler deploy -c wrangler.web.toml`; point `https://[domain]` at that Worker.
-- [ ] Hackathon stack: to keep the demo resetting, the next hackathon deploy (`npx wrangler deploy`, top level) must include `DEMO_ENABLED = "1"` which is now in `wrangler.toml`; the nightly reset is skipped without it.
+- [ ] Hackathon stack, **before** its next deploy from this branch: migrate the hackathon database first, from `apps/api`: `npx wrangler d1 migrations apply everthere --remote` (top level, no `--env`). Every signed-in request and the nightly demo reset read the new 2.0 tables, so deploying without this breaks the judges' stack. It applies `0007_production` and `0008_usage_included` next to the already-applied `0007_avatar_own_prompt` (a different name, so there is no clash; `0007_production` adds no `own_prompt` column and no table that already exists). Never drop the unused `avatar.own_prompt` column.
+- [ ] Hackathon stack: then deploy (`npx wrangler deploy`, top level). It must include `DEMO_ENABLED = "1"`, which is now in `wrangler.toml`; the nightly reset is skipped without it.
 - [ ] Smoke tests: `curl https://<prod-api>/api/health` returns `{"ok":true}`; `/privacy`, `/terms`, `/delete-account` on the domain return 200; `curl -X POST https://<prod-api>/api/demo/sign-in` is 404; RevenueCat "send test event" returns 200 (wrong header returns 401); a Napster test event reaches the webhook; sign up, create an avatar, start the trial, make a call, delete the account (on a test account).
 
 ## 5. App build environment
 
-Where VITE_ values come from: `apps/mobile/vite.config.ts` reads them from the **repo-root** (`envDir = ../..`), and a shell variable overrides a file. `vite build` defaults to mode `production`, so a repo-root **`.env.production`** (gitignored; do not edit the hackathon `.env`) is loaded on top of `.env` and wins. A production build refuses to start if `VITE_API_BASE` is empty or local.
+Where VITE_ values come from: `apps/mobile/vite.config.ts` reads them from the **repo-root** `.env` (`envDir = ../..`, the hackathon values: do not edit it), and **a shell variable overrides the file**. `vite build` runs in mode `production`, and a production build refuses to start if `VITE_API_BASE` is empty or local.
 
-- [ ] Create `.env.production` at the repo root with (values from sections 1-2): `VITE_API_BASE=https://<prod-api>`, `VITE_CLERK_PUBLISHABLE_KEY=pk_live_...`, `VITE_DEMO_ENABLED=0`, `VITE_BILLING_ENABLED=1`, `VITE_PUSH_ENABLED=1`, `VITE_REVENUECAT_ANDROID_KEY=...`.
-- [ ] Note: `.env.production` now also applies to any plain `pnpm --filter mobile build`, including a hackathon web redeploy. For the hackathon build, move `.env.production` aside or pass the VITE_ variables in the shell.
+Do **not** create a repo-root `.env.production`: Vite would load it into every later build, so a hackathon web redeploy would silently point at the production API and hide the demo. Don't use `--mode store` either: the release guard and the no-source-maps setting only apply in mode `production`.
+
+- [ ] Keep the store values in a file **outside the repo**, e.g. `V:\everthere-release\store.env` (values from sections 1-2): `VITE_API_BASE=https://<prod-api>`, `VITE_CLERK_PUBLISHABLE_KEY=pk_live_...`, `VITE_DEMO_ENABLED=0`, `VITE_BILLING_ENABLED=1`, `VITE_PUSH_ENABLED=1`, `VITE_REVENUECAT_ANDROID_KEY=...`.
+- [ ] Load them into the shell only for the store build (section 6), so nothing else sees them:
+  - Git Bash: `set -a; . /v/everthere-release/store.env; set +a; pnpm --filter mobile build`
+  - PowerShell: `Get-Content V:\everthere-release\store.env | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }; pnpm --filter mobile build`
+  Close that shell afterwards. A plain `pnpm --filter mobile build` in a fresh shell is the hackathon build again.
 
 ## 6. Build the unsigned AAB (Claude), then sign it (You)
 
 - [ ] Full tests green first: `pnpm --filter api test`, `pnpm --filter mobile test`, `pnpm --filter shared test`, and typechecks.
 - [ ] Confirm `apps/mobile/android/app/build.gradle` says `versionCode 4`, `versionName "2.0"` and `google-services.json` is present.
-- [ ] `pnpm --filter mobile build` then `pnpm --filter mobile cap:sync` (this is the `cap sync android` step; never with `CAP_DEV_HTTP_API=1`), then `cd apps/mobile/android && ./gradlew bundleRelease`; copy `app/build/outputs/bundle/release/app-release.aab` to `V:\everthere-release\EverThere-2.0-unsigned.aab`.
+- [ ] In the shell that loaded the store values (section 5): `pnpm --filter mobile build` then `pnpm --filter mobile cap:sync` (this is the `cap sync android` step; never with `CAP_DEV_HTTP_API=1`), then `cd apps/mobile/android && ./gradlew bundleRelease`; copy `app/build/outputs/bundle/release/app-release.aab` to `V:\everthere-release\EverThere-2.0-unsigned.aab`.
 - [ ] You: sign it with your keystore using the `jarsigner` command in `listing.md` ("Sign the bundle"); the keystore and password stay with you.
 - [ ] Upload to Internal testing, test on a real phone (sign-in, record, trial purchase with a license tester, call, push, delete account), then Production.
 
