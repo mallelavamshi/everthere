@@ -281,7 +281,8 @@ describe('DELETE /api/me: family-owned data (Task 20)', () => {
     expect(list.status).toBe(200);
     const body = (await list.json()) as { items: { id: string; parentTitle: string; summary: string | null }[] };
     expect(body.items.map((i) => i.id)).toEqual(['tw2.s1']);
-    expect(body.items[0]!.parentTitle).toBeTruthy();
+    // The avatar is gone: the title is blank so the app says "Comfort call", never "Missing Mom" (final review M1).
+    expect(body.items[0]!.parentTitle).toBe('');
     const detail = await app.request('/api/sessions/tw2.s1', { headers: authAs('tw2b') }, e);
     expect(detail.status).toBe(200);
     expect(((await detail.json()) as { summary: string }).summary).toBe('Calm call');
