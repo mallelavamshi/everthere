@@ -4,6 +4,7 @@ import { napster as makeNapster, type NapsterClient } from './napster/client';
 import { advanceAvatar, type AvatarNapster, type AvatarRow } from './services/avatars';
 import { resetDemoWorld } from './services/demo';
 import { finalizeSession } from './services/finalize';
+import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
 
 export const CRON_SWEEP = '*/2 * * * *';
@@ -128,6 +129,7 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
   await isolated('capOverdue', () => capOverdue(env, napster, now));
   await isolated('advanceCreating', () => advanceCreating(env, napster));
   await isolated('clearExpiredNotes', () => clearExpiredNotes(env, now));
+  await isolated('abortStaleUploads', () => abortStaleUploads(env, now));
 }
 
 /** Workers `scheduled` handler: the work runs under ctx.waitUntil so the invocation stays alive until it's done. */

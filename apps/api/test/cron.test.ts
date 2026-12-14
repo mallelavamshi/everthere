@@ -181,3 +181,18 @@ describe('capOverdue with a per-call length', () => {
     expect((await sessionRow(id('old')))!.ended_at).toBeNull();
   });
 });
+
+describe('stale uploads in the sweep', () => {
+  it('deletes incomplete upload rows older than 24h and keeps newer ones', async () => {
+    const old = Date.now() - 25 * 3_600_000;
+    await seedRows(env as Env, {
+      upload: [
+        { id: 'cron-up-old', user_id: 'u', key: 'avatar-video/u/x.mp4', r2_upload_id: 'gone', purpose: 'avatar-video', created_at: old },
+        { id: 'cron-up-new', user_id: 'u', key: 'avatar-video/u/y.mp4', r2_upload_id: 'gone', purpose: 'avatar-video', created_at: Date.now() },
+      ],
+    });
+    await runCron(EVERY_2, env as Env, deps());
+    const ids = (await env.DB.prepare("SELECT id FROM upload WHERE id LIKE 'cron-up-%'").all<{ id: string }>()).results.map((r) => r.id);
+    expect(ids).toEqual(['cron-up-new']); // abort errors on the unknown R2 upload are tolerated
+  });
+});

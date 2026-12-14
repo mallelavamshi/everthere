@@ -12,6 +12,7 @@ import { childRoutes } from './routes/children';
 import { caregiverRoutes } from './routes/caregivers';
 import { orgRoutes } from './routes/orgs';
 import { mediaRoutes, publicMediaRoutes } from './routes/media';
+import { uploadRoutes } from './routes/uploads';
 import { classroomRoutes } from './routes/classrooms';
 import { actingMiddleware, actingRoutes } from './auth/acting';
 import type { NapsterSessionDeleter } from './napster/sessions';
@@ -102,6 +103,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', classroomRoutes);
   app.route('/api', actingRoutes);
   app.route('/api', mediaRoutes);
+  app.route('/api', uploadRoutes);
   app.route('/api', alertRoutes);
   // Public (in PUBLIC_PATHS): rate-limited per IP; mints a Clerk ticket for a seeded demo persona.
   app.route('/api', demoRoutes({ signInToken: opts.signInToken }));
