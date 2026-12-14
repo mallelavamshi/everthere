@@ -129,11 +129,17 @@ describe('cron */2', () => {
 });
 
 describe('cron 0 8 * * *', () => {
+  it.each([undefined, '0', ''])('skips the demo reset unless DEMO_ENABLED is "1" (got %j)', async (flag) => {
+    const resetDemoWorld = vi.fn(async () => {});
+    await runCron(DAILY_8, { ...env, DEMO_ENABLED: flag } as Env, deps({ resetDemoWorld }));
+    expect(resetDemoWorld).not.toHaveBeenCalled();
+  });
+
   it('runs resetDemoWorld only', async () => {
     const { id } = await seedCronWorld('c8');
     const resetDemoWorld = vi.fn(async () => {});
     const d = deps({ resetDemoWorld });
-    await runCron(DAILY_8, env as Env, d);
+    await runCron(DAILY_8, { ...env, DEMO_ENABLED: '1' } as Env, d);
     expect(resetDemoWorld).toHaveBeenCalledTimes(1);
     expect(d.napster!.deleteConnection).not.toHaveBeenCalled();
     expect((await sessionRow(id('s')))!.ended_at).toBeNull();

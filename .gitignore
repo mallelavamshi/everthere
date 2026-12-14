@@ -19,3 +19,4 @@ scripts/marketing/video/public/clips/
 scripts/marketing/video/out/
 scripts/marketing/video/public/promo/
 scripts/marketing/video/public/music/
+.env.production

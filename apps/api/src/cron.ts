@@ -119,6 +119,8 @@ async function isolated(name: string, fn: () => Promise<unknown>): Promise<void>
 /** Runs the job for one cron expression. Every step is isolated: one failing never stops the others. */
 export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Promise<void> {
   if (cron === CRON_DAILY) {
+    // The demo world exists only where DEMO_ENABLED is "1" (the hackathon stack sets it in wrangler.toml); production never resets it.
+    if (env.DEMO_ENABLED !== '1') return;
     await isolated('resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
     return;
   }
