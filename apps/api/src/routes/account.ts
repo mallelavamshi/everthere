@@ -3,11 +3,14 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { forbidDemo } from '../auth/demo';
 import { apiError } from '../http';
+import { clerkAdmin as defaultClerkAdmin, type ClerkAdmin } from '../auth/clerkAdmin';
 import { napster as napsterClient } from '../napster/client';
 import { defaultNapsterDeleteSession, type NapsterSessionDeleter } from '../napster/sessions';
 import { defaultAuthUserDeleter, eraseAccount, type AuthUserDeleter, type AvatarDeleter } from '../services/erase';
 
-export function accountRoutes(opts: { napsterDeleteSession?: NapsterSessionDeleter; napster?: AvatarDeleter; deleteAuthUser?: AuthUserDeleter } = {}) {
+export function accountRoutes(
+  opts: { napsterDeleteSession?: NapsterSessionDeleter; napster?: AvatarDeleter; deleteAuthUser?: AuthUserDeleter; clerkAdmin?: ClerkAdmin } = {},
+) {
   const r = new Hono<AppEnv>();
 
   // The shared demo accounts can't be deleted (forbidDemo). The body must say {"confirm":"DELETE"}, so a stray
@@ -21,6 +24,7 @@ export function accountRoutes(opts: { napsterDeleteSession?: NapsterSessionDelet
       deleteRemoteSession: opts.napsterDeleteSession ?? defaultNapsterDeleteSession(c.env),
       avatarNapster: opts.napster ?? napsterClient(c.env.NAPSTER_API_KEY),
       deleteAuthUser: opts.deleteAuthUser ?? defaultAuthUserDeleter(c.env),
+      clerkAdmin: opts.clerkAdmin ?? defaultClerkAdmin(c.env),
     });
     return c.json({ ok: true });
   });

@@ -95,7 +95,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   // Shared-tablet acting (X-Acting-Token): after auth; sets c.var.actingUserId only for a fully valid token.
   app.use('/api/*', actingMiddleware);
   app.route('/api', meRoutes);
-  app.route('/api', accountRoutes({ napsterDeleteSession: opts.napsterDeleteSession, napster: opts.napster, deleteAuthUser: opts.deleteAuthUser }));
+  app.route('/api', accountRoutes({ napsterDeleteSession: opts.napsterDeleteSession, napster: opts.napster, deleteAuthUser: opts.deleteAuthUser, clerkAdmin: opts.clerkAdmin }));
   app.route('/api', inviteRoutes);
   app.route('/api', familyRoutes);
   app.route('/api', childRoutes({ napsterDeleteSession: opts.napsterDeleteSession }));

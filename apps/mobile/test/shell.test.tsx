@@ -80,7 +80,7 @@ describe('ProfileSheet', () => {
   it('Delete account asks to type DELETE, calls DELETE /me, then signs out', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
     renderSheet(me({ parent: true }));
-    await userEvent.click(screen.getByRole('button', { name: /delete account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
     const go = screen.getByRole('button', { name: /delete forever/i });
     expect(go).toBeDisabled();
     await userEvent.type(screen.getByLabelText(/type delete/i), 'delete');
@@ -96,16 +96,50 @@ describe('ProfileSheet', () => {
   it('a failed delete keeps the person signed in', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'x' } }), { status: 502 }));
     renderSheet(me({ parent: true }));
-    await userEvent.click(screen.getByRole('button', { name: /delete account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
     await userEvent.type(screen.getByLabelText(/type delete/i), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: /delete forever/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /delete forever/i })).toBeEnabled());
     expect(signOut).not.toHaveBeenCalled();
   });
 
+  it('a parent sees the billing warning before the DELETE step when billing is on', async () => {
+    vi.stubEnv('VITE_BILLING_ENABLED', '1');
+    try {
+      renderSheet(me({ parent: true }));
+      await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
+      expect(screen.getByText("Cancel your subscription in Google Play first. Deleting your account doesn't stop billing.")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('no billing warning when billing is off', async () => {
+    renderSheet(me({ parent: true }));
+    await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
+    expect(screen.queryByText(/Cancel your subscription in Google Play first/)).toBeNull();
+  });
+
+  it('a nanny has "Delete my account" with the same flow, without the parent billing warning', async () => {
+    vi.stubEnv('VITE_BILLING_ENABLED', '1');
+    try {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      renderSheet(me({ homeCaregiverFamilies: [{ id: 'f', label: 'The Lees' }] }));
+      await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
+      expect(screen.queryByText(/Cancel your subscription in Google Play first/)).toBeNull();
+      expect(screen.queryByText(/your avatar/i)).toBeNull();
+      await userEvent.type(screen.getByLabelText(/type delete/i), 'DELETE');
+      await userEvent.click(screen.getByRole('button', { name: /delete forever/i }));
+      await waitFor(() => expect(signOut).toHaveBeenCalled());
+      expect(fetchSpy.mock.calls.some(([u, init]) => String(u).endsWith('/api/me') && init?.method === 'DELETE')).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('the shared demo account has no Delete account button', () => {
     renderSheet(me({ parent: true }, true));
-    expect(screen.queryByRole('button', { name: /delete account/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /delete my account/i })).toBeNull();
   });
 
   it('sign out clears the acting token, the role preference and the query cache', async () => {
