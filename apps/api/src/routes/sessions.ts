@@ -14,6 +14,7 @@ import {
 } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
+import { recordOps } from '../services/ops';
 import { newId } from '../lib/ids';
 import { childClientId } from '../lib/clientIds';
 import { napster as makeNapster, NapsterError } from '../napster/client';
@@ -170,6 +171,7 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
         .run();
       if (busy) throw apiError('AVATARS_BUSY', 'All avatars are busy, try again in a moment');
       console.error('createConnection failed', sessionId, e);
+      await recordOps(env, { source: 'napster', kind: 'createConnection_failed', statusCode: e instanceof NapsterError ? e.status : undefined, route: c.req.routePath });
       throw apiError('INTERNAL', 'Could not start the session');
     }
 

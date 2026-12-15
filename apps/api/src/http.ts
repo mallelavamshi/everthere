@@ -2,6 +2,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { ErrorHandler, NotFoundHandler } from 'hono';
 import { ZodError } from 'zod';
 import type { AppEnv } from './env';
+import { recordOps } from './services/ops';
 
 export const ERROR_STATUS = {
   UNAUTHENTICATED: 401,
@@ -61,7 +62,7 @@ export async function readJson(c: { req: { json: () => Promise<unknown> } }): Pr
   }
 }
 
-export const onError: ErrorHandler<AppEnv> = (err) => {
+export const onError: ErrorHandler<AppEnv> = (err, c) => {
   if (err instanceof ZodError) {
     return jsonResponse('INVALID', err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
   }
@@ -72,6 +73,17 @@ export const onError: ErrorHandler<AppEnv> = (err) => {
     return jsonResponse(code, err.message || code);
   }
   console.error(err);
+  // Record the failure (kind and route only: never the message, which may hold request data). Never changes the response.
+  try {
+    const rec = recordOps(c.env, { source: 'api', kind: 'unhandled', statusCode: 500, route: c.req.routePath });
+    try {
+      c.executionCtx.waitUntil(rec);
+    } catch {
+      void rec;
+    }
+  } catch {
+    /* recording never breaks the error response */
+  }
   return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'Something went wrong' } }), {
     status: 500,
     headers: { 'content-type': 'application/json; charset=UTF-8' },

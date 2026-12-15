@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { AvatarCreateBody, AvatarPatchBody, customVoice } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
+import { recordOps } from '../services/ops';
 import { forbidDemo } from '../auth/demo';
 import { forbidNanny } from '../auth/access';
 import { newId } from '../lib/ids';
@@ -141,6 +142,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
         ethnicities = { list: await client(c.env).listEthnicities(), at: Date.now() };
       } catch (e) {
         console.error('listEthnicities failed', e);
+        await recordOps(c.env, { source: 'napster', kind: 'listEthnicities_failed', route: c.req.routePath });
         throw apiError('INTERNAL', "We couldn't load this list right now. Please try again.");
       }
     }

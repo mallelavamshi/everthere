@@ -1,6 +1,7 @@
 import { MAX_NANNIES_PER_FAMILY, NANNY_USERNAME_RE } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
+import { recordOps } from './ops';
 import { newId } from '../lib/ids';
 import { hashPassword, verifyPassword } from '../lib/password';
 import type { ClerkAdmin } from '../auth/clerkAdmin';
@@ -118,6 +119,7 @@ export async function createNanny(
     ({ id: userId } = await admin.createUser({ username: clerkUsername(lc), ...splitName(b.name) }));
   } catch (e) {
     console.error('nanny create: Clerk createUser failed (is username sign-in enabled on the Clerk instance?)', e);
+    await recordOps(env, { source: 'clerk', kind: 'createUser_failed' });
     throw apiError('INTERNAL', 'Could not make the login right now. Please try again.');
   }
 
@@ -215,6 +217,7 @@ export async function resetNannyPassword(env: E, admin: ClerkAdmin, parentId: st
     await admin.revokeSessions(nannyId);
   } catch (e) {
     console.error(`nanny password: revoking sessions failed for ${nannyId}`, e);
+    await recordOps(env, { source: 'clerk', kind: 'revokeSessions_failed' });
     throw apiError('INTERNAL', "The password changed, but we couldn't sign them out on other phones. Please try again.");
   }
 }
@@ -266,6 +269,7 @@ export async function removeNanny(env: E, admin: ClerkAdmin, parentId: string, n
     await admin.revokeSessions(nannyId);
   } catch (e) {
     console.error(`nanny remove: revoking sessions failed for ${nannyId}`, e);
+    await recordOps(env, { source: 'clerk', kind: 'revokeSessions_failed' });
     throw apiError('INTERNAL', "Couldn't remove this nanny right now. Please try again.");
   }
   await env.DB.batch([
@@ -307,6 +311,7 @@ export async function nannySignIn(
     return await signInToken(env, row.user_id);
   } catch (e) {
     console.error('nanny sign-in: Clerk sign-in token failed', e);
+    await recordOps(env, { source: 'clerk', kind: 'signInToken_failed' });
     throw apiError('INTERNAL', "Couldn't sign in right now. Please try again.");
   }
 }

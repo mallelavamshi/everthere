@@ -24,6 +24,17 @@ async function overSpend(env: E): Promise<boolean> {
   return (row?.spent_usd ?? 0) >= cap;
 }
 
+/** The spend cap for the health page: lifetime total against the cap; warn at 80%. */
+export async function guardStatus(
+  env: E,
+  _now = Date.now(),
+): Promise<{ capUsd: number; spentUsd: number; period: 'lifetime'; warn: boolean }> {
+  const row = await env.DB.prepare('SELECT cap_usd, spent_usd FROM credit_guard WHERE id = 1').first<{ cap_usd: number; spent_usd: number }>();
+  const capUsd = row?.cap_usd ?? LIMITS.creditCapUsd;
+  const spentUsd = row?.spent_usd ?? 0;
+  return { capUsd, spentUsd, period: 'lifetime', warn: spentUsd >= 0.8 * capUsd };
+}
+
 export async function dailyCount(env: E, userId: string, now = Date.now()): Promise<number> {
   const row = await env.DB.prepare(DAILY_COUNT_SQL).bind(userId, utcDayStart(now)).first<{ n: number }>();
   return row?.n ?? 0;

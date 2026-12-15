@@ -4,11 +4,12 @@ import type { ClerkAdmin } from '../auth/clerkAdmin';
 import type { NapsterClient } from '../napster/client';
 import type { PushSender } from '../services/notify';
 import { apiError, onError, onNotFound } from '../http';
-import { newId } from '../lib/ids';
+import { recordOps } from '../services/ops';
 import { accessJwks, verifyAccessJwt } from './accessJwt';
 import type { Staff } from './audit';
 import { resolveStaff } from './staff';
 import { staffRoutes } from './routes/staff';
+import { healthRoutes } from './routes/health';
 import type { OwnerAppEnv } from './roles';
 
 export { requireRole } from './roles';
@@ -29,16 +30,8 @@ const defaultVerify = async (token: string, env: Env): Promise<{ email: string }
   return verifyAccessJwt(token, { teamDomain, aud, now: Date.now(), jwks: () => accessJwks(teamDomain) });
 };
 
-async function logAccessRefusal(env: Env, reason: string, route: string): Promise<void> {
-  try {
-    await env.DB
-      .prepare('INSERT INTO ops_event (id, at, source, kind, status_code, route, detail) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(newId(), Date.now(), 'access', 'refused', 401, route, reason)
-      .run();
-  } catch (e) {
-    console.error('could not log access refusal', e);
-  }
-}
+const logAccessRefusal = (env: Env, reason: string, route: string): Promise<void> =>
+  recordOps(env, { source: 'access', kind: 'refused', statusCode: 401, route, detail: reason });
 
 export function createOwnerApp(opts: OwnerAppOptions = {}) {
   const verify = opts.verify ?? defaultVerify;
@@ -71,5 +64,6 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
 
   app.get('/owner/me', (c) => c.json({ email: c.get('staff').email, role: c.get('staff').role }));
   app.route('/', staffRoutes);
+  app.route('/', healthRoutes);
   return app;
 }

@@ -7,6 +7,7 @@ import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
 import { notifier, type PushSender } from './services/notify';
+import { pruneOps, runCron as recordCronRun } from './services/ops';
 
 export const CRON_SWEEP = '*/2 * * * *';
 export const CRON_DAILY = '0 8 * * *';
@@ -108,12 +109,13 @@ export async function clearExpiredNotes(env: Env, now: number): Promise<number> 
   return res.meta.changes ?? 0;
 }
 
-async function isolated(name: string, fn: () => Promise<unknown>): Promise<void> {
-  try {
-    await fn();
-  } catch (e) {
-    console.error(`cron: ${name} failed`, e);
-  }
+/** One step: its cron_run row is written, and a failure is recorded and swallowed so the next step still runs. */
+async function isolated(env: Env, name: string, fn: () => Promise<number | void>): Promise<void> {
+  await recordCronRun(env, name, async () => {
+    const n = await fn();
+    const counts: Record<string, number> = typeof n === 'number' ? { count: n } : {};
+    return counts;
+  });
 }
 
 /** Runs the job for one cron expression. Every step is isolated: one failing never stops the others. */
@@ -121,7 +123,7 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
   if (cron === CRON_DAILY) {
     // The demo world exists only where DEMO_ENABLED is "1" (the hackathon stack sets it in wrangler.toml); production never resets it.
     if (env.DEMO_ENABLED !== '1') return;
-    await isolated('resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
+    await isolated(env, 'resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
     return;
   }
   if (cron !== CRON_SWEEP) {
@@ -130,13 +132,14 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
   }
   const napster = deps.napster ?? (makeNapster(env.NAPSTER_API_KEY) as CronNapster);
   const now = Date.now();
-  await isolated('finalizeEnded', () => finalizeEnded(env, deps, napster, now));
-  await isolated('capOverdue', () => capOverdue(env, napster, now));
-  await isolated('advanceCreating', () => advanceCreating(env, napster, deps.push));
-  await isolated('clearExpiredNotes', () => clearExpiredNotes(env, now));
-  await isolated('abortStaleUploads', () => abortStaleUploads(env, now));
-  await isolated('deleteDueRawFiles', () => deleteDueRawFiles(env, now));
-  await isolated('finishDeferredRetirements', () => finishDeferredRetirements(env, napster));
+  await isolated(env, 'finalizeEnded', () => finalizeEnded(env, deps, napster, now));
+  await isolated(env, 'capOverdue', () => capOverdue(env, napster, now));
+  await isolated(env, 'advanceCreating', () => advanceCreating(env, napster, deps.push));
+  await isolated(env, 'clearExpiredNotes', () => clearExpiredNotes(env, now));
+  await isolated(env, 'abortStaleUploads', () => abortStaleUploads(env, now));
+  await isolated(env, 'deleteDueRawFiles', () => deleteDueRawFiles(env, now));
+  await isolated(env, 'finishDeferredRetirements', () => finishDeferredRetirements(env, napster));
+  await isolated(env, 'pruneOps', () => pruneOps(env, now));
 }
 
 /** Workers `scheduled` handler: the work runs under ctx.waitUntil so the invocation stays alive until it's done. */

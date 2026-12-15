@@ -2,6 +2,7 @@ import { FAMILY_CALL_SQL } from '../lib/familyCall';
 import type { Context } from 'hono';
 import type { AppEnv, Env } from '../env';
 import { sendPush, type FcmDeps, type PushPayload } from '../lib/fcm';
+import { recordOps, recordPushCounts } from './ops';
 
 export type PushMessage = PushPayload;
 export type PushEnv = Pick<Env, 'DB' | 'FCM_SERVICE_ACCOUNT'>;
@@ -38,7 +39,23 @@ export async function notifyUsers(env: PushEnv, userIds: string[], msg: PushMess
       .all<{ token: string }>();
     const tokens = results.map((r) => r.token);
     if (!tokens.length) return;
-    const { invalid } = await sendPush(env, tokens, msg, deps);
+    // Count each per-device send for the health page, without changing what sendPush returns.
+    let sent = 0;
+    let failed = 0;
+    const real = deps.fetch ?? fetch;
+    const counting: typeof fetch = async (input, init) => {
+      const isSend = String(input instanceof Request ? input.url : input).includes('messages:send');
+      try {
+        const res = await real(input, init);
+        if (isSend) res.ok ? sent++ : failed++;
+        return res;
+      } catch (e) {
+        if (isSend) failed++;
+        throw e;
+      }
+    };
+    const { invalid } = await sendPush(env, tokens, msg, { ...deps, fetch: counting });
+    await recordPushCounts(env, sent, failed);
     if (invalid.length) {
       await env.DB
         .prepare(`DELETE FROM push_token WHERE token IN (${invalid.map(() => '?').join(',')})`)
@@ -47,6 +64,7 @@ export async function notifyUsers(env: PushEnv, userIds: string[], msg: PushMess
     }
   } catch (e) {
     console.error('push: notifyUsers failed', e instanceof Error ? e.message : 'error');
+    await recordOps(env, { source: 'fcm', kind: 'send_failed', detail: e instanceof Error ? e.name : 'error' });
   }
 }
 

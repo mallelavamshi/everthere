@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { apiError } from '../http';
+import { recordOps } from '../services/ops';
 import { sha256Hex, timingSafeEqualHex } from '../lib/crypto';
 import { applyRevenueCatEvent } from '../services/billing';
 
@@ -23,6 +24,7 @@ export const revenuecatRoutes = new Hono<AppEnv>();
  */
 revenuecatRoutes.post('/webhooks/revenuecat', async (c) => {
   if (!(await authorized(c.env.REVENUECAT_WEBHOOK_AUTH, c.req.header('Authorization')))) {
+    await recordOps(c.env, { source: 'revenuecat', kind: 'auth_rejected', statusCode: 401, route: c.req.path });
     throw apiError('UNAUTHENTICATED', 'Unauthorized');
   }
   let body: unknown;
