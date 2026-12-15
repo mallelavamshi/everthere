@@ -490,7 +490,7 @@ The banner (6.6) is the in-app announcement for this release. Push broadcasts ar
   `{ offering: 'default' | 'daycare' }`, and it's `daycare` when the family joined through a daycare invite.
 - **The `daycare` offering** is the same $39 plan through a base plan or offer with no free trial. The owner sets it up
   in Play Console and RevenueCat (section 10).
-- **The app requests that offering by id.** If it's missing, the app falls back to the default and the health page
+- **The app requests that offering by id.** If it's missing, the app does not fall back to the default (that would sell the trial): the family sees "Plans aren't available right now" and the health page
   shows an error, so a misconfiguration is visible, not silent.
 - **Families who sign up directly** keep the 7-day trial.
 

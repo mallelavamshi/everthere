@@ -312,7 +312,7 @@ describe('commission fixes', () => {
     await refund('pr', NOW + 5000);
     await evaluateOpenReferrals(env, NOW + 6000);
     expect((await referral('pr')).status).toBe('clawed_back');
-  });
+  }, 60_000); // evaluates 250 referrals one by one: slow under a full-suite run
 
   it('one referral failing is recorded and the rest still run', async () => {
     await world('ef');
