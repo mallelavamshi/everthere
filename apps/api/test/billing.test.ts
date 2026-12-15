@@ -14,6 +14,7 @@ import {
   PLAN_SECONDS,
   TRIAL_SECONDS,
 } from '../src/services/billing';
+import { compStmt } from '../src/services/grants';
 import { finalizeSession } from '../src/services/finalize';
 import { capOverdue } from '../src/cron';
 import { NOW, MIN, all, fakeMeta, fakeNapster, world } from './finalizeWorld';
@@ -281,6 +282,15 @@ describe('usage ledger from finalize', () => {
     const w = await world('ub3', { s: { org_id: null, caregiver_user_id: 'ub3P', ended_at: NOW - MIN } });
     const a = NOW - 40 * DAY;
     await sub(w.id('F'), { sub_started_at: a, period_end: NOW + 20 * DAY });
+    await finalizeSession(env as Env, w.id('s'), deps());
+    const [row] = await entries(w.id('F'));
+    expect(row).toMatchObject({ window_start: windowStart(a, NOW - 5 * MIN), included_s: PLAN_SECONDS });
+  });
+
+  it('a call under a comp with no subscription is counted in the comp window with the plan minutes', async () => {
+    const w = await world('ub3c', { s: { org_id: null, caregiver_user_id: 'ub3cP', ended_at: NOW - MIN } });
+    const a = NOW - 40 * DAY;
+    await env.DB.batch([compStmt(env, { id: 'ub3c-g', familyId: w.id('F'), startsAt: a, endsAt: NOW + 50 * DAY, reason: 't', createdBy: 'o', now: a })]);
     await finalizeSession(env as Env, w.id('s'), deps());
     const [row] = await entries(w.id('F'));
     expect(row).toMatchObject({ window_start: windowStart(a, NOW - 5 * MIN), included_s: PLAN_SECONDS });

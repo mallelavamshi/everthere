@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { env } from 'cloudflare:workers';
 import type { Env } from '../src/env';
 import { seedRows } from './helpers';
-import { allowance, assertCanCall, usageView, PLAN_SECONDS, windowStart } from '../src/services/billing';
+import { hasActivePlan, allowance, assertCanCall, usageView, PLAN_SECONDS, windowStart } from '../src/services/billing';
 import { activeGrant, compStmt, goodwillUsedRecently, grantMinutesStmts, revokeGrantStmt } from '../src/services/grants';
 
 const DAY = 86_400_000;
@@ -79,5 +79,23 @@ describe('comps and minute grants', () => {
     await env.DB.batch(grantMinutesStmts(env, f, 10, 'goodwill:g1', T0));
     expect(await goodwillUsedRecently(env, f, T0 + 29 * DAY)).toBe(true);
     expect(await goodwillUsedRecently(env, f, T0 + 31 * DAY)).toBe(false);
+  });
+
+  it('hasActivePlan is true under a comp, false once revoked or expired', async () => {
+    const f = await family('gF7');
+    expect(await hasActivePlan(env, f, T0 + DAY)).toBe(false);
+    await comp(f, 'g7', T0, T0 + 10 * DAY);
+    expect(await hasActivePlan(env, f, T0 + DAY)).toBe(true);
+    expect(await hasActivePlan(env, f, T0 + 11 * DAY)).toBe(false); // expired
+    await env.DB.batch([revokeGrantStmt(env, 'g7', T0 + 2 * DAY)]);
+    expect(await hasActivePlan(env, f, T0 + 3 * DAY)).toBe(false); // revoked
+  });
+
+  it('a comp ending mid-window ends that window at endsAt', async () => {
+    const f = await family('gF8');
+    await comp(f, 'g8', T0, T0 + 45 * DAY);
+    const a = await allowance(env, f, T0 + 40 * DAY);
+    expect(a.windowStart).toBe(windowStart(T0, T0 + 40 * DAY));
+    expect(a.windowEnd).toBe(T0 + 45 * DAY);
   });
 });
