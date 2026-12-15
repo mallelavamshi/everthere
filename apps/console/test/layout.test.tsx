@@ -35,6 +35,19 @@ describe('Layout', () => {
     expect(screen.queryByRole('link', { name: 'Staff' })).toBeNull();
   });
 
+  it('support sees no Switches or Privacy, and is sent away from them', async () => {
+    renderApp({ status: 200, body: { email: 'help@test.local', role: 'support' } });
+    expect(await screen.findByText('help@test.local')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Switches' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Privacy' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Audit log' })).toBeInTheDocument();
+  });
+
+  it.each(['/switches', '/privacy'])('support is sent from %s to Overview', async (path) => {
+    renderApp({ status: 200, body: { email: 'help@test.local', role: 'support' } }, path);
+    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+  });
+
   it('support is sent away from the Staff page', async () => {
     renderApp({ status: 200, body: { email: 'help@test.local', role: 'support' } }, '/staff');
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();

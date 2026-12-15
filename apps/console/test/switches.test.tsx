@@ -25,14 +25,14 @@ const switches = {
 };
 const staff = { staff: [{ email: 'me@x.test', role: 'owner', addedBy: 'boot', addedAt: 1_700_000_000_000 }, { email: 'sam@x.test', role: 'support', addedBy: 'me@x.test', addedAt: 1_700_000_000_000 }] };
 
-function setup(ui: React.ReactNode, over: Record<string, unknown> = {}) {
+function setup(ui: React.ReactNode, over: Record<string, unknown> = {}, staffList: unknown = staff) {
   const calls: Call[] = [];
   const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(init.body as string) : null });
     if (url === '/owner-api/me') return json({ email: 'me@x.test', role: 'owner' });
     if (url === '/owner-api/owner/switches') return json({ ...switches, ...over });
-    if (url === '/owner-api/owner/staff' && (init?.method ?? 'GET') === 'GET') return json(staff);
+    if (url === '/owner-api/owner/staff' && (init?.method ?? 'GET') === 'GET') return json(staffList);
     return json({ ok: true });
   }));
   render(
@@ -92,6 +92,48 @@ describe('Switches', () => {
     expect(put?.body).toEqual({ values: { daycare_commission_default_cents: 1751 }, reason: 'new deal' });
   });
 
+  it('saving the spending cap sends dollars', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(<Switches />);
+    const input = await screen.findByLabelText('Cap (dollars)');
+    await user.clear(input);
+    await user.type(input, '150.50');
+    await user.click(screen.getByRole('button', { name: 'Save spending cap' }));
+    await reasonAndConfirm(user, 'more headroom');
+    expect(calls.find((c) => c.url === '/owner-api/owner/switches/cap')?.body).toEqual({ capUsd: 150.5, reason: 'more headroom' });
+  });
+
+  it('maintenance on requires PAUSE', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(<Switches />);
+    await user.click(await screen.findByRole('button', { name: 'Turn on maintenance mode' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Why are you doing this?'), 'database work');
+    expect(within(dialog).getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('Type PAUSE to confirm'), 'PAUSE');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    await screen.findByText('Maintenance mode is on.');
+    expect(calls.find((c) => c.url === '/owner-api/owner/switches/maintenance')?.body).toEqual({ on: true, reason: 'database work', confirm: 'PAUSE' });
+  });
+
+  it('resume and hide banner send no confirm', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(<Switches />, { settings: { ...switches.settings, calls_paused: true, banner: { text: 'Back soon', level: 'info', endsAt: null } } });
+    await user.click(await screen.findByRole('button', { name: 'Resume calls' }));
+    await reasonAndConfirm(user, 'all clear');
+    await screen.findByText('Calls are running again.');
+    await user.click(screen.getByRole('button', { name: 'Hide banner' }));
+    await reasonAndConfirm(user, 'work is done');
+    await screen.findByText('The banner is hidden.');
+    expect(calls.find((c) => c.url.endsWith('/calls-paused'))?.body).toEqual({ paused: false, reason: 'all clear' });
+    expect(calls.find((c) => c.url.endsWith('/banner'))?.body).toEqual({ banner: null, reason: 'work is done' });
+  });
+
+  it('links to the calls page for live calls', async () => {
+    setup(<Switches />);
+    expect(await screen.findByRole('link', { name: 'Calls & avatars' })).toHaveAttribute('href', '/calls');
+  });
+
   it('rejects a negative commission', async () => {
     const user = userEvent.setup();
     setup(<Switches />);
@@ -128,6 +170,24 @@ describe('Staff', () => {
     await reasonAndConfirm(user, 'left the team', 'sam@x.test');
     const del = calls.find((c) => c.method === 'DELETE');
     expect(del?.url).toBe('/owner-api/owner/staff/sam%40x.test');
+  });
+
+  it('demotes another staff member, but not yourself', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(<Staff />);
+    await screen.findByText('sam@x.test');
+    expect(screen.getByRole('button', { name: 'Make me@x.test support' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Make sam@x.test an owner' }));
+    await reasonAndConfirm(user, 'promoted');
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ role: 'owner', reason: 'promoted' });
+  });
+
+  it('demotes an owner to support', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(<Staff />, {}, { staff: [{ email: 'me@x.test', role: 'owner', addedBy: 'b', addedAt: 1 }, { email: 'kim@x.test', role: 'owner', addedBy: 'b', addedAt: 1 }] });
+    await user.click(await screen.findByRole('button', { name: 'Make kim@x.test support' }));
+    await reasonAndConfirm(user, 'stepping back');
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ role: 'support', reason: 'stepping back' });
   });
 
   it('changes a role', async () => {

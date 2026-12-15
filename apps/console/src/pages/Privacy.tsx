@@ -92,7 +92,7 @@ function LogRequest({ ask }: { ask: Ask }) {
 function DeletionRequests({ tell }: { tell: Tell }) {
   const qc = useQueryClient();
   const query = useQuery({ queryKey: ['deletion-requests'], queryFn: () => api<{ requests: DeletionRequest[] }>('/owner-api/owner/deletion-requests') });
-  const { ask, dialog } = useConfirmedAction({ tell, refresh: () => qc.invalidateQueries({ queryKey: ['deletion-requests'] }) });
+  const { ask, dialog } = useConfirmedAction({ tell, refresh: () => Promise.all([qc.invalidateQueries({ queryKey: ['deletion-requests'] }), qc.invalidateQueries({ queryKey: ['consent'] }), qc.invalidateQueries({ queryKey: ['cleanup'] })]) });
   return (
     <section className="section">
       <h2>Deletion requests</h2>
@@ -121,10 +121,10 @@ function DeletionRequests({ tell }: { tell: Tell }) {
               header: 'Actions',
               cell: (r) => {
                 const who = r.requesterEmail;
-                if (r.status !== 'open' || !who) return null;
+                if (r.status !== 'open') return null;
                 return (
                   <>
-                    <button
+                    {who ? <button
                       type="button"
                       className="danger"
                       aria-label={`Carry out request from ${who}`}
@@ -142,10 +142,10 @@ function DeletionRequests({ tell }: { tell: Tell }) {
                       }
                     >
                       Carry out
-                    </button>{' '}
+                    </button> : null}{' '}
                     <button
                       type="button"
-                      aria-label={`Refuse request from ${who}`}
+                      aria-label={`Refuse request from ${who ?? 'unknown sender'}`}
                       onClick={() =>
                         ask({
                           title: 'Turn down this request',

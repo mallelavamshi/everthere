@@ -76,6 +76,8 @@ export function Staff() {
                   <>
                     <button
                       type="button"
+                      disabled={s.email.toLowerCase() === mine}
+                      title={s.email.toLowerCase() === mine ? "You can't change your own role. Ask another owner." : undefined}
                       aria-label={`Make ${s.email} ${next === 'owner' ? 'an owner' : 'support'}`}
                       onClick={() =>
                         ask({

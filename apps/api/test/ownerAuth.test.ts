@@ -136,7 +136,7 @@ describe('staff routes', () => {
 
   it('changes a role, removes a member, refuses removing yourself, and re-adds a removed member', async () => {
     const token = await keys.mint({ email: 'boss@x.com' });
-    await seedRows(env, { owner_staff: [{ email: 'mid@x.com', role: 'support', added_by: 'b', added_at: 1 }] });
+    await seedRows(env, { owner_staff: [{ email: 'mid@x.com', role: 'support', added_by: 'b', added_at: 1 }, { email: 'other@x.com', role: 'owner', added_by: 'b', added_at: 1 }] });
     const patch = await call('/owner/staff/mid%40x.com', token, { method: 'PATCH', body: JSON.stringify({ role: 'owner', reason: 'Promoted' }) });
     expect(patch.status).toBe(200);
     expect((await env.DB.prepare('SELECT role FROM owner_staff WHERE email = ?').bind('mid@x.com').first<{ role: string }>())!.role).toBe('owner');
@@ -150,6 +150,23 @@ describe('staff routes', () => {
     const readd = await call('/owner/staff', token, { method: 'POST', body: JSON.stringify({ email: 'mid@x.com', role: 'support', reason: 'Came back' }) });
     expect(readd.status).toBe(200);
     expect((await call('/owner/me', await keys.mint({ email: 'mid@x.com' }))).status).toBe(200);
+  });
+
+  it('refuses changing your own role and demoting or removing the last owner, with no audit row', async () => {
+    const boss = await keys.mint({ email: 'boss@x.com' });
+    await seedRows(env, { owner_staff: [{ email: 'lone@x.com', role: 'owner', added_by: 'b', added_at: 1 }] });
+    await env.DB.prepare("UPDATE owner_staff SET removed_at = 1 WHERE role = 'owner' AND email <> 'lone@x.com'").run();
+    const before = await count('SELECT COUNT(*) AS n FROM audit_log');
+    const self = await call('/owner/staff/boss%40x.com', boss, { method: 'PATCH', body: JSON.stringify({ role: 'support', reason: 'Demote me' }) });
+    expect(self.status).toBe(400);
+    expect(((await self.json()) as { error: { message: string } }).error.message).toBe("You can't change your own role. Ask another owner.");
+    const demote = await call('/owner/staff/lone%40x.com', boss, { method: 'PATCH', body: JSON.stringify({ role: 'support', reason: 'Demote last' }) });
+    expect(demote.status).toBe(400);
+    expect(((await demote.json()) as { error: { message: string } }).error.message).toBe('There must be at least one owner.');
+    const remove = await call('/owner/staff/lone%40x.com', boss, { method: 'DELETE', body: JSON.stringify({ reason: 'Remove last' }) });
+    expect(remove.status).toBe(400);
+    expect(await count('SELECT COUNT(*) AS n FROM audit_log')).toBe(before);
+    expect((await env.DB.prepare('SELECT role FROM owner_staff WHERE email = ?').bind('lone@x.com').first<{ role: string }>())!.role).toBe('owner');
   });
 
   it('rejects a bad email or role', async () => {

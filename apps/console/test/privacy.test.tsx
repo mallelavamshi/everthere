@@ -9,7 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 const DAY = 86_400_000;
-const requests = [
+const requests: Record<string, unknown>[] = [
   { id: 'r1', receivedAt: Date.now() - 40 * DAY, channel: 'email', requesterEmail: 'mum@x.test', familyId: 'fam1', status: 'open', dueAt: Date.now() - 10 * DAY, completedAt: null, note: null, overdue: true },
   { id: 'r2', receivedAt: Date.now() - 2 * DAY, channel: 'other', requesterEmail: 'dad@x.test', familyId: null, status: 'open', dueAt: Date.now() + 28 * DAY, completedAt: null, note: null, overdue: false },
 ];
@@ -86,6 +86,18 @@ describe('Privacy', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
     await screen.findByText('Request turned down.');
     expect(calls.find((c) => c.url.endsWith('/r2/refuse'))?.body).toEqual({ reason: 'not the account holder' });
+  });
+
+  it('an open request with no email can still be refused, not carried out', async () => {
+    const user = userEvent.setup();
+    requests.push({ id: 'r3', receivedAt: Date.now(), channel: 'other', requesterEmail: null, familyId: null, status: 'open', dueAt: Date.now() + DAY, completedAt: null, note: null, overdue: false });
+    try {
+      setup();
+      await user.click(await screen.findByRole('button', { name: 'Refuse request from unknown sender' }));
+      expect(screen.queryByRole('button', { name: /Carry out request from unknown/ })).toBeNull();
+    } finally {
+      requests.pop();
+    }
   });
 
   it('logs a request from an email', async () => {

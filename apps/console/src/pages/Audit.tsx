@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -22,7 +22,7 @@ function serverQuery(params: URLSearchParams): URLSearchParams {
     if (k === 'from' || k === 'to') {
       const ms = Date.parse(k === 'from' ? `${v}T00:00:00Z` : `${v}${DAY_END}`);
       if (!Number.isNaN(ms)) q.set(k, String(ms));
-    } else q.set(k, v);
+    } else q.set(k, k === 'actor' ? v.toLowerCase() : v);
   }
   return q;
 }
@@ -30,6 +30,12 @@ function serverQuery(params: URLSearchParams): URLSearchParams {
 export function Audit() {
   const [params, setParams] = useSearchParams();
   const [draft, setDraft] = useState(() => Object.fromEntries(FILTERS.map((k) => [k, params.get(k) ?? ''])) as Record<(typeof FILTERS)[number], string>);
+  // Back and forward change the address, so the form follows it.
+  const urlKey = params.toString();
+  useEffect(() => {
+    setDraft(Object.fromEntries(FILTERS.map((k) => [k, params.get(k) ?? ''])) as Record<(typeof FILTERS)[number], string>);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
   const q = serverQuery(params);
   const query = useInfiniteQuery({
     queryKey: ['audit', q.toString()],
@@ -91,7 +97,7 @@ export function Audit() {
               { header: 'When', cell: (r) => <span title={new Date(r.at).toLocaleString('en-US')}>{relativeTime(r.at)}</span> },
               { header: 'Who', cell: (r) => r.actorEmail },
               { header: 'What they did', cell: (r) => auditAction(r.action) },
-              { header: 'About', cell: (r) => (r.targetType ? `${auditTarget(r.targetType)}${r.targetId ? ` ${r.targetId.slice(0, 8)}` : ''}` : '—') },
+              { header: 'About', cell: (r) => (r.targetType ? `${auditTarget(r.targetType)}${r.targetId ? ` ${/^[0-9A-Za-z-]{16,}$/.test(r.targetId) ? r.targetId.slice(0, 8) : r.targetId}` : ''}` : '—') },
               { header: 'Reason', cell: (r) => r.reason ?? '—' },
             ]}
           />

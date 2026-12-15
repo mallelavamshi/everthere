@@ -47,10 +47,21 @@ async function activeRow(c: { env: { DB: D1Database } }, email: string): Promise
   return row;
 }
 
+/** Refuses leaving owner_staff with no owner row: someone must be able to manage staff. */
+async function requireAnotherOwner(c: { env: { DB: D1Database } }, email: string): Promise<void> {
+  const other = await c.env.DB
+    .prepare("SELECT 1 AS x FROM owner_staff WHERE role = 'owner' AND removed_at IS NULL AND email <> ? LIMIT 1")
+    .bind(email)
+    .first();
+  if (!other) throw apiError('INVALID', 'There must be at least one owner.');
+}
+
 staffRoutes.patch('/owner/staff/:email', async (c) => {
   const email = c.req.param('email').trim().toLowerCase();
   const body = ChangeStaffRoleBody.parse(await readJson(c));
-  await activeRow(c, email);
+  if (email === c.get('staff').email) throw apiError('INVALID', "You can't change your own role. Ask another owner.");
+  const current = await activeRow(c, email);
+  if (current.role === 'owner' && body.role !== 'owner') await requireAnotherOwner(c, email);
   await auditedBatch(
     c.env,
     c.get('staff'),
@@ -65,6 +76,7 @@ staffRoutes.delete('/owner/staff/:email', async (c) => {
   const body = RemoveStaffBody.parse(await readJson(c));
   if (email === c.get('staff').email) throw apiError('INVALID', 'You cannot remove yourself');
   const row = await activeRow(c, email);
+  if (row.role === 'owner') await requireAnotherOwner(c, email);
   const now = Date.now();
   await auditedBatch(
     c.env,

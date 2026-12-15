@@ -53,6 +53,16 @@ describe('Audit', () => {
     expect(u.searchParams.get('cursor')).toBeNull();
   });
 
+  it('lowercases the who filter and shows named targets in full', async () => {
+    const user = userEvent.setup();
+    const { urls } = setup('/audit');
+    expect(await screen.findByText('Platform credit_guard')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Who'), 'Sam@X.test');
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await screen.findByRole('cell', { name: 'Monthly spending cap changed' });
+    expect(urls.some((u) => u.includes('actor=sam%40x.test'))).toBe(true);
+  });
+
   it('applying filters puts them in the address-driven query', async () => {
     const user = userEvent.setup();
     const { urls } = setup('/audit');

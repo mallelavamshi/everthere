@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
@@ -162,6 +163,7 @@ function Calls({ s, ask }: { s: Settings; ask: Ask }) {
     <section className="section">
       <h2>Calls</h2>
       <p>{s.calls_paused ? 'Calls are paused. Families see that calls will be back soon. Calls already in progress carry on.' : 'Calls are running normally.'}</p>
+      <p className="muted">To end calls already in progress, go to <Link to="/calls">Calls &amp; avatars</Link>.</p>
       <div className="actions">
         {s.calls_paused ? (
           <button
@@ -222,7 +224,7 @@ function Calls({ s, ask }: { s: Settings; ask: Ask }) {
             onClick={() =>
               ask({
                 title: 'Turn on maintenance mode',
-                description: `Shows this warning banner and pauses calls together: "${MAINTENANCE_TEXT}"`,
+                description: `Replaces any banner now showing with this warning, and pauses calls, together: "${MAINTENANCE_TEXT}"`,
                 confirmText: 'PAUSE',
                 danger: true,
                 run: async (v) => {
