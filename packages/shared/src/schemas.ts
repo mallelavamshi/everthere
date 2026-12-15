@@ -208,6 +208,16 @@ export const ActingBody = z.object({
   pin: pin4,
 });
 
+/** The 50 US states and DC. */
+export const US_STATES = [
+  'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA',
+  'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX',
+  'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
+] as const;
+
+/** POST /api/invites/director/accept: the token from the emailed link. */
+export const DirectorAcceptBody = z.object({ token: z.string().trim().min(16).max(128) });
+
 /** POST /api/orgs. Strict: the logo is set with PATCH after upload (its key needs the org id). */
 export const OrgBody = z
   .object({
@@ -220,7 +230,7 @@ export const OrgBody = z
       .string()
       .trim()
       .toUpperCase()
-      .regex(/^[A-Z]{2}$/, 'must be a 2-letter US state')
+      .refine((v) => (US_STATES as readonly string[]).includes(v), 'must be a US state code, like TX')
       .optional(),
     phone: z.string().trim().min(1).max(30).optional(),
     website: z.string().trim().max(200).optional(),

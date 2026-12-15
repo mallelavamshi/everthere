@@ -99,7 +99,7 @@ orgRoutes.post('/orgs', forbidNanny, async (c) => {
 
 orgRoutes.get('/orgs/:id', async (c) => {
   const id = c.req.param('id');
-  const role = await requireMemberOf(c.env, c.var.userId, id);
+  const role = await requireMemberOf(c.env, c.var.userId, id, { includeSuspended: true }); // so the app can show why
   return c.json({ ...(await orgView(c.env, await loadOrg(c.env, id))), role });
 });
 

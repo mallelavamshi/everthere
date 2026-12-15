@@ -9,6 +9,7 @@ import { recordOps } from '../../services/ops';
 import {
   approveDaycare,
   directorInvite,
+  expireDirectorInvites,
   directorInviteEmail,
   loadDaycare,
   rejectDaycare,
@@ -186,6 +187,39 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       await recordOps(c.env, { source: 'email', kind: 'send_failed', detail: `director invite: ${e instanceof Error ? e.message : 'error'}` });
     }
     return c.json({ id, emailSent }, emailSent ? 201 : 200);
+  });
+
+  // Sends the director a fresh invite (to a new address if given); links sent before stop working.
+  r.post('/owner/daycares/:id/director-invite', ownerOnly, async (c) => {
+    const body = ReasonBody.extend({ directorEmail: Email.optional() }).parse(await readJson(c));
+    const org = await c.env.DB
+      .prepare('SELECT id, name, director_name, director_email FROM org WHERE id = ?')
+      .bind(c.req.param('id'))
+      .first<{ id: string; name: string; director_name: string | null; director_email: string | null }>();
+    if (!org) throw apiError('NOT_FOUND', 'Not found');
+    const to = body.directorEmail ?? org.director_email;
+    if (!to) throw apiError('INVALID', 'Enter the director\'s email address.');
+    const now = Date.now();
+    const invite = await directorInvite(c.env, org.id, to, now);
+    await auditedBatch(
+      c.env,
+      c.get('staff'),
+      { action: 'daycare.director_invite', targetType: 'org', targetId: org.id, reason: body.reason, details: {} },
+      [
+        expireDirectorInvites(c.env, org.id, now),
+        invite.stmt,
+        c.env.DB.prepare('UPDATE org SET director_email = ? WHERE id = ?').bind(to, org.id),
+      ],
+      now,
+    );
+    let emailSent = true;
+    try {
+      await email(c.env).send(directorInviteEmail(c.env, { to, directorName: org.director_name?.trim() || 'there', orgName: org.name, token: invite.token }));
+    } catch (e) {
+      emailSent = false;
+      await recordOps(c.env, { source: 'email', kind: 'send_failed', detail: `director invite: ${e instanceof Error ? e.message : 'error'}` });
+    }
+    return c.json({ emailSent });
   });
 
   r.post('/owner/daycares/:id/approve', ownerOnly, async (c) => {

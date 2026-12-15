@@ -7,7 +7,6 @@ import { meRoutes } from './routes/me';
 import { accountRoutes } from './routes/account';
 import type { AuthUserDeleter } from './services/erase';
 import { directorInviteRoutes, inviteRoutes } from './routes/invites';
-import { suspendedOrgGate } from './services/daycares';
 import type { VerifiedEmailFetcher } from './auth/clerkAdmin';
 import type { EmailSender } from './services/email';
 import { familyRoutes } from './routes/families';
@@ -102,8 +101,6 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.use('/api/*', (c, next) => (isPublicPath(c.req.path) ? next() : auth(c, next)));
   // Shared-tablet acting (X-Acting-Token): after auth; sets c.var.actingUserId only for a fully valid token.
   app.use('/api/*', actingMiddleware);
-  // A suspended daycare's staff lose its org routes (GET /api/orgs/:id stays open to show the status).
-  app.use('/api/*', suspendedOrgGate);
   app.route('/api', meRoutes);
   app.route('/api', accountRoutes({ napsterDeleteSession: opts.napsterDeleteSession, napster: opts.napster, deleteAuthUser: opts.deleteAuthUser, clerkAdmin: opts.clerkAdmin }));
   app.route('/api', inviteRoutes);

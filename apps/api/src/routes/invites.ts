@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
-import { InviteCodeBody, InviteCreateBody, InviteRedeemBody } from '@everthere/shared';
-import { z } from 'zod';
+import { DirectorAcceptBody, InviteCodeBody, InviteCreateBody, InviteRedeemBody } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { clerkVerifiedEmail, type VerifiedEmailFetcher } from '../auth/clerkAdmin';
 import { acceptDirectorInvite } from '../services/daycares';
@@ -59,8 +58,6 @@ async function limitInviteTries(env: Env, userId: string): Promise<void> {
     throw apiError('RATE_LIMITED', 'Too many tries. Please wait a minute and try again.');
   }
 }
-
-const DirectorAcceptBody = z.object({ token: z.string().trim().min(16).max(128) });
 
 /**
  * A daycare director accepts the invite we emailed: their verified email must be the invited one, then they become an

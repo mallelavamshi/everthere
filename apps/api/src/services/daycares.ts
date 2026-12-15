@@ -1,5 +1,4 @@
-import type { MiddlewareHandler } from 'hono';
-import type { AppEnv, Env } from '../env';
+import type { Env } from '../env';
 import { apiError } from '../http';
 import { sha256Hex } from '../lib/crypto';
 import { newId } from '../lib/ids';
@@ -19,36 +18,16 @@ async function orgStatus(env: E, orgId: string): Promise<OrgStatus | null> {
 
 /** Inviting families needs an approved daycare (rooms and staff can be set up while waiting). */
 export async function requireApproved(env: E, orgId: string): Promise<void> {
-  if ((await orgStatus(env, orgId)) !== 'approved') {
-    throw apiError('DAYCARE_NOT_APPROVED', "This daycare is waiting for approval. You can invite families once it's approved.");
-  }
+  const status = await orgStatus(env, orgId);
+  if (status === 'approved') return;
+  const message =
+    status === 'rejected'
+      ? "This daycare wasn't approved."
+      : status === 'suspended'
+        ? 'This daycare is paused right now.'
+        : "This daycare is waiting for approval. You can invite families once it's approved.";
+  throw apiError('DAYCARE_NOT_APPROVED', message);
 }
-
-/**
- * A suspended daycare's staff lose its org and classroom routes (GET /orgs/:id stays open so the app can say why).
- * Runs after auth on /api/*; an unknown org or classroom falls through to the route's own NOT_FOUND / FORBIDDEN.
- */
-export const suspendedOrgGate: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const path = c.req.path;
-  let suspended = false;
-  try {
-    const org = /^\/api\/orgs\/([^/]+)(\/.*)?$/.exec(path);
-    const room = /^\/api\/classrooms\/([^/]+)/.exec(path);
-    if (org && !(c.req.method === 'GET' && !org[2])) {
-      suspended = (await orgStatus(c.env, decodeURIComponent(org[1]!))) === 'suspended';
-    } else if (room) {
-      const row = await c.env.DB
-        .prepare('SELECT o.status FROM classroom cl JOIN org o ON o.id = cl.org_id WHERE cl.id = ?')
-        .bind(decodeURIComponent(room[1]!))
-        .first<{ status: OrgStatus }>();
-      suspended = row?.status === 'suspended';
-    }
-  } catch (e) {
-    if (!(e instanceof URIError)) throw e;
-  }
-  if (suspended) throw apiError('FORBIDDEN', 'This daycare is paused. Please contact support.');
-  await next();
-};
 
 // ---- owner state changes -------------------------------------------------------------------------------------
 
@@ -117,9 +96,16 @@ export async function approveDaycare(env: Env, orgId: string, actor: Staff, reas
   } catch (e) {
     await recordOps(env, { source: 'fcm', kind: 'send_failed', detail: `daycare approved: ${e instanceof Error ? e.name : 'error'}` });
   }
-  if (org.director_email) {
+  // The director's address when we have one (owner-created daycares); self-signups don't, so the admins' accounts get it.
+  let recipients: string[] = [];
+  try {
+    recipients = org.director_email ? [org.director_email] : await adminEmails(env, orgId);
+  } catch (e) {
+    await recordOps(env, { source: 'email', kind: 'send_failed', detail: `daycare approved: ${e instanceof Error ? e.name : 'error'}` });
+  }
+  for (const to of recipients) {
     try {
-      await deps.email.send(approvedEmail(env, org));
+      await deps.email.send(approvedEmail(env, org, to));
     } catch (e) {
       await recordOps(env, { source: 'email', kind: 'send_failed', detail: `daycare approved: ${e instanceof Error ? e.message : 'error'}` });
     }
@@ -131,13 +117,21 @@ export async function approveDaycare(env: Env, orgId: string, actor: Staff, reas
   }
 }
 
-function approvedEmail(env: Pick<Env, 'SUPPORT_EMAIL'>, org: OrgRow): EmailMessage {
+async function adminEmails(env: E, orgId: string): Promise<string[]> {
+  const { results } = await env.DB
+    .prepare(`SELECT DISTINCT LOWER(TRIM(u.email)) AS email FROM org_member om JOIN user u ON u.id = om.user_id WHERE om.org_id = ? AND om.role = 'admin' AND u.email LIKE '%@%' AND u.email NOT LIKE '%@unknown.invalid' ORDER BY 1`)
+    .bind(orgId)
+    .all<{ email: string }>();
+  return results.map((r) => r.email);
+}
+
+function approvedEmail(env: Pick<Env, 'SUPPORT_EMAIL'>, org: OrgRow, to: string): EmailMessage {
   const hello = org.director_name?.trim() ? `Hello ${org.director_name.trim()},` : 'Hello,';
   const help = env.SUPPORT_EMAIL ? `\n\nQuestions? Write to ${env.SUPPORT_EMAIL}.` : '';
   const text = `${hello}\n\nGood news: ${org.name} is approved on EverThere. Open the app to invite your families.${help}`;
   const htmlHelp = env.SUPPORT_EMAIL ? `<p>Questions? Write to ${escapeHtml(env.SUPPORT_EMAIL)}.</p>` : '';
   return {
-    to: org.director_email!,
+    to,
     subject: `${org.name} is approved on EverThere`,
     text,
     html: `<p>${escapeHtml(hello)}</p><p>Good news: ${escapeHtml(org.name)} is approved on EverThere. Open the app to invite your families.</p>${htmlHelp}`,
@@ -169,6 +163,12 @@ export async function unsuspendDaycare(env: E, orgId: string, actor: Staff, reas
 export const DIRECTOR_INVITE_TTL_MS = 30 * 86_400_000;
 
 const randomToken = (): string => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** Expires every unused director invite of the org (so an old link stops working). */
+export const expireDirectorInvites = (env: E, orgId: string, now: number): D1PreparedStatement =>
+  env.DB
+    .prepare(`UPDATE invite_code SET expires_at = ? WHERE type = 'director' AND used_at IS NULL AND expires_at > ? AND json_extract(payload, '$.orgId') = ?`)
+    .bind(now, now, orgId);
 
 /** The invite row for a daycare's director. Only the token's hash is stored (in `code`); the token goes in the email. */
 export async function directorInvite(env: E, orgId: string, emailLc: string, now: number): Promise<{ token: string; stmt: D1PreparedStatement }> {

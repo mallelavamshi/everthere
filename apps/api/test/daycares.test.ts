@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { createOwnerApp } from '../src/owner/app';
+import { canReadTranscript, canSeeSummary, canViewChild } from '../src/auth/access';
 import { resolveActing, signActingToken } from '../src/auth/acting';
 import { clerkVerifiedEmail } from '../src/auth/clerkAdmin';
 import { resendSender, type EmailMessage, type EmailSender } from '../src/services/email';
@@ -117,6 +118,17 @@ describe('owner approval', () => {
     expect(await q('SELECT action, target_id, details_json, actor_email FROM audit_log WHERE target_id = ?', orgId)).toEqual([
       { action: 'daycare.approve', target_id: orgId, details_json: '{}', actor_email: BOSS },
     ]);
+  });
+
+  it("a self-signup (no director email) is approved with an email to the admin's account", async () => {
+    await users('ap7');
+    const reg = await json(await asParent('POST', '/api/orgs', 'ap7', REG));
+    expect(await q('SELECT director_email FROM org WHERE id = ?', reg.id)).toEqual([{ director_email: null }]);
+    sent.length = 0;
+    expect((await owner('POST', `/owner/daycares/${reg.id}/approve`, BOSS, { reason: 'Licence checked' })).status).toBe(200);
+    expect(sent.map((m) => m.to)).toEqual(['ap7@x']);
+    expect(sent[0]!.subject).toBe('Little Oaks is approved on EverThere');
+    expect(sent[0]!.text.startsWith('Hello Dee Director,')).toBe(true);
   });
 
   it('approve calls deps.demo, and a failing demo hook never undoes the approval', async () => {
@@ -398,5 +410,82 @@ describe('verified email from Clerk', () => {
   });
   it('throws on a failed lookup', async () => {
     await expect(clerkVerifiedEmail(env, fetchOf({ errors: [{ code: 'x' }] }, 500))('u1')).rejects.toThrow(/Clerk get user failed \(500/);
+  });
+});
+
+describe('suspension is enforced at the source', () => {
+  it('a suspended daycare\'s staff cannot read a child, a transcript or a summary, or ack a flag; unsuspend restores it', async () => {
+    const orgId = await seedOrg('src1', { status: 'approved', name: 'Source Kids' });
+    await seedRows(env, {
+      user: [{ id: 'src1_par', name: 'P', email: 'src1_par@x', created_at: NOW }],
+      family: [{ id: 'src1_fam', created_at: NOW }],
+      family_member: [{ family_id: 'src1_fam', user_id: 'src1_par' }],
+      child: [{ id: 'src1_c', family_id: 'src1_fam', name: 'Kid', timezone: 'UTC' }],
+      connection: [{ id: 'src1_cn', child_id: 'src1_c', kind: 'daycare', org_id: orgId, transcript_access: 1 }],
+      classroom: [{ id: 'src1_cl', org_id: orgId, name: 'R', emoji: null }],
+      classroom_child: [{ classroom_id: 'src1_cl', child_id: 'src1_c' }],
+      classroom_staff: [{ classroom_id: 'src1_cl', user_id: 'src1_tch' }],
+      avatar: [{ id: 'src1_av', user_id: 'src1_par', status: 'approved' }],
+      comfort_session: [{ id: 'src1_s', child_id: 'src1_c', avatar_id: 'src1_av', caregiver_user_id: 'src1_tch', org_id: orgId, started_at: NOW, ended_at: NOW, status: 'ended' }],
+      session_flag: [{ id: 'src1_f', session_id: 'src1_s', source: 'napster', category: 'distress', severity: 'high', created_at: NOW }],
+    });
+    const reads = async () => [
+      await canViewChild(env, 'src1_tch', 'src1_c'),
+      await canViewChild(env, 'src1_adm', 'src1_c'),
+      await canReadTranscript(env, 'src1_tch', 'src1_s'),
+      await canSeeSummary(env, 'src1_tch', 'src1_s'),
+    ];
+    expect(await reads()).toEqual([true, true, true, true]);
+
+    await owner('POST', `/owner/daycares/${orgId}/suspend`, BOSS, { reason: 'Complaint filed', confirm: 'Source Kids' });
+    expect(await reads()).toEqual([false, false, false, false]);
+    const ack = await asParent('POST', '/api/flags/src1_f/ack', 'src1_adm');
+    expect(ack.status).toBe(403);
+    expect(await q('SELECT acknowledged_by FROM session_flag WHERE id = ?', 'src1_f')).toEqual([{ acknowledged_by: null }]);
+
+    await owner('POST', `/owner/daycares/${orgId}/unsuspend`, BOSS, { reason: 'Resolved' });
+    expect(await reads()).toEqual([true, true, true, true]);
+    expect((await asParent('POST', '/api/flags/src1_f/ack', 'src1_adm')).status).toBe(200);
+  });
+});
+
+describe('gating copy and state codes', () => {
+  it('requireApproved words each state differently', async () => {
+    const msg = async (status: string, p: string) => {
+      const orgId = await seedOrg(p, { status });
+      await seedRows(env, { classroom: [{ id: `${p}_cl`, org_id: orgId, name: 'R', emoji: null }] });
+      const res = await asParent('POST', `/api/orgs/${orgId}/enrollments`, `${p}_adm`, { childName: 'Kit', classroomId: `${p}_cl` });
+      return { status: res.status, message: (await json(res)).error?.message };
+    };
+    expect((await msg('pending', 'gc1')).message).toMatch(/waiting for approval/);
+    expect(await msg('rejected', 'gc2')).toEqual({ status: 403, message: "This daycare wasn't approved." });
+  });
+
+  it('state must be a real US state code', async () => {
+    await users('st1');
+    expect(await code(await asParent('POST', '/api/orgs', 'st1', { ...REG, state: 'ZZ' }))).toBe('INVALID');
+    expect((await asParent('POST', '/api/orgs', 'st1', { ...REG, state: 'dc' })).status).toBe(201);
+  });
+});
+
+describe('director invite resend', () => {
+  it('expires old links, issues a fresh one, audits and emails', async () => {
+    sent.length = 0;
+    const { id } = await json(await owner('POST', '/owner/daycares', BOSS, { ...REG, state: 'TX', directorEmail: 'dee@school.test', reason: 'Signed on the phone' }));
+    const oldToken = /\/i\/d\/([0-9a-f]{64})/.exec(sent[0]!.text)![1]!;
+    sent.length = 0;
+    expect((await owner('POST', `/owner/daycares/${id}/director-invite`, SAM, { reason: 'They lost it' })).status).toBe(403);
+    const res = await owner('POST', `/owner/daycares/${id}/director-invite`, BOSS, { reason: 'They lost it', directorEmail: 'new@school.test' });
+    expect(await json(res)).toEqual({ emailSent: true });
+    const newToken = /\/i\/d\/([0-9a-f]{64})/.exec(sent[0]!.text)![1]!;
+    expect(sent[0]!.to).toBe('new@school.test');
+    expect(newToken).not.toBe(oldToken);
+    await users('rs1');
+    const accept = (t: string, email: string) => asParent('POST', '/api/invites/director/accept', 'rs1', { token: t }, prod, { fetchVerifiedEmail: async () => email });
+    expect(await code(await accept(oldToken, 'dee@school.test'))).toBe('INVITE_INVALID');
+    expect(await code(await accept(newToken, 'dee@school.test'))).toBe('INVITE_WRONG_EMAIL');
+    expect((await accept(newToken, 'new@school.test')).status).toBe(200);
+    expect(await q('SELECT action, details_json FROM audit_log WHERE target_id = ? AND action = ?', id, 'daycare.director_invite')).toEqual([{ action: 'daycare.director_invite', details_json: '{}' }]);
+    expect(await code(await owner('POST', '/owner/daycares/nope/director-invite', BOSS, { reason: 'They lost it' }))).toBe('NOT_FOUND');
   });
 });
