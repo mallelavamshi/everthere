@@ -1,3 +1,4 @@
+import { api } from '../../lib/api';
 import { Purchases, PRODUCT_CATEGORY, type Period, type PurchasesPackage, type PurchasesStoreProduct } from '@revenuecat/purchases-capacitor';
 
 /**
@@ -69,10 +70,24 @@ function freeTrialDays(p: PurchasesPackage): number | null {
   return free ? periodDays(free.billingPeriod) : null;
 }
 
-export async function offerings(): Promise<Offerings> {
+export type OfferingId = 'default' | 'daycare';
+
+/** Told the server once per app launch that the store has no `daycare` offering (it shows on the health page). */
+let reportedMissing = false;
+
+/**
+ * The plans to show. `daycare` (families who joined through a daycare invite: no free trial) is looked up by id;
+ * if the store doesn't have it, the server is told once and the default plans show instead.
+ */
+export async function offerings(offering: OfferingId = 'default'): Promise<Offerings> {
   try {
     const all = await Purchases.getOfferings();
-    const list = all.current?.availablePackages ?? [];
+    const asked = offering === 'daycare' ? all.all?.daycare : undefined;
+    if (offering === 'daycare' && !asked && !reportedMissing) {
+      reportedMissing = true;
+      void api('/billing/offering-missing', { method: 'POST' }).catch(() => {});
+    }
+    const list = (asked ?? all.current)?.availablePackages ?? [];
     const out: Offerings = {};
     for (const p of list) {
       const kind: PlanKind | null = p.packageType === 'MONTHLY' ? 'monthly' : p.packageType === 'ANNUAL' ? 'yearly' : null;

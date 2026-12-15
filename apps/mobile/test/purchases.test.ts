@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Final review I6: Google Play only returns the offers this account may still use, so a free phase on the package's
 // default option means the family can still get the free trial. No free phase: no trial copy.
@@ -6,6 +6,7 @@ const rc = vi.hoisted(() => ({ getOfferings: vi.fn() }));
 vi.mock('@revenuecat/purchases-capacitor', () => ({ Purchases: rc, PRODUCT_CATEGORY: { NON_SUBSCRIPTION: 'NON_SUBSCRIPTION' } }));
 
 import { offerings } from '../src/features/billing/purchases';
+import { setTokenGetter } from '../src/lib/api';
 
 const pkg = (id: string, packageType: string, priceString: string, freePhase: unknown) => ({
   identifier: id,
@@ -30,5 +31,38 @@ describe('offerings and the free trial', () => {
     const o = await offerings();
     expect(o.monthly).toEqual({ id: 'm', kind: 'monthly', price: '$39.00', freeTrialDays: null });
     expect(o.yearly?.freeTrialDays).toBeNull();
+  });
+});
+
+describe('the daycare offering', () => {
+  const calls = () => (fetch as ReturnType<typeof vi.fn>).mock.calls.map((c) => `${(c[1] as RequestInit | undefined)?.method ?? 'GET'} ${String(c[0])}`);
+  beforeEach(() => {
+    setTokenGetter(async () => 't');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows the packages of all.daycare, without the free trial, and reports nothing', async () => {
+    rc.getOfferings.mockResolvedValue({
+      current: { availablePackages: [pkg('m', 'MONTHLY', '$39.00', week)] },
+      all: { daycare: { availablePackages: [pkg('dm', 'MONTHLY', '$39.00', null)] } },
+    });
+    const o = await offerings('daycare');
+    expect(o.monthly).toEqual({ id: 'dm', kind: 'monthly', price: '$39.00', freeTrialDays: null });
+    expect(calls()).toHaveLength(0);
+  });
+
+  it('falls back to current and tells the server, once, when daycare is missing', async () => {
+    rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$39.00', week)] }, all: {} });
+    expect((await offerings('daycare')).monthly?.id).toBe('m');
+    await offerings('daycare');
+    await vi.waitFor(() => expect(calls().length).toBeGreaterThan(0));
+    expect(calls().filter((c) => c.endsWith('/billing/offering-missing'))).toEqual(['POST /api/billing/offering-missing']);
+  });
+
+  it('the default offering never reports anything', async () => {
+    rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$39.00', week)] }, all: {} });
+    await offerings();
+    expect(calls()).toHaveLength(0);
   });
 });

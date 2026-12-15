@@ -5,15 +5,13 @@ import type { ClassroomView, FamilyInviteView } from '@everthere/shared';
 import { api, ApiError, friendlyMessage } from '../../lib/api';
 import { haptics } from '../../lib/native';
 import { qk } from '../../lib/queries';
+import { technical } from '../../lib/technical';
 import { Button, Field, Sheet } from '../../ui';
 import { Emblem } from './Emblem';
 
 /** What we send: trimmed and lowercased, like the server does. */
 export const cleanEmail = (s: string) => s.trim().toLowerCase();
 export const looksLikeEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail(s)) && cleanEmail(s).length <= 254;
-
-/** Server text that is for developers: a `field:` prefix, a camelCase name, or a body-parsing complaint. */
-const technical = (m: string) => /^\s*[\w.]+\s*:/.test(m) || /[a-z][A-Z]/.test(m) || /json|zod|undefined|null|\{|\}/i.test(m);
 
 /**
  * What the daycare reads when something goes wrong. The server's own wording (daily cap, resend limit, "can't be sent

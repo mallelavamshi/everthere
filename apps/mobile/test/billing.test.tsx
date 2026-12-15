@@ -36,9 +36,11 @@ const usage = (o: Partial<UsageView> = {}): UsageView => ({
   status: 'active', includedSeconds: 12000, packSeconds: 0, usedSeconds: 3125, windowStart: 0, windowEnd: Date.UTC(2027, 0, 20, 12), renewsAt: Date.UTC(2027, 0, 20, 12), ...o,
 });
 
+let offeringReply: unknown = { offering: 'default' };
 function stub(u: UsageView = usage()) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (String(url).endsWith('/children')) return json({ children: [leo] });
+    if (String(url).endsWith('/billing/offering')) return offeringReply instanceof Response ? offeringReply : json(offeringReply);
     if (String(url).includes('/usage')) return json(u);
     return json({});
   }));
@@ -51,6 +53,7 @@ const mount = (ui: React.ReactElement) =>
   );
 
 beforeEach(() => {
+  offeringReply = { offering: 'default' };
   setTokenGetter(async () => 't');
   Object.values(p).forEach((f) => typeof f === 'function' && 'mockClear' in f && (f as ReturnType<typeof vi.fn>).mockClear());
 });
@@ -60,6 +63,26 @@ afterEach(() => {
 });
 
 describe('Paywall', () => {
+  it('paywall uses the daycare offering when the API says daycare', async () => {
+    offeringReply = { offering: 'daycare' };
+    stub();
+    mount(<Paywall />);
+    await screen.findByRole('button', { name: /Start|Subscribe/ });
+    expect(p.offerings).toHaveBeenCalledWith('daycare');
+  });
+
+  it('asks for the default offering otherwise, and when the offering request fails', async () => {
+    stub();
+    mount(<Paywall />);
+    await screen.findByRole('button', { name: /Start|Subscribe/ });
+    expect(p.offerings).toHaveBeenLastCalledWith('default');
+    p.offerings.mockClear();
+    offeringReply = json({ error: { code: 'INTERNAL', message: 'x' } }, 500);
+    stub();
+    mount(<Paywall />);
+    await waitFor(() => expect(p.offerings).toHaveBeenCalledWith('default'));
+  });
+
   it('shows both prices, the trial button, the auto-renew text and Terms/Privacy links', async () => {
     stub();
     mount(<Paywall />);

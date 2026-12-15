@@ -16,6 +16,7 @@ import { AdminRoutes } from '../features/admin/AdminRoutes';
 import { CaregiverRoutes } from '../features/caregiver/CaregiverRoutes';
 import { SharedTabletPrompt } from '../features/caregiver/SharedTabletPrompt';
 import { ParentRoutes } from '../features/parent/ParentRoutes';
+import { InviteBridge } from '../features/invite/InvitePrompt';
 import { LiveRoute } from '../live/LiveRoute';
 import { AlertsBridge } from './AlertsBridge';
 import { SessionProvider, useSession } from './SessionContext';
@@ -95,6 +96,7 @@ function SignedIn() {
   return (
     <SessionProvider me={me.data}>
       <AlertsBridge />
+      <InviteBridge />
       <SignedInRoutes />
       <SharedTabletPrompt />
     </SessionProvider>

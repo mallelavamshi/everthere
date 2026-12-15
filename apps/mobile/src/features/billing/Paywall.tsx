@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
 import { Button, Screen, Skeleton, toast } from '../../ui';
 import { PLANS_UNAVAILABLE, refreshUsageSoon, useFamilyId } from './billingApi';
 import { PRIVACY_URL, TERMS_URL } from './links';
@@ -26,7 +27,12 @@ export function Paywall() {
     void (async () => {
       try {
         await purchases.configure(familyId);
-        const o = await purchases.offerings();
+        // Which plans: families who joined through a daycare invite get the one without a free trial. If we can't ask, the default.
+        const which = await api<{ offering?: string }>('/billing/offering').then(
+          (r) => (r?.offering === 'daycare' ? ('daycare' as const) : ('default' as const)),
+          () => 'default' as const,
+        );
+        const o = await purchases.offerings(which);
         if (!live) return;
         if (!o.monthly && !o.yearly) setUnavailable(true);
         else {

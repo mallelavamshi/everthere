@@ -67,6 +67,8 @@ export const qk = {
   orgStaff: (orgId: string) => [u(), 'orgStaff', orgId] as const,
   enrollments: (orgId: string) => [u(), 'enrollments', orgId] as const,
   familyInvites: (orgId: string) => [u(), 'familyInvites', orgId] as const,
+  /** The signed-in parent's own open invites (the safety-net prompt). */
+  invitesForMe: () => [u(), 'invitesForMe'] as const,
 };
 
 const get = <T>(path: string, signal?: AbortSignal) => api<T>(path, { signal });
