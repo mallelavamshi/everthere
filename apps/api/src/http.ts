@@ -24,6 +24,15 @@ export const ERROR_STATUS = {
   OUT_OF_MINUTES: 402,
   /** The 3 free test calls for this build of the avatar are used: the parent can approve it now. */
   TEST_CALLS_USED: 409,
+  CONFIRM_REQUIRED: 400,
+  ACCOUNT_SUSPENDED: 403,
+  CALLS_PAUSED: 503,
+  FAMILY_CALLS_PAUSED: 403,
+  AVATAR_DISABLED: 409,
+  FAMILY_DAILY_CAP: 409,
+  DAYCARE_NOT_APPROVED: 403,
+  DEMO_MINUTES_USED: 402,
+  INVITE_WRONG_EMAIL: 403,
   INTERNAL: 502, // deliberate upstream (Napster) failure; unhandled errors use 500 in onError
 } as const;
 
