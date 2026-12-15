@@ -513,8 +513,10 @@ The banner (6.6) is the in-app announcement for this release. Push broadcasts ar
   - **After it's paid:** a negative line goes on the daycare's next statement.
 - **When the rules are checked:** the daily cron re-evaluates open referrals, and a RevenueCat event or a call finishing
   re-evaluates that one family.
+- **Ledger:** `daycare_ledger` (id, org_id, family_id, kind `commission|clawback`, amount_cents, created_at,
+  statement_id). It's append-only: a clawback is a negative line, never a deletion.
 - **Monthly statements:** `daycare_statement` (id, org_id, period_month, total_cents, status `open|paid`, paid_at,
-  paid_reference, paid_by).
+  paid_reference, paid_by). A statement takes every ledger line not yet on a statement.
   - The console lists payable lines and clawbacks per daycare per month.
   - The owner pays outside the app and marks the statement paid with a reference such as "PayPal 2026-01-05". Typed
     confirmation.
@@ -527,8 +529,12 @@ The banner (6.6) is the in-app announcement for this release. Push broadcasts ar
   child", and a ready avatar. The demo child is connected to the daycare and its first classroom.
   - The demo parent can't sign in; it's an internal user with no Clerk account **(call)**.
   - **New columns:** `family.kind = 'standard' | 'daycare_demo'` and `family.org_id`.
-- **Demo avatars are shared (call, from the conversation).** The owner builds a small library of stock-photo demo avatars
-  once, from the console. A "Demo avatars" page uses the existing stock-photo avatar build.
+- **Demo avatars are shared (call, from the conversation).** The owner makes a few stock-photo avatars once, in the
+  parents' app with their own test account, then marks each one "Use as a demo avatar" from the console's avatar list.
+  - **Storage:** `demo_avatar` (id, source_avatar_id, napster_agent_id, napster_companion_id, photo_key, parent_title,
+    added_at, removed_at).
+  - **Protection:** an avatar in the library can't be retired, and erasing its source account skips deleting its Napster
+    agent and companion.
   - Each daycare's demo parent gets an avatar row pointing at one library agent.
   - Erasing a demo family never deletes a shared Napster agent.
   - If the library is empty when a daycare is approved, the demo is created without an avatar and the console flags it.
