@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, NETWORK_MESSAGE } from '../api';
 
 export type ConfirmDialogProps = {
@@ -18,6 +18,8 @@ export function ConfirmDialog({ open, title, description, confirmText, danger, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -25,6 +27,7 @@ export function ConfirmDialog({ open, title, description, confirmText, danger, o
       setTyped('');
       setError(null);
       setBusy(false);
+      reasonRef.current?.focus();
     }
   }, [open]);
 
@@ -40,18 +43,39 @@ export function ConfirmDialog({ open, title, description, confirmText, danger, o
       await onConfirm(confirmText === undefined ? { reason: reason.trim() } : { reason: reason.trim(), confirm: typed.trim() });
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : NETWORK_MESSAGE);
+      setError(
+        e instanceof ApiError ? e.message : e instanceof TypeError ? NETWORK_MESSAGE : 'Something went wrong. Try again.',
+      );
       setBusy(false);
     }
   };
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      if (!busy) onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = dialogRef.current?.querySelectorAll<HTMLElement>('textarea, input, button:not(:disabled)');
+    if (!items || items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
-    <div className="overlay">
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}>
+    <div className="overlay" onKeyDown={onKeyDown}>
+      <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}>
         <h2 id={`${id}-t`}>{title}</h2>
         <p>{description}</p>
         <label htmlFor={`${id}-r`}>Why are you doing this?</label>
-        <textarea id={`${id}-r`} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <textarea ref={reasonRef} id={`${id}-r`} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
         {confirmText !== undefined ? (
           <>
             <label htmlFor={`${id}-c`}>Type {confirmText} to confirm</label>

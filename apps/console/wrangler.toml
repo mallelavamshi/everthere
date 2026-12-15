@@ -1,4 +1,7 @@
 name = "everthere-console"
+# The console must only be reachable on the Access-protected custom hostname.
+workers_dev = false
+preview_urls = false
 main = "src/worker.ts"
 compatibility_date = "2026-08-01"
 
@@ -6,6 +9,8 @@ compatibility_date = "2026-08-01"
 directory = "dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# Run the Worker first: it adds the security headers, and still serves the files through ASSETS.fetch.
+run_worker_first = true
 
 [[services]]
 binding = "OWNER_API"
@@ -14,11 +19,16 @@ entrypoint = "OwnerApi"
 
 [env.production]
 name = "everthere-console-prod"
+# The console must only be reachable on the Access-protected custom hostname.
+workers_dev = false
+preview_urls = false
 
 [env.production.assets]
 directory = "dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# Run the Worker first: it adds the security headers, and still serves the files through ASSETS.fetch.
+run_worker_first = true
 
 [[env.production.services]]
 binding = "OWNER_API"

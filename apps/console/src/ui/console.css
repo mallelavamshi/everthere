@@ -23,8 +23,8 @@ h2 { font-size: 17px; margin: 0 0 8px; }
 .table th, .table td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .table th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .chart { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.chart polyline, .chart circle { stroke: var(--accent); fill: none; }
-.chart circle, .chart rect { fill: var(--accent); }
+.chart polyline, .chart .dot { stroke: var(--accent); fill: none; }
+.chart rect { fill: var(--accent); }
 button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }

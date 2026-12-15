@@ -21,11 +21,16 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     res = await fetch(path.startsWith('/owner-api') ? path : `/owner-api${path}`, {
       method: init.method ?? 'GET',
       credentials: 'same-origin',
+      redirect: 'manual',
       headers: init.body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
     throw new ApiError('NETWORK', NETWORK_MESSAGE, 0);
+  }
+  // A redirect (e.g. to the Access sign-in page after the session ends) comes back opaque with status 0.
+  if (res.type === 'opaqueredirect' || res.status === 0) {
+    throw new ApiError('SESSION_ENDED', 'Your session has ended. Reload the page to sign in again.', 0);
   }
   if (!res.ok) {
     let code = 'ERROR';

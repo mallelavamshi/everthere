@@ -52,4 +52,36 @@ describe('console worker', () => {
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(res.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
   });
+
+  it('forwards a bare /owner-api to /owner', async () => {
+    const { env, seen } = makeEnv();
+    await worker.fetch(new Request('https://console.test/owner-api'), env);
+    expect(new URL(seen.api[0]!.url).pathname).toBe('/owner');
+  });
+
+  it('sends /owner-apix to assets, not the API', async () => {
+    const { env, seen } = makeEnv();
+    await worker.fetch(new Request('https://console.test/owner-apix'), env);
+    expect(seen.api).toHaveLength(0);
+    expect(seen.assets).toHaveLength(1);
+  });
+
+  it('returns a 502 JSON error when the binding fails', async () => {
+    const { env } = makeEnv();
+    (env as unknown as { OWNER_API: { fetch: () => never } }).OWNER_API = { fetch: () => { throw new Error('down'); } };
+    const res = await worker.fetch(new Request('https://console.test/owner-api/me'), env);
+    expect(res.status).toBe(502);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(await res.json()).toEqual({ error: { code: 'UPSTREAM', message: "The console couldn't reach the service. Try again in a minute." } });
+  });
+
+  it('marks the 405 no-store and sets base-uri and form-action in the CSP', async () => {
+    const { env } = makeEnv();
+    const res = await worker.fetch(new Request('https://console.test/owner-api/me', { method: 'OPTIONS' }), env);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const page = await worker.fetch(new Request('https://console.test/'), env);
+    const csp = page.headers.get('Content-Security-Policy')!;
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("form-action 'self'");
+  });
 });
