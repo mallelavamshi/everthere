@@ -5,7 +5,7 @@ import { apiError, readJson } from '../../http';
 import { newId } from '../../lib/ids';
 import { effectiveStatus, loadSubscription, usageView } from '../../services/billing';
 import { compStmt, goodwillUsedRecently, GOODWILL_WINDOW_MS, grantMinutesStmts, revokeGrantStmt } from '../../services/grants';
-import { auditedBatch } from '../audit';
+import { auditedBatch, auditStmtIf } from '../audit';
 import { requireConfirm } from '../confirm';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
@@ -28,15 +28,23 @@ export function eventLabel(type: string | null, cancelReason: string | null, per
       return 'Payment problem';
     case 'EXPIRATION':
       return 'Plan ended';
+    case 'PRODUCT_CHANGE':
+      return 'Plan changed';
+    case 'UNCANCELLATION':
+      return 'Turned back on';
+    case 'SUBSCRIPTION_PAUSED':
+      return 'Paused';
+    case 'TRANSFER':
+      return 'Moved to another account';
     case 'NON_RENEWING_PURCHASE':
       return 'Minute pack bought';
     default:
-      return type ?? 'Unreadable event';
+      return type ? 'Other plan change' : 'Unreadable event';
   }
 }
 
-type EventRow = { event_id: string; family_id: string | null; type: string | null; cancel_reason: string | null; period_type: string | null; price_usd: number | null; outcome: string | null; at: number };
-const EVENT_COLUMNS = `event_id, family_id, type, cancel_reason, period_type, price_usd, outcome, COALESCE(event_at, received_at) AS at`;
+type EventRow = { event_id: string; family_id: string | null; type: string | null; cancel_reason: string | null; period_type: string | null; price_usd: number | null; outcome: string | null; store_order_id: string | null; at: number };
+const EVENT_COLUMNS = `event_id, family_id, type, cancel_reason, period_type, price_usd, outcome, store_order_id, COALESCE(event_at, received_at) AS at`;
 
 async function requireFamily(env: Pick<Env, 'DB'>, id: string): Promise<void> {
   if (!(await env.DB.prepare('SELECT 1 FROM family WHERE id = ?').bind(id).first())) throw notFound();
@@ -79,7 +87,7 @@ async function familyBilling(env: Pick<Env, 'DB'>, id: string, now: number): Pro
       const source = p.store_txn_id.startsWith('grant:goodwill:') ? 'goodwill' : p.store_txn_id.startsWith('grant:') ? 'grant' : 'bought';
       return { id: p.id, minutes: p.minutes, purchasedAt: p.purchased_at, source, ...(source === 'bought' ? { storeOrderId: p.store_txn_id } : {}) };
     }),
-    events: events.map((e): BillingEventView => ({ at: e.at, label: eventLabel(e.type, e.cancel_reason, e.period_type), priceUsd: e.price_usd, outcome: e.outcome })),
+    events: events.map((e): BillingEventView => ({ at: e.at, label: eventLabel(e.type, e.cancel_reason, e.period_type), priceUsd: e.price_usd, outcome: e.outcome, ...(e.store_order_id ? { storeOrderId: e.store_order_id } : {}) })),
   };
 }
 
@@ -166,9 +174,15 @@ export function billingRoutes() {
   r.post('/owner/grants/:id/revoke', ownerOnly, async (c) => {
     const id = c.req.param('id');
     const body = ReasonBody.parse(await readJson(c));
-    if (!(await c.env.DB.prepare('SELECT 1 FROM plan_grant WHERE id = ?').bind(id).first())) throw notFound();
+    const grant = await c.env.DB.prepare('SELECT revoked_at FROM plan_grant WHERE id = ?').bind(id).first<{ revoked_at: number | null }>();
+    if (!grant) throw notFound();
+    if (grant.revoked_at != null) throw apiError('INVALID', 'This grant has already ended.');
     const now = Date.now();
-    await auditedBatch(c.env, c.get('staff'), { action: 'grant.revoke', targetType: 'grant', targetId: id, reason: body.reason, details: {} }, [revokeGrantStmt(c.env, id, now)], now);
+    // The audit row is judged before the update, so a revoke that lost a race writes nothing.
+    await c.env.DB.batch([
+      auditStmtIf(c.env, c.get('staff'), { action: 'grant.revoke', targetType: 'grant', targetId: id, reason: body.reason, details: {} }, now, 'EXISTS (SELECT 1 FROM plan_grant WHERE id = ? AND revoked_at IS NULL)', [id]),
+      revokeGrantStmt(c.env, id, now),
+    ]);
     return c.json({ ok: true });
   });
 

@@ -115,6 +115,7 @@ export const avatar = sqliteTable(
     disabledAt: integer('disabled_at'),
     disabledReason: text('disabled_reason'),
     retryOf: text('retry_of'),
+    retiredByOwnerAt: integer('retired_by_owner_at'), // the owner retired it: never cleaned up, call history stays
   },
   (t) => [index('avatar_user_idx').on(t.userId)],
 );
@@ -459,6 +460,7 @@ export const revenuecatEvent = sqliteTable('revenuecat_event', {
   cancelReason: text('cancel_reason'),
   eventAt: integer('event_at'),
   outcome: text('outcome'), // applied | duplicate | ignored:<reason>
+  storeOrderId: text('store_order_id'),
 });
 
 export const upload = sqliteTable(

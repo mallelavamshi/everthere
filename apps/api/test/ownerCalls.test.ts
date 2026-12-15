@@ -41,7 +41,8 @@ describe('live calls', () => {
         session('lv_ghost', w, { status: 'active', ended_at: NOW }),
       ],
     });
-    expect((await call('/owner/calls/live', 'sam@x.com')).status).toBe(403);
+    expect((await call('/owner/calls/live', 'sam@x.com')).status).toBe(200);
+    expect((await call('/owner/calls', 'sam@x.com')).status).toBe(200);
     const items = ((await get('/owner/calls/live')).items as Json[]).filter((i) => i.id.startsWith('lv_'));
     expect(items).toEqual([
       { id: 'lv_run', startedAt: NOW - 60_000, caregiverName: 'Pat Doe', childFirstName: 'Mia', avatarId: w.a, orgName: 'Sunny Days', capMs: 600_000 },

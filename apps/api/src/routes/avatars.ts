@@ -117,7 +117,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
     if (b.kind === 'photo_voice') await assertFinishedUpload(c.env, b.voiceKey, 'avatar-voice', userId, 'voiceKey');
     await assertPlanIfRequired(c.env, userId);
 
-    // Only creations Napster accepts count toward the monthly limit.
+    // The creation is released on any failure before the avatar row exists, so only builds that start count toward the monthly limit.
     await reserveCreation(c.env, userId);
     let created: AvatarRow;
     try {

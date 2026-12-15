@@ -39,6 +39,8 @@ export type AvatarRow = {
   gender: string | null;
   ethnicity: string | null;
   disabled_at: number | null;
+  /** Set when the owner retired it: the replaced-avatar cleanup never deletes it. */
+  retired_by_owner_at: number | null;
 };
 
 export const CREATE_TIMEOUT_MS = 30 * 60_000;
@@ -382,7 +384,7 @@ export async function finishDeferredRetirements(env: Env, napster: AvatarNapster
   const { results } = await env.DB
     .prepare(
       `SELECT o.*, (SELECT n.id FROM avatar n WHERE n.user_id = o.user_id AND n.status = 'approved' ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1) AS successor_id
-       FROM avatar o WHERE o.status = 'retired' AND o.disabled_reason IS NOT '${OWNER_RETIRED_REASON}' AND NOT ${LIVE_SESSION_ON('o.id')} ORDER BY o.created_at LIMIT ${limit}`,
+       FROM avatar o WHERE o.status = 'retired' AND o.retired_by_owner_at IS NULL AND NOT ${LIVE_SESSION_ON('o.id')} ORDER BY o.created_at LIMIT ${limit}`,
     )
     .all<AvatarRow & { successor_id: string | null }>();
   let done = 0;
@@ -575,9 +577,6 @@ export async function retryAvatar(env: Env, napster: AvatarNapster, failed: Avat
   return startAvatarBuild(env, napster, { userId: failed.user_id, userName, body, retryOf: failed.id, extra });
 }
 
-/** Marks an avatar the owner retired: cron's replaced-avatar cleanup must never delete these rows (call history stays). */
-export const OWNER_RETIRED_REASON = 'retired by owner';
-
 /** An avatar from the demo library: a live demo_avatar row points at it (by avatar id or Napster agent). */
 export async function isLibraryAvatar(env: Pick<Env, 'DB'>, a: Pick<AvatarRow, 'id' | 'napster_agent_id'>): Promise<boolean> {
   const r = await env.DB
@@ -589,11 +588,14 @@ export async function isLibraryAvatar(env: Pick<Env, 'DB'>, a: Pick<AvatarRow, '
 
 /**
  * Owner Retire: deletes the Napster agent and companion (each failure is kept in ops, never thrown), then marks the
- * row `retired` and disabled in one batch with `extra` (the owner audit row). Call history stays on the row. A demo
+ * row `retired` and disabled in one batch with `extra` (the owner audit row, which goes first). Call history stays on the row. A demo
  * library avatar is refused.
  */
 export async function retireAvatarNow(env: Env, napster: AvatarNapster, avatar: AvatarRow, now: number, extra: D1PreparedStatement[] = []): Promise<void> {
   if (await isLibraryAvatar(env, avatar)) throw apiError('INVALID', 'This avatar is part of the demo library. Remove it from the library first.');
+  if (await env.DB.prepare(`SELECT 1 AS x FROM avatar a WHERE a.id = ? AND ${LIVE_SESSION_ON('a.id')}`).bind(avatar.id).first()) {
+    throw apiError('INVALID', 'End the live call first.');
+  }
   if (avatar.napster_agent_id) {
     await napster.deleteAgent(avatar.napster_agent_id).catch((e) => {
       console.error('retire: deleteAgent failed', avatar.id, avatar.napster_agent_id, e);
@@ -606,10 +608,11 @@ export async function retireAvatarNow(env: Env, napster: AvatarNapster, avatar: 
       return recordOps(env, { source: 'napster', kind: 'deleteCompanion_failed', detail: `avatar ${avatar.id} companion ${avatar.napster_companion_id}` }, now);
     });
   }
+  // The audit row (written only while the avatar is not yet retired) comes first: it is judged before the update.
   await env.DB.batch([
-    env.DB
-      .prepare(`UPDATE avatar SET status = 'retired', disabled_at = COALESCE(disabled_at, ?), disabled_reason = ? WHERE id = ?`)
-      .bind(now, OWNER_RETIRED_REASON, avatar.id),
     ...extra,
+    env.DB
+      .prepare(`UPDATE avatar SET status = 'retired', disabled_at = COALESCE(disabled_at, ?), retired_by_owner_at = ? WHERE id = ? AND status != 'retired'`)
+      .bind(now, now, avatar.id),
   ]);
 }

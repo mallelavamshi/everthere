@@ -522,10 +522,10 @@ export async function applyRevenueCatEvent(env: E, body: unknown, now: number): 
     env.DB
       .prepare(
         `${verb} INTO revenuecat_event
-           (event_id, received_at, family_id, type, product_id, period_type, price_usd, cancel_reason, event_at, outcome)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (event_id, received_at, family_id, type, product_id, period_type, price_usd, cancel_reason, event_at, outcome, store_order_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(id, now, familyId, type, str(ev.product_id), str(ev.period_type), isNum(ev.price) ? ev.price : null, str(ev.cancel_reason), isNum(ev.event_timestamp_ms) ? ev.event_timestamp_ms : null, outcome);
+      .bind(id, now, familyId, type, str(ev.product_id), str(ev.period_type), isNum(ev.price) ? ev.price : null, str(ev.cancel_reason), isNum(ev.event_timestamp_ms) ? ev.event_timestamp_ms : null, outcome, str(ev.transaction_id));
   // Ignored events are stored too (outcome ignored:<reason>), so RevenueCat's retry of one is a duplicate.
   const ignore = async (reason: 'malformed' | 'type' | 'family' | 'product'): Promise<RevenueCatOutcome> => {
     await history(`ignored:${reason}`, 'INSERT OR IGNORE').run();

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { createOwnerApp } from '../src/owner/app';
 import { finishDeferredRetirements } from '../src/services/avatars';
+import { applyRevenueCatEvent } from '../src/services/billing';
 import { eventLabel } from '../src/owner/routes/billing';
 import type { Env } from '../src/env';
 import { seedRows } from './helpers';
@@ -113,7 +114,10 @@ describe('billing actions', () => {
     expect((await call('POST', `/owner/grants/${made.id}/revoke`, BOSS, { reason: REASON })).status).toBe(200);
     const [g] = await q<Json>('SELECT revoked_at FROM plan_grant WHERE id = ?', made.id);
     expect(g!.revoked_at).toBeGreaterThan(0);
-    expect((await audits('grant.revoke')).find((r) => r.target_id === made.id)).toMatchObject({ details_json: '{}' });
+    expect((await audits('grant.revoke')).filter((r) => r.target_id === made.id)).toMatchObject([{ details_json: '{}' }]);
+    const twice = await call('POST', `/owner/grants/${made.id}/revoke`, BOSS, { reason: REASON });
+    expect(((await twice.json()) as Json).error).toEqual({ code: 'INVALID', message: 'This grant has already ended.' });
+    expect((await audits('grant.revoke')).filter((r) => r.target_id === made.id)).toHaveLength(1);
   });
 });
 
@@ -126,7 +130,7 @@ describe('billing reads', () => {
       revenuecat_event: [
         ev('ev1', { type: 'INITIAL_PURCHASE', period_type: 'TRIAL', event_at: NOW - 6000 }),
         ev('ev2', { type: 'INITIAL_PURCHASE', period_type: 'NORMAL', price_usd: 39, event_at: NOW - 5000 }),
-        ev('ev3', { type: 'RENEWAL', period_type: 'NORMAL', price_usd: 39, event_at: NOW - 4000 }),
+        ev('ev3', { type: 'RENEWAL', period_type: 'NORMAL', price_usd: 39, event_at: NOW - 4000, store_order_id: 'GPA.1234-5678' }),
         ev('ev4', { type: 'CANCELLATION', cancel_reason: 'CUSTOMER_SUPPORT', event_at: NOW - 3000 }),
         ev('ev5', { type: 'BILLING_ISSUE', event_at: NOW - 2000 }),
         ev('ev6', { type: 'EXPIRATION', event_at: NOW - 1000 }),
@@ -142,7 +146,8 @@ describe('billing reads', () => {
     expect(v.events.map((x: Json) => x.label)).toEqual([
       'Minute pack bought', 'Cancelled', 'Plan ended', 'Payment problem', 'Refunded by Google', 'Renewed', 'Started paying', 'Free trial started',
     ]);
-    expect(v.events[5]).toEqual({ at: NOW - 4000, label: 'Renewed', priceUsd: 39, outcome: 'applied' });
+    expect(v.events[5]).toEqual({ at: NOW - 4000, label: 'Renewed', priceUsd: 39, outcome: 'applied', storeOrderId: 'GPA.1234-5678' });
+    expect(v.events[4]).not.toHaveProperty('storeOrderId');
     expect(v.plan).toMatchObject({ effectiveStatus: 'active', productId: 'plan_monthly', isTrial: false });
     expect(v.plan.usage.includedSeconds).toBe(12000);
     expect(v.packs.map((p: Json) => p.source).sort()).toEqual(['bought', 'grant']);
@@ -151,10 +156,25 @@ describe('billing reads', () => {
     expect((await call('GET', '/owner/families/nope/billing', BOSS)).status).toBe(404);
   });
 
+  it('a webhook renewal keeps its store order id', async () => {
+    const w = await seedFamily('so');
+    const ev = (id: string, extra: Record<string, unknown>) => ({
+      event: { id, type: 'RENEWAL', app_user_id: w.f, product_id: 'plan_monthly', period_type: 'NORMAL', price: 39, event_timestamp_ms: NOW, purchased_at_ms: NOW, expiration_at_ms: NOW + 30 * 86_400_000, ...extra },
+    });
+    expect(await applyRevenueCatEvent(e, ev('so1', { transaction_id: 'GPA.1234-5678' }), NOW)).toEqual({ result: 'applied' });
+    await applyRevenueCatEvent(e, ev('so2', { transaction_id: 42 }), NOW - 1);
+    const v = (await (await call('GET', `/owner/families/${w.f}/billing`, BOSS)).json()) as Json;
+    expect(v.events[0]).toMatchObject({ label: 'Renewed', storeOrderId: 'GPA.1234-5678' });
+    expect(v.events[1]).not.toHaveProperty('storeOrderId');
+  });
+
   it('labels the rest in plain words', () => {
     expect(eventLabel('RENEWAL', null, 'TRIAL')).toBe('Free trial started');
-    expect(eventLabel('PRODUCT_CHANGE', null, null)).toBe('PRODUCT_CHANGE');
-    expect(eventLabel(null, null, null)).toBe('Unreadable event');
+        expect(eventLabel(null, null, null)).toBe('Unreadable event');
+    expect([eventLabel('PRODUCT_CHANGE', null, null), eventLabel('UNCANCELLATION', null, null), eventLabel('SUBSCRIPTION_PAUSED', null, null), eventLabel('TRANSFER', null, null)]).toEqual([
+      'Plan changed', 'Turned back on', 'Paused', 'Moved to another account',
+    ]);
+    expect(eventLabel('SOMETHING_NEW', null, null)).toBe('Other plan change');
   });
 
   it('billing errors lists only ignored events, newest first', async () => {
@@ -190,7 +210,7 @@ describe('avatar queue, retry and retire', () => {
         avatar('qu_ready', w.u, { status: 'ready' }),
       ],
     });
-    expect((await call('GET', '/owner/avatars/queue', SAM)).status).toBe(403);
+    expect((await call('GET', '/owner/avatars/queue', SAM)).status).toBe(200);
     const items = ((await (await call('GET', '/owner/avatars/queue', BOSS)).json()) as Json).items as Json[];
     const mine = items.filter((i) => i.id.startsWith('qu_'));
     expect(mine.map((i) => i.id).sort()).toEqual(['qu_fail', 'qu_gone', 'qu_new']);
@@ -276,6 +296,30 @@ describe('avatar queue, retry and retire', () => {
     expect(await q('SELECT 1 FROM avatar WHERE id = ?', 're_a')).toHaveLength(1);
     expect((await q<Json>('SELECT avatar_id FROM comfort_session WHERE id = ?', 're_s'))[0]!.avatar_id).toBe('re_a');
     expect(await code(await call('POST', '/owner/avatars/re_a/retire', BOSS, { reason: REASON, confirm: 'RETIRE' }))).toBe('INVALID');
+    expect((await audits('avatar.retire')).filter((r) => r.target_id === 're_a')).toHaveLength(1);
+
+    // The on/off switch cannot touch a retired avatar, so nothing can clear what keeps it from the cleanup.
+    for (const [path, body] of [['enable', { reason: REASON }], ['disable', { reason: REASON, confirm: 'OFF' }]] as const) {
+      const res = await call('POST', `/owner/avatars/re_a/${path}`, BOSS, body);
+      expect(((await res.json()) as Json).error).toEqual({ code: 'INVALID', message: 'This avatar has been retired.' });
+    }
+    expect((await q<Json>('SELECT retired_by_owner_at FROM avatar WHERE id = ?', 're_a'))[0]!.retired_by_owner_at).toBeGreaterThan(0);
+    await finishDeferredRetirements(e, napster as never);
+    expect(await q('SELECT 1 FROM avatar WHERE id = ?', 're_a')).toHaveLength(1);
+    expect((await q<Json>('SELECT avatar_id FROM comfort_session WHERE id = ?', 're_s'))[0]!.avatar_id).toBe('re_a');
+  });
+
+  it('retire refuses while a call is live on the avatar', async () => {
+    const w = await seedFamily('rn');
+    await seedRows(env, {
+      avatar: [avatar('rn_a', w.u, { status: 'approved', napster_agent_id: 'agent_rn' })],
+      comfort_session: [{ id: 'rn_s', avatar_id: 'rn_a', caregiver_user_id: w.u, started_at: NOW, status: 'active', kind: 'test' }],
+    });
+    napster.deleteAgent.mockClear();
+    const res = await call('POST', '/owner/avatars/rn_a/retire', BOSS, { reason: REASON, confirm: 'RETIRE' });
+    expect(((await res.json()) as Json).error).toEqual({ code: 'INVALID', message: 'End the live call first.' });
+    expect(napster.deleteAgent).not.toHaveBeenCalled();
+    expect((await q<Json>('SELECT status FROM avatar WHERE id = ?', 'rn_a'))[0]!.status).toBe('approved');
   });
 
   it('retire refuses a demo-library avatar', async () => {

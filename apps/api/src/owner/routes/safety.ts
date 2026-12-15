@@ -77,6 +77,13 @@ async function requireFlagAccess(env: Pick<Env, 'DB'>, staff: Staff, id: string)
   if (staff.role !== 'owner' && !isQueued(f)) throw apiError('FORBIDDEN', 'Not allowed for your role');
 }
 
+/** The switch only applies to an avatar that exists and has not been retired. */
+async function requireNotRetired(env: Pick<Env, 'DB'>, id: string): Promise<void> {
+  const a = await env.DB.prepare('SELECT status FROM avatar WHERE id = ?').bind(id).first<{ status: string }>();
+  if (!a) throw notFound();
+  if (a.status === 'retired') throw apiError('INVALID', 'This avatar has been retired.');
+}
+
 export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   const r = new Hono<OwnerAppEnv>();
   const both = requireRole('owner', 'support');
@@ -154,7 +161,7 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   r.post('/owner/avatars/:id/disable', ownerOnly, async (c) => {
     const id = c.req.param('id');
     const body = ConfirmedReasonBody.parse(await readJson(c));
-    if (!(await c.env.DB.prepare('SELECT 1 FROM avatar WHERE id = ?').bind(id).first())) throw notFound();
+    await requireNotRetired(c.env, id);
     requireConfirm(body.confirm, 'OFF');
     const now = Date.now();
     await auditedBatch(
@@ -170,7 +177,7 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   r.post('/owner/avatars/:id/enable', ownerOnly, async (c) => {
     const id = c.req.param('id');
     const body = ReasonBody.parse(await readJson(c));
-    if (!(await c.env.DB.prepare('SELECT 1 FROM avatar WHERE id = ?').bind(id).first())) throw notFound();
+    await requireNotRetired(c.env, id);
     await auditedBatch(c.env, c.get('staff'), { action: 'avatar.enable', targetType: 'avatar', targetId: id, reason: body.reason, details: {} }, [
       c.env.DB.prepare('UPDATE avatar SET disabled_at = NULL, disabled_reason = NULL WHERE id = ?').bind(id),
     ]);

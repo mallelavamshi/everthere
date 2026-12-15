@@ -12,6 +12,7 @@ ALTER TABLE `family` ADD `org_id` text;
 ALTER TABLE `avatar` ADD `disabled_at` integer;
 ALTER TABLE `avatar` ADD `disabled_reason` text;
 ALTER TABLE `avatar` ADD `retry_of` text;
+ALTER TABLE `avatar` ADD `retired_by_owner_at` integer;
 
 ALTER TABLE `org` ADD `status` text DEFAULT 'pending' NOT NULL;
 ALTER TABLE `org` ADD `licence_number` text;
@@ -38,6 +39,7 @@ ALTER TABLE `revenuecat_event` ADD `price_usd` real;
 ALTER TABLE `revenuecat_event` ADD `cancel_reason` text;
 ALTER TABLE `revenuecat_event` ADD `event_at` integer;
 ALTER TABLE `revenuecat_event` ADD `outcome` text;
+ALTER TABLE `revenuecat_event` ADD `store_order_id` text;
 
 ALTER TABLE `credit_guard` ADD `period_start` integer;
 

@@ -5,7 +5,7 @@ import { apiError, readJson } from '../../http';
 import { napster as makeNapster } from '../../napster/client';
 import { canRetryAvatar, loadAvatar, retireAvatarNow, retryAvatar, type AvatarNapster } from '../../services/avatars';
 import { LIVE_SESSION_SQL } from '../../services/sessions';
-import { auditStmt } from '../audit';
+import { auditStmt, auditStmtIf } from '../audit';
 import { requireConfirm } from '../confirm';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
@@ -20,9 +20,10 @@ const AVATAR_FAMILY_SQL = `(SELECT fm.family_id FROM family_member fm WHERE fm.u
 export function avatarQueueRoutes(opts: { napster?: AvatarNapster } = {}) {
   const r = new Hono<OwnerAppEnv>();
   const ownerOnly = requireRole('owner');
+  const both = requireRole('owner', 'support');
   const napster = (env: Env): AvatarNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
 
-  r.get('/owner/avatars/queue', ownerOnly, async (c) => {
+  r.get('/owner/avatars/queue', both, async (c) => {
     const now = Date.now();
     const { results } = await c.env.DB
       .prepare(
@@ -72,7 +73,7 @@ export function avatarQueueRoutes(opts: { napster?: AvatarNapster } = {}) {
     if (avatar.status === 'retired') throw apiError('INVALID', 'This avatar is already retired');
     const now = Date.now();
     await retireAvatarNow(c.env, napster(c.env), avatar, now, [
-      auditStmt(c.env, c.get('staff'), { action: 'avatar.retire', targetType: 'avatar', targetId: id, reason: body.reason, details: {} }, now),
+      auditStmtIf(c.env, c.get('staff'), { action: 'avatar.retire', targetType: 'avatar', targetId: id, reason: body.reason, details: {} }, now, `EXISTS (SELECT 1 FROM avatar WHERE id = ? AND status != 'retired')`, [id]),
     ]);
     return c.json({ ok: true });
   });
@@ -103,9 +104,9 @@ const CALL_FAMILY_SQL = `COALESCE(c.family_id, ${AVATAR_FAMILY_SQL})`;
 
 export function callRoutes() {
   const r = new Hono<OwnerAppEnv>();
-  const ownerOnly = requireRole('owner');
+  const both = requireRole('owner', 'support');
 
-  r.get('/owner/calls/live', ownerOnly, async (c) => {
+  r.get('/owner/calls/live', both, async (c) => {
     const { results } = await c.env.DB
       .prepare(
         `SELECT s.id, s.started_at, s.avatar_id, COALESCE(s.max_call_ms, ${LIMITS.sessionMaxMs}) AS cap_ms,
@@ -129,7 +130,7 @@ export function callRoutes() {
     return c.json({ items });
   });
 
-  r.get('/owner/calls', ownerOnly, async (c) => {
+  r.get('/owner/calls', both, async (c) => {
     const q = c.req.query();
     const from = epoch(q.from, 'from');
     const to = epoch(q.to, 'to');
