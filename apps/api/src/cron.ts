@@ -8,6 +8,7 @@ import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
 import { notifier, type PushSender } from './services/notify';
+import { evaluateOpenReferrals } from './services/referrals';
 import { findCleanupCandidates } from './services/cleanup';
 import { pruneOps, runCron as recordCronRun } from './services/ops';
 
@@ -115,6 +116,8 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
     if (env.DEMO_ENABLED === '1') await isolated(env, 'resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
     // Finds files nobody uses and lists them for the owner; it never deletes anything.
     await isolated(env, 'findCleanupCandidates', async () => (await findCleanupCandidates(env, Date.now())).found);
+    // Daycare referrals re-checked against the call and billing history: production too.
+    await isolated(env, 'evaluateOpenReferrals', () => evaluateOpenReferrals(env, Date.now()));
     return;
   }
   if (cron !== CRON_SWEEP) {

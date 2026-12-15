@@ -4,6 +4,7 @@ import { apiError } from '../http';
 import { newId } from '../lib/ids';
 import { activeGrant } from './grants';
 import type { Notify } from './notify';
+import { evaluateReferralSafe } from './referrals';
 
 type E = Pick<Env, 'DB'>;
 
@@ -295,11 +296,11 @@ export async function familyOfChild(env: E, childId: string): Promise<string | n
 export async function recordUsage(env: E, sessionId: string, now = Date.now(), notify?: Notify): Promise<boolean> {
   const s = await env.DB
     .prepare(
-      `SELECT s.started_at, s.duration_s, c.family_id FROM comfort_session s JOIN child c ON c.id = s.child_id
+      `SELECT s.started_at, s.duration_s, s.org_id, c.family_id FROM comfort_session s JOIN child c ON c.id = s.child_id
        WHERE s.id = ? AND s.kind = 'child'`,
     )
     .bind(sessionId)
-    .first<{ started_at: number; duration_s: number | null; family_id: string }>();
+    .first<{ started_at: number; duration_s: number | null; org_id: string | null; family_id: string }>();
   if (!s) return false;
   const row = await loadSubscription(env, s.family_id);
   // Without a plan the entry's window is just the call's start (before any later plan's windows; never uses packs).
@@ -313,6 +314,8 @@ export async function recordUsage(env: E, sessionId: string, now = Date.now(), n
     .bind(sessionId, s.family_id, seconds, w?.start ?? s.started_at, w?.included ?? 0, now)
     .run();
   if (!ins.meta.changes) return false;
+  // A daycare's call may complete a referral's real-call count.
+  if (s.org_id) await evaluateReferralSafe(env, s.family_id, now);
   if (w && w.included > 0 && now < w.end) await alertIfRunningLow(env, s.family_id, w, now, notify);
   return true;
 }
@@ -572,5 +575,7 @@ export async function applyRevenueCatEvent(env: E, body: unknown, now: number): 
     if (await seen()) return { result: 'duplicate' };
     throw err;
   }
+  // A paid period or a refund can change a daycare referral. A failure here never breaks the webhook.
+  if (type !== 'NON_RENEWING_PURCHASE') await evaluateReferralSafe(env, familyId, now);
   return { result: 'applied' };
 }

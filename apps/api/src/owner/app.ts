@@ -23,6 +23,7 @@ import { billingRoutes } from './routes/billing';
 import { avatarQueueRoutes, callRoutes } from './routes/calls';
 import { privacyRoutes } from './routes/privacy';
 import { daycareRoutes } from './routes/daycares';
+import { moneyRoutes } from './routes/money';
 import type { OwnerAppEnv } from './roles';
 
 export { requireRole } from './roles';
@@ -102,6 +103,7 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
     }),
   );
   app.route('/', daycareRoutes({ email: opts.email, push: opts.push }));
+  app.route('/', moneyRoutes());
   app.route('/', auditRoutes);
   return app;
 }
