@@ -310,4 +310,19 @@ describe('Family page', () => {
     expect(items[1]).toHaveTextContent('Out of minutes');
     expect(items[2]).toHaveTextContent('Staff: Family paused');
   });
+
+  it('owners can add an approved avatar to the demo library; support cannot', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup();
+    await user.click(await screen.findByRole('button', { name: 'Use as a demo avatar' }));
+    await confirmDialog(user, 'Good for demos');
+    expect(await screen.findByText('Added to the demo library.')).toBeInTheDocument();
+    expect(calls.find((c) => c.url === '/owner-api/owner/demo-avatars')?.body).toEqual({ avatarId: 'a1', reason: 'Good for demos' });
+  });
+
+  it('support does not see the demo avatar button', async () => {
+    setup({ role: 'support' });
+    await screen.findByText('Avatars');
+    expect(screen.queryByRole('button', { name: 'Use as a demo avatar' })).not.toBeInTheDocument();
+  });
 });

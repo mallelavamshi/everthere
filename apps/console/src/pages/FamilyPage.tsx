@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import type { CallHistoryView, FamilyBillingView, FamilyView, PlanStatus } from '@everthere/shared';
 import { api, apiDownload, useMe } from '../api';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { DemoAvatarButton } from '../ui/DemoAvatarButton';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
 import { duration, money, relativeTime, shortDate } from '../ui/format';
@@ -248,9 +249,14 @@ function FamilyDetail({ id }: { id: string }) {
             {
               header: 'Actions',
               cell: (a) =>
-                !owner || a.status === 'retired' ? null : a.disabledAt === null
-                  ? btn('Turn this avatar off', { title: 'Turn this avatar off', description: 'It will not take any calls until you turn it back on.', confirmText: 'OFF', danger: true, success: 'Avatar turned off.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/disable`, v).then(() => undefined) }, true)
-                  : btn('Turn this avatar back on', { title: 'Turn this avatar back on', description: 'It can take calls again.', success: 'Avatar turned back on.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/enable`, v).then(() => undefined) }),
+                !owner || a.status === 'retired' ? null : (
+                  <div className="actions">
+                    {a.disabledAt === null
+                      ? btn('Turn this avatar off', { title: 'Turn this avatar off', description: 'It will not take any calls until you turn it back on.', confirmText: 'OFF', danger: true, success: 'Avatar turned off.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/disable`, v).then(() => undefined) }, true)
+                      : btn('Turn this avatar back on', { title: 'Turn this avatar back on', description: 'It can take calls again.', success: 'Avatar turned back on.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/enable`, v).then(() => undefined) })}
+                    {a.status === 'approved' && a.disabledAt === null ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
+                  </div>
+                ),
             },
           ]}
         />

@@ -5,6 +5,8 @@ import { Overview } from './pages/Overview';
 import { Health } from './pages/Health';
 import { Families } from './pages/Families';
 import { FamilyPage } from './pages/FamilyPage';
+import { Safety } from './pages/Safety';
+import { CallsAvatars } from './pages/CallsAvatars';
 
 function Placeholder({ title }: { title: string }) {
   return (
@@ -39,7 +41,7 @@ export function App() {
     <Routes>
       <Route element={<Layout me={me.data} />}>
         {NAV.filter((n) => !n.ownerOnly || owner).map((n) => (
-          <Route key={n.to} path={n.to} element={n.to === '/' ? <Overview /> : n.to === '/health' ? <Health /> : n.to === '/families' ? <Families /> : <Placeholder title={n.label} />} />
+          <Route key={n.to} path={n.to} element={n.to === '/' ? <Overview /> : n.to === '/health' ? <Health /> : n.to === '/families' ? <Families /> : n.to === '/safety' ? <Safety /> : n.to === '/calls' ? <CallsAvatars /> : <Placeholder title={n.label} />} />
         ))}
         <Route path="/families/:id" element={<FamilyPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

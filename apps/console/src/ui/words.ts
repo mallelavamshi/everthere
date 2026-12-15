@@ -100,3 +100,13 @@ export function timelineLabel(source: 'alert' | 'billing' | 'audit', kind: strin
   if (source === 'billing') return `Billing: ${BILLING[kind] ?? humanize(kind)}`;
   return ALERT[kind] ?? humanize(kind);
 }
+
+export const flagStatus = lookup({ open: 'Needs a look', escalated: 'Escalated', resolved: 'Resolved', dismissed: 'Dismissed' });
+
+/** Who said a line in a call, in plain words (the call service calls them User and Assistant). */
+export function speakerLabel(role: string | null | undefined): string {
+  const r = (role ?? '').trim().toLowerCase();
+  if (r === 'user' || r === 'child') return 'Child';
+  if (r === 'assistant' || r === 'agent' || r === 'avatar' || r === 'ai') return 'Avatar';
+  return r ? humanize(r) : 'Someone';
+}
