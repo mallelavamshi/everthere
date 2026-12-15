@@ -225,6 +225,18 @@ describe('nanny logins', () => {
     expect(await errCode(bad)).toBe('INVALID');
   });
 
+  it('a successful sign-in records the time; a wrong password does not', async () => {
+    const f = await seedFamily('n7b');
+    const id = ((await (await createNanny(f.parent, f.fam, { name: 'Ana', username: 'ana.n7b', password: 'Secret-pass-1', childIds: [f.c1] })).json()) as Json).userId as string;
+    const at = (await q<{ t: number | null }>('SELECT last_sign_in_at AS t FROM nanny_login WHERE user_id = ?', id))[0]!.t;
+    expect(at).toBeNull();
+    await signIn('ana.n7b', 'wrong-password', '10.7.1.1');
+    expect((await q<{ t: number | null }>('SELECT last_sign_in_at AS t FROM nanny_login WHERE user_id = ?', id))[0]!.t).toBeNull();
+    const before = Date.now();
+    expect((await signIn('ana.n7b', 'Secret-pass-1', '10.7.1.2')).status).toBe(200);
+    expect((await q<{ t: number | null }>('SELECT last_sign_in_at AS t FROM nanny_login WHERE user_id = ?', id))[0]!.t).toBeGreaterThanOrEqual(before);
+  });
+
   it('wrong password and unknown username look the same', async () => {
     const f = await seedFamily('n8');
     await createNanny(f.parent, f.fam, { name: 'Bo', username: 'bo.n8', password: 'password123', childIds: [f.c1] });

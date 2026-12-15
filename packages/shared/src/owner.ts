@@ -75,9 +75,9 @@ export type FamilyView = {
   callsPausedAt: number | null;
   dailyMinutesCap: number | null;
   parents: { id: string; name: string; email: string; suspendedAt: number | null }[];
-  nannies: { id: string; name: string; username: string; suspendedAt: number | null; lastCallAt: number | null }[];
+  nannies: { id: string; name: string; username: string; suspendedAt: number | null; lastCallAt: number | null; lastSignInAt: number | null }[];
   daycares: { id: string; name: string; status: string }[];
-  children: { id: string; name: string; rules: ChildRulesView }[];
+  children: { id: string; name: string; /** Whole years, or null when no birthday is saved. */ age: number | null; rules: ChildRulesView }[];
   avatars: { id: string; userId: string; status: string; kind: string; approvedAt: number | null; napsterAgentId: string | null; disabledAt: number | null }[];
   plan: { usage: UsageView; effectiveStatus: PlanStatus };
   recentCalls: {

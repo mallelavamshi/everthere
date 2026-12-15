@@ -109,7 +109,7 @@ describe('family page', () => {
     expect(res.status).toBe(200);
     const v = (await res.json()) as Json;
     expect(v.parents.map((p: Json) => p.email)).toEqual([f.email1, 'pam.fv1@home.com']);
-    expect(v.nannies).toEqual([{ id: f.nan, name: 'Nina Nanny', username: 'Nina.fv1', suspendedAt: null, lastCallAt: NOW - 60_000 }]);
+    expect(v.nannies).toEqual([{ id: f.nan, name: 'Nina Nanny', username: 'Nina.fv1', suspendedAt: null, lastCallAt: NOW - 60_000, lastSignInAt: null }]);
     expect(v.children[0]).toMatchObject({ id: f.child, name: 'Zorbofv1', rules: { maxCallMin: 10 } });
     expect(v.avatars).toEqual([{ id: 'fv1_av', userId: f.p1, status: 'approved', kind: 'photo_stock', approvedAt: NOW - 500, napsterAgentId: 'agent_fv1', disabledAt: null }]);
     expect(v.plan.effectiveStatus).toBe('trial');
@@ -122,6 +122,25 @@ describe('family page', () => {
       ['billing', 'INITIAL_PURCHASE'],
     ]);
     expect(JSON.stringify(v.timeline)).not.toContain('Secret child title');
+  });
+
+  it('shows each child age in whole years and the nanny last sign-in', async () => {
+    const f = await seedFamily('fv3');
+    const d = new Date();
+    const bday = `${d.getUTCFullYear() - 5}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    await env.DB.prepare('UPDATE child SET birthday = ? WHERE id = ?').bind(bday, f.child).run();
+    await env.DB.prepare('UPDATE nanny_login SET last_sign_in_at = ? WHERE user_id = ?').bind(NOW - 99, f.nan).run();
+    let v = (await (await call('GET', `/owner/families/${f.fam}`, SAM)).json()) as Json;
+    expect(v.children[0].age).toBe(5);
+    expect(v.nannies[0].lastSignInAt).toBe(NOW - 99);
+    // The day before the fifth birthday is still 4.
+    const next = new Date(Date.UTC(d.getUTCFullYear() - 5, d.getUTCMonth(), d.getUTCDate() + 1)).toISOString().slice(0, 10);
+    await env.DB.prepare('UPDATE child SET birthday = ? WHERE id = ?').bind(next, f.child).run();
+    v = (await (await call('GET', `/owner/families/${f.fam}`, SAM)).json()) as Json;
+    expect(v.children[0].age).toBe(4);
+    await env.DB.prepare('UPDATE child SET birthday = NULL WHERE id = ?').bind(f.child).run();
+    v = (await (await call('GET', `/owner/families/${f.fam}`, SAM)).json()) as Json;
+    expect(v.children[0].age).toBeNull();
   });
 
   it('a nanny with no call has lastCallAt null; an unknown family is 404', async () => {

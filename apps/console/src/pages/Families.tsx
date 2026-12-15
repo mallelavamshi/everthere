@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { OwnerSearchResult } from '@everthere/shared';
@@ -12,12 +12,24 @@ export function Families() {
   const [params, setParams] = useSearchParams();
   const urlQ = params.get('q') ?? '';
   const [text, setText] = useState(urlQ);
+  // The last value this page wrote to the address; anything else there came from back/forward or a link.
+  const written = useRef(urlQ);
+
+  useEffect(() => {
+    if (urlQ !== written.current) {
+      written.current = urlQ;
+      setText(urlQ);
+    }
+  }, [urlQ]);
 
   // Keep the address in step with what was typed, once typing pauses.
   useEffect(() => {
     const t = setTimeout(() => {
       const q = text.trim();
-      if (q !== urlQ) setParams(q ? { q } : {}, { replace: true });
+      if (q !== urlQ) {
+        written.current = q;
+        setParams(q ? { q } : {}, { replace: true });
+      }
     }, DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [text, urlQ, setParams]);

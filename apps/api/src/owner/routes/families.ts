@@ -42,6 +42,17 @@ function generatePassword(): string {
 /** `%` and `_` in what the staff member typed match themselves, not "anything". */
 const likePattern = (q: string): string => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 
+/** Whole years old on `now` from a YYYY-MM-DD birthday; null when there is none, it is unreadable or in the future. */
+export function ageInYears(birthday: string | null, now: number): number | null {
+  const m = birthday ? /^(\d{4})-(\d{2})-(\d{2})/.exec(birthday) : null;
+  if (!m) return null;
+  const t = new Date(now);
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  let age = t.getUTCFullYear() - y;
+  if (t.getUTCMonth() + 1 < mo || (t.getUTCMonth() + 1 === mo && t.getUTCDate() < d)) age -= 1;
+  return age >= 0 ? age : null;
+}
+
 const notFound = () => apiError('NOT_FOUND', 'Not found');
 
 type D = { env: { DB: D1Database } };
@@ -142,8 +153,8 @@ async function familyView(env: Pick<Env, 'DB'>, id: string, fam: Awaited<ReturnT
   const users = `SELECT user_id FROM family_member WHERE family_id = ?1 UNION SELECT user_id FROM nanny_login WHERE family_id = ?1`;
   const [parents, nannies, daycares, children, avatars, recentCalls, flags, alerts, billing, audit, sub, usage] = await Promise.all([
     P<{ id: string; name: string; email: string; suspended_at: number | null }>(PARENTS_SQL, id),
-    P<{ id: string; name: string; username: string; suspended_at: number | null; last_call_at: number | null }>(
-      `SELECT n.user_id AS id, u.name, n.username, u.suspended_at,
+    P<{ id: string; name: string; username: string; suspended_at: number | null; last_call_at: number | null; last_sign_in_at: number | null }>(
+      `SELECT n.user_id AS id, u.name, n.username, u.suspended_at, n.last_sign_in_at,
          (SELECT MAX(s.started_at) FROM comfort_session s WHERE s.caregiver_user_id = n.user_id) AS last_call_at
        FROM nanny_login n JOIN user u ON u.id = n.user_id WHERE n.family_id = ? AND n.password_hash <> ? ORDER BY n.created_at, n.user_id`,
       id,
@@ -154,7 +165,7 @@ async function familyView(env: Pick<Env, 'DB'>, id: string, fam: Awaited<ReturnT
        WHERE c.family_id = ? AND cn.kind = 'daycare' ORDER BY o.name, o.id`,
       id,
     ),
-    P<{ id: string; name: string }>('SELECT id, name FROM child WHERE family_id = ? ORDER BY name, id', id),
+    P<{ id: string; name: string; birthday: string | null }>('SELECT id, name, birthday FROM child WHERE family_id = ? ORDER BY name, id', id),
     P<{ id: string; user_id: string; status: string; kind: string; approved_at: number | null; napster_agent_id: string | null; disabled_at: number | null }>(
       `SELECT a.id, a.user_id, a.status, a.kind, a.approved_at, a.napster_agent_id, a.disabled_at FROM avatar a
        WHERE a.user_id IN (SELECT user_id FROM family_member WHERE family_id = ?) ORDER BY a.created_at, a.id`,
@@ -203,9 +214,9 @@ async function familyView(env: Pick<Env, 'DB'>, id: string, fam: Awaited<ReturnT
     callsPausedAt: fam.calls_paused_at,
     dailyMinutesCap: fam.daily_minutes_cap,
     parents: parents.map((p) => ({ id: p.id, name: p.name, email: p.email, suspendedAt: p.suspended_at })),
-    nannies: nannies.map((n) => ({ id: n.id, name: n.name, username: n.username, suspendedAt: n.suspended_at, lastCallAt: n.last_call_at })),
+    nannies: nannies.map((n) => ({ id: n.id, name: n.name, username: n.username, suspendedAt: n.suspended_at, lastCallAt: n.last_call_at, lastSignInAt: n.last_sign_in_at })),
     daycares,
-    children: children.map((c, i) => ({ id: c.id, name: c.name, rules: rules[i]! })),
+    children: children.map((c, i) => ({ id: c.id, name: c.name, age: ageInYears(c.birthday, now), rules: rules[i]! })),
     avatars: avatars.map((a) => ({
       id: a.id,
       userId: a.user_id,

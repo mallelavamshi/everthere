@@ -352,6 +352,7 @@ export const nannyLogin = sqliteTable(
     createdBy: text('created_by').notNull(),
     createdAt: integer('created_at').notNull(),
     passwordChangedAt: integer('password_changed_at'),
+    lastSignInAt: integer('last_sign_in_at'),
   },
   (t) => [uniqueIndex('nanny_login_username_lc_unique').on(t.usernameLc), index('nanny_login_family_idx').on(t.familyId)],
 );

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Families } from '../src/pages/Families';
 import { FamilyPage } from '../src/pages/FamilyPage';
@@ -13,10 +13,12 @@ const usage = { status: 'active', includedSeconds: 12000, packSeconds: 600, used
 const family = (over: Record<string, unknown> = {}) => ({
   id: FID, createdAt: 1_700_000_000_000, suspendedAt: null, callsPausedAt: null, dailyMinutesCap: null,
   parents: [{ id: 'u1', name: 'Mum', email: 'mum@test.local', suspendedAt: null }],
-  nannies: [{ id: 'n1', name: 'Nan', username: 'nan_1', suspendedAt: null, lastCallAt: null }],
-  daycares: [], children: [{ id: 'c1', name: 'Kid', rules: { maxCallMin: 10, callsPerDay: null, quietStart: null, quietEnd: null, notifyOnStart: true } }],
-  avatars: [{ id: 'a1', userId: 'u1', status: 'ready', kind: 'parent', approvedAt: 1_700_000_000_000, napsterAgentId: 'agent-9', disabledAt: null }],
-  plan: { usage, effectiveStatus: 'active' }, recentCalls: [], flags: [],
+  nannies: [{ id: 'n1', name: 'Nan', username: 'nan_1', suspendedAt: null, lastCallAt: null, lastSignInAt: null }],
+  daycares: [], children: [{ id: 'c1', name: 'Kid', age: 4, rules: { maxCallMin: 10, callsPerDay: null, quietStart: null, quietEnd: null, notifyOnStart: true } }],
+  avatars: [{ id: 'a1', userId: 'u1', status: 'approved', kind: 'photo_stock', approvedAt: 1_700_000_000_000, napsterAgentId: 'agent-9', disabledAt: null }],
+  plan: { usage, effectiveStatus: 'active' },
+  recentCalls: [{ id: 's1', childId: 'c1', caregiverUserId: 'n1', kind: 'child', status: 'closed', startedAt: 1_700_000_000_000, endedAt: 1_700_000_300_000, durationS: 300, endedReason: 'cap' }, { id: 's2', childId: 'c1', caregiverUserId: 'ghost', kind: 'child', status: 'ended', startedAt: 1_699_000_000_000, endedAt: null, durationS: null, endedReason: null }],
+  flags: [{ id: 'fl1', sessionId: 's1', category: 'scared_of_person', severity: 'high', createdAt: 1_700_000_100_000, acknowledgedAt: null }],
   timeline: [{ at: 1, source: 'audit', kind: 'family.suspend', detail: 'old' }, { at: 2, source: 'alert', kind: 'call.started', detail: null }],
   ...over,
 });
@@ -35,6 +37,7 @@ function setup(opts: { role?: 'owner' | 'support'; path?: string; fam?: unknown;
     if (url.startsWith('/owner-api/owner/search')) {
       return json({ families: [{ id: FID, parentEmails: ['mum@test.local'], childNames: ['Kid'] }], people: [{ id: 'u1', name: 'Mum', email: 'mum@test.local', kind: 'parent' }], daycares: [{ id: 'd1', name: 'Sunny Daycare', status: 'approved' }] });
     }
+    if (url.startsWith('/owner-api/owner/calls')) return json({ items: [{ id: 's1', startedAt: 1, durationS: 300, costUsd: 0.4567, kind: 'child', endedReason: 'cap', hasSummary: true, flagCount: 1, familyId: FID, orgId: null, avatarId: 'a1' }, { id: 's2', startedAt: 1, durationS: null, costUsd: null, kind: 'child', endedReason: null, hasSummary: false, flagCount: 0, familyId: FID, orgId: null, avatarId: 'a1' }], nextCursor: null, totals: { calls: 2, minutes: 5, costUsd: 0.46 } });
     if (url === `/owner-api/owner/families/${FID}`) return json(opts.fam ?? family());
     if (url === `/owner-api/owner/families/${FID}/billing`) return json(billing);
     return json({ ok: true });
@@ -80,6 +83,26 @@ describe('Families search', () => {
     await user.type(screen.getByRole('searchbox'), 'u');
     await screen.findByRole('link', { name: /mum@test.local/ });
     expect(calls.filter((c) => c.url.includes('/search')).map((c) => c.url)).toEqual(['/owner-api/owner/search?q=mu']);
+  });
+});
+
+describe('Families search history', () => {
+  it('follows the address when the query changes from outside', async () => {
+    const user = userEvent.setup();
+    function Jump() {
+      const nav = useNavigate();
+      return <button type="button" onClick={() => nav('/families?q=nina')}>jump</button>;
+    }
+    const f = vi.fn(async () => new Response(JSON.stringify({ families: [], people: [], daycares: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/families?q=mum']}><Jump /><Families /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('searchbox')).toHaveValue('mum');
+    await user.click(screen.getByRole('button', { name: 'jump' }));
+    await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue('nina'));
   });
 });
 
@@ -143,7 +166,7 @@ describe('Family page', () => {
     expect(post('/export')[0]!.url).not.toContain('@');
     expect(name).toMatch(/^everthere-family-fam12345-\d{4}-\d{2}-\d{2}\.json$/);
     expect(create).toHaveBeenCalledTimes(1);
-    expect(revoke).toHaveBeenCalledWith('blob:x');
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:x'), { timeout: 2000 });
     click.mockRestore();
   });
 
@@ -179,10 +202,111 @@ describe('Family page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('This family had a goodwill pack in the last 30 days');
   });
 
+  it('shows who started each call, its cost and whether there is a summary', async () => {
+    setup();
+    const row1 = (await screen.findByText('Reached the time limit')).closest('tr')!;
+    expect(row1).toHaveTextContent('Nan');
+    expect(row1).toHaveTextContent('Child call');
+    expect(row1).toHaveTextContent('Reached the time limit');
+    expect(await within(row1).findByText('$0.46')).toBeInTheDocument();
+    expect(within(row1).getByText('Yes')).toBeInTheDocument();
+    const row2 = screen.getByText('Unknown').closest('tr')!;
+    expect(within(row2).getByText('No')).toBeInTheDocument();
+    expect(screen.queryByText('closed')).toBeNull();
+    expect(screen.getByText('Scared of someone')).toBeInTheDocument();
+  });
+
+  it('shows age and last sign-in in plain words', async () => {
+    setup();
+    expect(await screen.findByText('Never signed in')).toBeInTheDocument();
+    expect(screen.getByText('Photo with a stock voice')).toBeInTheDocument();
+    expect(screen.getAllByText('Approved').length).toBeGreaterThan(0);
+    const kid = screen.getByText('Kid', { selector: 'td' }).closest('tr')!;
+    expect(within(kid).getByText('4')).toBeInTheDocument();
+  });
+
+  it('unpause family and calls on send the reason only', async () => {
+    const user = userEvent.setup();
+    const { post } = setup({ fam: family({ suspendedAt: 5, callsPausedAt: 6 }) });
+    await user.click(await screen.findByRole('button', { name: 'Turn this family back on' }));
+    await confirmDialog(user, 'Resolved it');
+    await waitFor(() => expect(post('/unsuspend')).toHaveLength(1));
+    expect(post('/unsuspend')[0]!.body).toEqual({ reason: 'Resolved it' });
+    await user.click(await screen.findByRole('button', { name: 'Turn calls on' }));
+    await confirmDialog(user, 'All clear');
+    await waitFor(() => expect(post('/calls-on')).toHaveLength(1));
+    expect(post('/calls-on')[0]!.body).toEqual({ reason: 'All clear' });
+  });
+
+  it('pausing a parent confirms with their email and a nanny with their username', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup();
+    const buttons = await screen.findAllByRole('button', { name: 'Pause this person' });
+    await user.click(buttons[0]!);
+    await confirmDialog(user, 'Abuse reported', 'mum@test.local');
+    await waitFor(() => expect(calls.some((c) => c.url === '/owner-api/owner/users/u1/suspend')).toBe(true));
+    await user.click((await screen.findAllByRole('button', { name: 'Pause this person' }))[1]!);
+    await confirmDialog(user, 'Shared password', 'nan_1');
+    await waitFor(() => expect(calls.find((c) => c.url === '/owner-api/owner/users/n1/suspend')?.body).toEqual({ reason: 'Shared password', confirm: 'nan_1' }));
+  });
+
+  it('a paused person can be turned back on', async () => {
+    const user = userEvent.setup();
+    const fam = family({ parents: [{ id: 'u1', name: 'Mum', email: 'mum@test.local', suspendedAt: 5 }] });
+    const { calls } = setup({ fam });
+    await user.click(await screen.findByRole('button', { name: 'Turn back on' }));
+    await confirmDialog(user, 'Mistake');
+    await waitFor(() => expect(calls.find((c) => c.url === '/owner-api/owner/users/u1/unsuspend')?.body).toEqual({ reason: 'Mistake' }));
+  });
+
+  it('turning an avatar off needs OFF and it can be turned back on', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup();
+    await user.click(await screen.findByRole('button', { name: 'Turn this avatar off' }));
+    await confirmDialog(user, 'Wrong face', 'OFF');
+    await waitFor(() => expect(calls.find((c) => c.url === '/owner-api/owner/avatars/a1/disable')?.body).toEqual({ reason: 'Wrong face', confirm: 'OFF' }));
+  });
+
+  it('a switched-off avatar can be turned back on', async () => {
+    const user = userEvent.setup();
+    const fam = family({ avatars: [{ id: 'a1', userId: 'u1', status: 'approved', kind: 'video', approvedAt: 1, napsterAgentId: null, disabledAt: 9 }] });
+    const { calls } = setup({ fam });
+    await user.click(await screen.findByRole('button', { name: 'Turn this avatar back on' }));
+    await confirmDialog(user, 'Checked it');
+    await waitFor(() => expect(calls.find((c) => c.url === '/owner-api/owner/avatars/a1/enable')?.body).toEqual({ reason: 'Checked it' }));
+  });
+
+  it('gives free minutes and takes back a grant', async () => {
+    const user = userEvent.setup();
+    const grant = { id: 'g1', startsAt: 1, endsAt: 2, reason: 'Outage', createdBy: 'boss@x.com', createdAt: 1, revokedAt: null, active: true };
+    const { post, calls } = setup({ route: (c) => (c.url.endsWith('/billing') ? new Response(JSON.stringify({ ...billing, grants: [grant] }), { status: 200 }) : undefined) });
+    await user.click(await screen.findByRole('button', { name: 'Give free minutes' }));
+    await user.type(await screen.findByLabelText('Number of minutes'), '90');
+    await confirmDialog(user, 'Make-good');
+    await waitFor(() => expect(post('/grant-minutes')).toHaveLength(1));
+    expect(post('/grant-minutes')[0]!.body).toEqual({ reason: 'Make-good', minutes: 90 });
+    await user.click(await screen.findByRole('button', { name: 'Take back' }));
+    await confirmDialog(user, 'Given by mistake');
+    await waitFor(() => expect(calls.find((c) => c.url === '/owner-api/owner/grants/g1/revoke')?.body).toEqual({ reason: 'Given by mistake' }));
+  });
+
+  it('keeps the one-time password out of storage and the address', async () => {
+    const user = userEvent.setup();
+    const set = vi.spyOn(Storage.prototype, 'setItem');
+    setup({ route: (c) => (c.url.endsWith('/reset-password') ? new Response(JSON.stringify({ password: 'Xk7mPq2RtUvw', signedOut: true }), { status: 200 }) : undefined) });
+    await user.click(await screen.findByRole('button', { name: 'Reset password' }));
+    await confirmDialog(user, 'Locked out');
+    await screen.findByLabelText('New password');
+    expect(set).not.toHaveBeenCalled();
+    expect(JSON.stringify(Object.entries(localStorage))).not.toContain('Xk7mPq2RtUvw');
+    expect(window.location.href).not.toContain('Xk7mPq2RtUvw');
+    set.mockRestore();
+  });
+
   it('lists the timeline newest first', async () => {
     setup();
     const items = await screen.findAllByTestId('timeline-item');
     expect(items[0]).toHaveTextContent('Call started');
-    expect(items[1]).toHaveTextContent('Staff: Family suspend');
+    expect(items[1]).toHaveTextContent('Staff: Family paused');
   });
 });

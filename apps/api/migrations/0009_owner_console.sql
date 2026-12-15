@@ -9,6 +9,8 @@ ALTER TABLE `family` ADD `daily_minutes_cap` integer;
 ALTER TABLE `family` ADD `kind` text DEFAULT 'standard' NOT NULL;
 ALTER TABLE `family` ADD `org_id` text;
 
+ALTER TABLE `nanny_login` ADD `last_sign_in_at` integer;
+
 ALTER TABLE `avatar` ADD `disabled_at` integer;
 ALTER TABLE `avatar` ADD `disabled_reason` text;
 ALTER TABLE `avatar` ADD `retry_of` text;

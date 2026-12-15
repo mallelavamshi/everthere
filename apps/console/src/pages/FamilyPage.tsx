@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
-import type { FamilyBillingView, FamilyView, PlanStatus } from '@everthere/shared';
+import type { CallHistoryView, FamilyBillingView, FamilyView, PlanStatus } from '@everthere/shared';
 import { api, apiDownload, useMe } from '../api';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
 import { duration, money, relativeTime, shortDate } from '../ui/format';
+import { avatarKind, avatarStatus, callKind, callStatus, daycareStatus, endedReason, flagCategory, productName, severity, timelineLabel } from '../ui/words';
 
 type Confirmed = { reason: string; confirm?: string };
 
@@ -30,10 +31,6 @@ const PLAN_WORDS: Record<PlanStatus, string> = {
   expired: 'Ended',
 };
 
-const humanize = (kind: string) => {
-  const s = kind.replace(/[._]+/g, ' ').trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-};
 const when = (ms: number) => `${shortDate(ms)} (${relativeTime(ms)})`;
 const mins = (seconds: number) => Math.round(seconds / 60);
 
@@ -72,6 +69,7 @@ function FamilyDetail({ id }: { id: string }) {
   const owner = me.data?.role === 'owner';
   const familyQuery = useQuery({ queryKey: ['family', id], queryFn: () => api<FamilyView>(`/owner-api/owner/families/${id}`) });
   const billingQuery = useQuery({ queryKey: ['family-billing', id], queryFn: () => api<FamilyBillingView>(`/owner-api/owner/families/${id}/billing`) });
+  const callsQuery = useQuery({ queryKey: ['family-calls', id], queryFn: () => api<CallHistoryView>(`/owner-api/owner/calls?familyId=${encodeURIComponent(id)}`) });
   const [pending, setPending] = useState<Pending | null>(null);
   const [num, setNum] = useState('');
   const [notice, setNotice] = useState('');
@@ -88,9 +86,9 @@ function FamilyDetail({ id }: { id: string }) {
     setNotice('');
     setPending(p);
   };
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['family', id] }), qc.invalidateQueries({ queryKey: ['family-billing', id] })]);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['family', id] }), qc.invalidateQueries({ queryKey: ['family-billing', id] }), qc.invalidateQueries({ queryKey: ['family-calls', id] })]);
 
-  const parentEmail = f?.parents[0]?.email ?? '';
+  const parentEmail = f?.parents[0]?.email.trim() ?? '';
   const parsed = Number(num);
   const numOk = pending?.field ? /^\d+$/.test(num.trim()) && parsed >= 1 && parsed <= pending.field.max : true;
 
@@ -102,7 +100,7 @@ function FamilyDetail({ id }: { id: string }) {
     <div className="actions">
       {owner
         ? u.suspendedAt === null
-          ? btn('Pause this person', { title: `Pause ${name}`, description: 'They will be signed out and cannot sign in until you turn them back on.', confirmText: confirmWith, danger: true, success: `${name} paused.`, run: (v) => post(`/owner-api/owner/users/${u.id}/suspend`, v).then(() => undefined) }, true)
+          ? btn('Pause this person', { title: `Pause ${name}`, description: 'They will be signed out and cannot sign in until you turn them back on.', confirmText: confirmWith.trim(), danger: true, success: `${name} paused.`, run: (v) => post(`/owner-api/owner/users/${u.id}/suspend`, v).then(() => undefined) }, true)
           : btn('Turn back on', { title: `Turn ${name} back on`, description: 'They will be able to sign in again.', success: `${name} turned back on.`, run: (v) => post(`/owner-api/owner/users/${u.id}/unsuspend`, v).then(() => undefined) })
         : null}
       {btn('Sign out of all devices', { title: `Sign ${name} out of all devices`, description: 'They will have to sign in again on every device.', success: `${name} signed out of all devices.`, run: (v) => post(`/owner-api/owner/users/${u.id}/sign-out`, v).then(() => undefined) })}
@@ -132,6 +130,8 @@ function FamilyDetail({ id }: { id: string }) {
   const usage = f.plan.usage;
   const minutesLeft = Math.max(0, usage.includedSeconds - usage.usedSeconds) + usage.packSeconds;
   const grants = b?.grants ?? [];
+  const names = new Map<string, string>([...f.parents.map((p) => [p.id, p.name || p.email] as const), ...f.nannies.map((n) => [n.id, n.name || n.username] as const)]);
+  const callExtras = new Map((callsQuery.data?.items ?? []).map((c) => [c.id, c]));
 
   const exportData: Pending = {
     title: 'Export this family’s data',
@@ -142,16 +142,14 @@ function FamilyDetail({ id }: { id: string }) {
       const { blob, filename } = await apiDownload(`${base}/export`, v);
       const name = filename ?? `everthere-family-${id.slice(0, 8)}-${new Date().toISOString().slice(0, 10)}.json`;
       const url = URL.createObjectURL(blob);
-      try {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      // Give the browser a moment to start the download before the link stops working.
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   };
 
@@ -211,13 +209,14 @@ function FamilyDetail({ id }: { id: string }) {
           columns={[
             { header: 'Name', cell: (n) => n.name || '—' },
             { header: 'Username', cell: (n) => n.username },
+            { header: 'Last signed in', cell: (n) => (n.lastSignInAt === null ? 'Never signed in' : relativeTime(n.lastSignInAt)) },
             { header: 'Last call', cell: (n) => (n.lastCallAt === null ? 'Never' : relativeTime(n.lastCallAt)) },
             { header: 'Status', cell: (n) => (n.suspendedAt === null ? 'Active' : <span className="bad">Paused</span>) },
             { header: 'Actions', cell: (n) => userActions(n, n.username, n.name || n.username, true) },
           ]}
         />
         <h3>Daycares</h3>
-        <Table rows={f.daycares} empty="Not connected to a daycare." rowKey={(d) => d.id} columns={[{ header: 'Name', cell: (d) => d.name }, { header: 'Status', cell: (d) => d.status }]} />
+        <Table rows={f.daycares} empty="Not connected to a daycare." rowKey={(d) => d.id} columns={[{ header: 'Name', cell: (d) => d.name }, { header: 'Status', cell: (d) => daycareStatus(d.status) }]} />
       </Section>
 
       <Section title="Children">
@@ -227,6 +226,7 @@ function FamilyDetail({ id }: { id: string }) {
           rowKey={(c) => c.id}
           columns={[
             { header: 'Name', cell: (c) => c.name },
+            { header: 'Age', cell: (c) => (c.age === null ? '—' : c.age) },
             { header: 'Longest call', cell: (c) => `${c.rules.maxCallMin} min` },
             { header: 'Calls a day', cell: (c) => c.rules.callsPerDay ?? 'No limit' },
             { header: 'Quiet hours', cell: (c) => (c.rules.quietStart && c.rules.quietEnd ? `${c.rules.quietStart} to ${c.rules.quietEnd}` : 'None') },
@@ -241,8 +241,8 @@ function FamilyDetail({ id }: { id: string }) {
           empty="No avatars."
           rowKey={(a) => a.id}
           columns={[
-            { header: 'Kind', cell: (a) => a.kind },
-            { header: 'Status', cell: (a) => (a.disabledAt === null ? a.status : <span className="bad">Turned off</span>) },
+            { header: 'Kind', cell: (a) => avatarKind(a.kind) },
+            { header: 'Status', cell: (a) => (a.disabledAt === null ? avatarStatus(a.status) : <span className="bad">Turned off</span>) },
             { header: 'Approved', cell: (a) => (a.approvedAt === null ? 'Not yet' : shortDate(a.approvedAt)) },
             { header: 'Agent id', cell: (a) => (a.napsterAgentId ? <><code>{a.napsterAgentId}</code> <CopyButton text={a.napsterAgentId} label="Copy id" /></> : '—') },
             {
@@ -260,7 +260,7 @@ function FamilyDetail({ id }: { id: string }) {
         <p>
           <strong>{PLAN_WORDS[f.plan.effectiveStatus]}</strong>
           {usage.comp ? ' (free access from us)' : ''}
-          {b?.plan.productId ? ` · ${b.plan.productId}` : ''}
+          {b?.plan.productId ? ` · ${productName(b.plan.productId)}` : ''}
           {b?.plan.isTrial ? ' · trial' : ''}
           {b?.plan.periodEnd ? ` · period ends ${shortDate(b.plan.periodEnd)}` : ''}
         </p>
@@ -333,16 +333,20 @@ function FamilyDetail({ id }: { id: string }) {
       </Section>
 
       <Section title="Calls">
+        {callsQuery.isError ? <p className="muted">Cost and summary details couldn't be loaded.</p> : null}
         <Table
           rows={f.recentCalls}
           empty="No calls yet."
           rowKey={(c) => c.id}
           columns={[
             { header: 'When', cell: (c) => when(c.startedAt) },
-            { header: 'Kind', cell: (c) => c.kind },
-            { header: 'Status', cell: (c) => c.status },
+            { header: 'Started by', cell: (c) => names.get(c.caregiverUserId) ?? 'Unknown' },
+            { header: 'Kind', cell: (c) => callKind(callExtras.get(c.id)?.kind ?? c.kind) },
+            { header: 'Status', cell: (c) => callStatus(c.status) },
             { header: 'Length', cell: (c) => (c.durationS === null ? '—' : duration(c.durationS)) },
-            { header: 'Ended because', cell: (c) => c.endedReason ?? '—' },
+            { header: 'Cost', cell: (c) => { const x = callExtras.get(c.id)?.costUsd; return x === null || x === undefined ? '—' : `$${x.toFixed(2)}`; }, align: 'right' },
+            { header: 'Summary', cell: (c) => { const x = callExtras.get(c.id); return x ? (x.hasSummary ? 'Yes' : 'No') : '—'; } },
+            { header: 'Ended because', cell: (c) => endedReason(c.endedReason) },
           ]}
         />
       </Section>
@@ -354,8 +358,8 @@ function FamilyDetail({ id }: { id: string }) {
           rowKey={(x) => x.id}
           columns={[
             { header: 'When', cell: (x) => when(x.createdAt) },
-            { header: 'What', cell: (x) => humanize(x.category) },
-            { header: 'How serious', cell: (x) => x.severity },
+            { header: 'What', cell: (x) => flagCategory(x.category) },
+            { header: 'How serious', cell: (x) => severity(x.severity) },
             { header: 'Reviewed', cell: (x) => (x.acknowledgedAt === null ? 'Not yet' : shortDate(x.acknowledgedAt)) },
           ]}
         />
@@ -368,9 +372,8 @@ function FamilyDetail({ id }: { id: string }) {
           <ul className="timeline">
             {[...f.timeline].sort((a, b2) => b2.at - a.at).map((t, i) => (
               <li key={i} data-testid="timeline-item">
-                <span className="muted">{when(t.at)}</span> · {t.source === 'audit' ? 'Staff: ' : t.source === 'billing' ? 'Billing: ' : ''}
-                {humanize(t.kind)}
-                {t.detail ? <span className="muted"> — {t.detail}</span> : null}
+                <span className="muted">{when(t.at)}</span> · {timelineLabel(t.source, t.kind)}
+                {t.detail ? <span className="muted"> — {t.source === 'billing' ? productName(t.detail) : t.detail}</span> : null}
               </li>
             ))}
           </ul>

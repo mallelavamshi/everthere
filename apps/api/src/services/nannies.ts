@@ -350,7 +350,10 @@ export async function nannySignIn(
   if (await isSuspended(env, row.user_id)) throw apiError('UNAUTHENTICATED', WRONG_LOGIN);
 
   try {
-    return await signInToken(env, row.user_id);
+    const token = await signInToken(env, row.user_id);
+    // Staff see this on the family page; a failure to record it never stops the sign-in.
+    await env.DB.prepare('UPDATE nanny_login SET last_sign_in_at = ? WHERE user_id = ?').bind(Date.now(), row.user_id).run().catch((e) => console.error('nanny sign-in: could not record the time', e));
+    return token;
   } catch (e) {
     console.error('nanny sign-in: Clerk sign-in token failed', e);
     await recordOps(env, { source: 'clerk', kind: 'signInToken_failed' });
