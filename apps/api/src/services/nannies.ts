@@ -206,14 +206,17 @@ export async function listNannies(
   };
 }
 
-/** New password, then every Clerk session she has is revoked, so other phones are signed out. */
-export async function resetNannyPassword(env: E, admin: ClerkAdmin, parentId: string, nannyId: string, password: string): Promise<void> {
-  const familyId = await nannyFamilyFor(env, parentId, nannyId);
+/** Runs the writes of a change in one batch; the owner path puts its audit row in the same batch. */
+type RunWrites = (stmts: D1PreparedStatement[]) => Promise<unknown>;
+
+/** The shared body of both resets: new password hash, then every Clerk session she has is revoked. */
+async function setNannyPassword(env: E, admin: ClerkAdmin, familyId: string, nannyId: string, password: string, run: RunWrites): Promise<void> {
   const hash = await hashPassword(password);
-  await env.DB
-    .prepare(`UPDATE nanny_login SET password_hash = ?, password_changed_at = ? WHERE user_id = ? AND family_id = ? AND ${LIVE}`)
-    .bind(hash, Date.now(), nannyId, familyId, REMOVED_HASH)
-    .run();
+  await run([
+    env.DB
+      .prepare(`UPDATE nanny_login SET password_hash = ?, password_changed_at = ? WHERE user_id = ? AND family_id = ? AND ${LIVE}`)
+      .bind(hash, Date.now(), nannyId, familyId, REMOVED_HASH),
+  ]);
   try {
     await admin.revokeSessions(nannyId);
   } catch (e) {
@@ -221,6 +224,31 @@ export async function resetNannyPassword(env: E, admin: ClerkAdmin, parentId: st
     await recordOps(env, { source: 'clerk', kind: 'revokeSessions_failed' });
     throw apiError('INTERNAL', "The password changed, but we couldn't sign them out on other phones. Please try again.");
   }
+}
+
+/** New password, then every Clerk session she has is revoked, so other phones are signed out. */
+export async function resetNannyPassword(env: E, admin: ClerkAdmin, parentId: string, nannyId: string, password: string): Promise<void> {
+  const familyId = await nannyFamilyFor(env, parentId, nannyId);
+  await setNannyPassword(env, admin, familyId, nannyId, password, (stmts) => env.DB.batch(stmts));
+}
+
+/**
+ * The owner console's reset: the same change as a parent's, with no ownership check. `run` receives the update so the
+ * caller can add its audit row to the same batch. The old password and every token issued before now stop working.
+ */
+export async function ownerResetNannyPassword(
+  env: E,
+  admin: ClerkAdmin,
+  nannyId: string,
+  password: string,
+  run: RunWrites = (stmts) => env.DB.batch(stmts),
+): Promise<void> {
+  const row = await env.DB
+    .prepare(`SELECT family_id FROM nanny_login WHERE user_id = ? AND ${LIVE}`)
+    .bind(nannyId, REMOVED_HASH)
+    .first<{ family_id: string }>();
+  if (!row) throw notFound();
+  await setNannyPassword(env, admin, row.family_id, nannyId, password, run);
 }
 
 /** Replaces the children she looks after; a kept child keeps its transcript-access setting. */

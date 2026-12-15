@@ -11,6 +11,7 @@ import { resolveStaff } from './staff';
 import { staffRoutes } from './routes/staff';
 import { healthRoutes } from './routes/health';
 import { overviewRoutes } from './routes/overview';
+import { familyRoutes } from './routes/families';
 import type { OwnerAppEnv } from './roles';
 
 export { requireRole } from './roles';
@@ -67,5 +68,6 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   app.route('/', staffRoutes);
   app.route('/', healthRoutes);
   app.route('/', overviewRoutes);
+  app.route('/', familyRoutes({ clerkAdmin: opts.clerkAdmin }));
   return app;
 }

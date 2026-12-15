@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ChildRulesView, PlanStatus, UsageView } from './api';
 
 export const STAFF_ROLES = ['owner', 'support'] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
@@ -14,6 +15,13 @@ export const AddStaffBody = z.object({
 export const ChangeStaffRoleBody = z.object({ role: z.enum(STAFF_ROLES), reason: Reason });
 
 export const RemoveStaffBody = z.object({ reason: Reason });
+
+/** Body of an owner action that needs only a reason (unsuspend, calls on, sign out, nanny reset). */
+export const ReasonBody = z.object({ reason: Reason });
+/** Body of an owner action that also needs a typed confirmation (suspend, calls off). */
+export const ConfirmedReasonBody = z.object({ reason: Reason, confirm: z.string().max(254).optional() });
+/** Minutes a day a family may call; null clears the override. */
+export const DailyCapBody = z.object({ minutes: z.number().int().min(1).max(1440).nullable(), reason: Reason });
 
 export const OVERVIEW_DAYS = [7, 30, 90] as const;
 export type OverviewDays = (typeof OVERVIEW_DAYS)[number];
@@ -42,4 +50,47 @@ export type OverviewView = {
   daycares: { pending: number; approved: number; familiesBrought: number; commissionOwedCents: number };
   deletionOverdue: number;
   capWarn: boolean;
+};
+
+export type OwnerSearchResult = {
+  families: { id: string; parentEmails: string[]; childNames: string[] }[];
+  people: { id: string; name: string; email: string; kind: 'parent' | 'nanny' | 'teacher' }[];
+  daycares: { id: string; name: string; status: string }[];
+};
+
+export type FamilyTimelineItem = {
+  at: number;
+  source: 'alert' | 'billing' | 'audit';
+  /** The alert kind, the store event type or the audit action. */
+  kind: string;
+  /** Audit: the staff member's reason. Billing: the store product, when there is one. Alerts carry none. */
+  detail: string | null;
+};
+
+/** Everything on the owner's family page. Times are epoch ms. */
+export type FamilyView = {
+  id: string;
+  createdAt: number;
+  suspendedAt: number | null;
+  callsPausedAt: number | null;
+  dailyMinutesCap: number | null;
+  parents: { id: string; name: string; email: string; suspendedAt: number | null }[];
+  nannies: { id: string; name: string; username: string; suspendedAt: number | null; lastCallAt: number | null }[];
+  daycares: { id: string; name: string; status: string }[];
+  children: { id: string; name: string; rules: ChildRulesView }[];
+  avatars: { id: string; userId: string; status: string; kind: string; approvedAt: number | null; napsterAgentId: string | null; disabledAt: number | null }[];
+  plan: { usage: UsageView; effectiveStatus: PlanStatus };
+  recentCalls: {
+    id: string;
+    childId: string | null;
+    caregiverUserId: string;
+    kind: string;
+    status: string;
+    startedAt: number;
+    endedAt: number | null;
+    durationS: number | null;
+    endedReason: string | null;
+  }[];
+  flags: { id: string; sessionId: string; category: string; severity: string; createdAt: number; acknowledgedAt: number | null }[];
+  timeline: FamilyTimelineItem[];
 };
