@@ -326,9 +326,21 @@ describe('Family page', () => {
     expect(screen.queryByRole('button', { name: 'Use as a demo avatar' })).not.toBeInTheDocument();
   });
 
-  it('links to the family’s calls and each avatar’s calls', async () => {
+  it('names the family by its first child, with the short id beside it', async () => {
     setup();
-    expect(await screen.findByRole('link', { name: 'See this family’s calls' })).toHaveAttribute('href', `/calls?family=${FID}`);
-    expect(screen.getByRole('link', { name: 'See calls' })).toHaveAttribute('href', '/calls?avatar=a1');
+    expect(await screen.findByRole('heading', { level: 1, name: `Kid's family ${FID.slice(0, 8)}` })).toBeInTheDocument();
+  });
+
+  it('never puts an email in the calls link', async () => {
+    setup({ fam: family({ children: [] , parents: [{ id: 'u1', name: '', email: 'mum@test.local', suspendedAt: null }] }) });
+    const link = await screen.findByRole('link', { name: 'See this family’s calls' });
+    expect(link.getAttribute('href')).not.toContain('mum');
+    expect(link).toHaveAttribute('href', `/calls?tab=history&family=${FID}&familyName=${encodeURIComponent(`Family ${FID.slice(0, 8)}`)}`);
+  });
+
+  it('links to the family’s calls and each avatar’s calls with readable names', async () => {
+    setup();
+    expect(await screen.findByRole('link', { name: 'See this family’s calls' })).toHaveAttribute('href', `/calls?tab=history&family=${FID}&familyName=${encodeURIComponent("Kid's family")}`);
+    expect(screen.getByRole('link', { name: 'See calls' })).toHaveAttribute('href', `/calls?tab=history&avatar=a1&avatarName=${encodeURIComponent('Photo with a stock voice (Mum)')}`);
   });
 });

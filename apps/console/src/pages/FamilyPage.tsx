@@ -9,7 +9,7 @@ import { useConfirmedAction, type Pending } from '../ui/useConfirmedAction';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
 import { duration, money, relativeTime, shortDate } from '../ui/format';
-import { avatarKind, avatarStatus, callKind, callStatus, daycareStatus, endedReason, flagCategory, productName, severity, timelineLabel } from '../ui/words';
+import { avatarKind, avatarStatus, callKind, callStatus, daycareStatus, endedReason, familyLabel, flagCategory, productName, severity, timelineLabel } from '../ui/words';
 
 const PLAN_WORDS: Record<PlanStatus, string> = {
   none: 'No plan',
@@ -123,10 +123,10 @@ function FamilyDetail({ id }: { id: string }) {
   return (
     <>
       <h1>
-        Family <span className="short-id">{id.slice(0, 8)}</span>
+        {familyLabel(f)} <span className="short-id">{id.slice(0, 8)}</span>
       </h1>
       <p className="muted">Joined {shortDate(f.createdAt)}</p>
-      <p><Link to={`/calls?family=${encodeURIComponent(id)}`}>See this family’s calls</Link></p>
+      <p><Link to={`/calls?tab=history&family=${encodeURIComponent(id)}&familyName=${encodeURIComponent(familyLabel(f, true))}`}>See this family’s calls</Link></p>
       <div role="status" className="notice">{notice}</div>
       {f.suspendedAt !== null ? <p className="banner-warn">This family is paused (since {when(f.suspendedAt)}). Nobody in it can sign in.</p> : null}
       {f.callsPausedAt !== null ? <p className="banner-warn">Calls are turned off for this family (since {when(f.callsPausedAt)}).</p> : null}
@@ -215,14 +215,21 @@ function FamilyDetail({ id }: { id: string }) {
             { header: 'Agent id', cell: (a) => (a.napsterAgentId ? <><code>{a.napsterAgentId}</code> <CopyButton text={a.napsterAgentId} label="Copy id" /></> : '—') },
             {
               header: 'Actions',
-              cell: (a) =>
-                <div className="actions">
-                  <Link to={`/calls?avatar=${encodeURIComponent(a.id)}`}>See calls</Link>
-                  {!owner || a.status === 'retired' ? null : a.disabledAt === null
-                      ? btn('Turn this avatar off', { title: 'Turn this avatar off', description: 'It will not take any calls until you turn it back on.', confirmText: 'OFF', danger: true, success: 'Avatar turned off.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/disable`, v).then(() => undefined) }, true)
-                      : btn('Turn this avatar back on', { title: 'Turn this avatar back on', description: 'It can take calls again.', success: 'Avatar turned back on.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/enable`, v).then(() => undefined) })}
-                  {owner && a.status === 'approved' && a.disabledAt === null ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
-                </div>,
+              cell: (a) => {
+                const parent = f.parents.find((p) => p.id === a.userId)?.name.trim();
+                const label = `${avatarKind(a.kind)}${parent ? ` (${parent})` : ''}`;
+                return (
+                  <div className="actions">
+                    <Link to={`/calls?tab=history&avatar=${encodeURIComponent(a.id)}&avatarName=${encodeURIComponent(label)}`}>See calls</Link>
+                    {!owner || a.status === 'retired' ? null : a.disabledAt === null ? (
+                      btn('Turn this avatar off', { title: 'Turn this avatar off', description: 'It will not take any calls until you turn it back on.', confirmText: 'OFF', danger: true, success: 'Avatar turned off.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/disable`, v).then(() => undefined) }, true)
+                    ) : (
+                      btn('Turn this avatar back on', { title: 'Turn this avatar back on', description: 'It can take calls again.', success: 'Avatar turned back on.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/enable`, v).then(() => undefined) })
+                    )}
+                    {owner && a.status === 'approved' && a.disabledAt === null ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
+                  </div>
+                );
+              },
             },
           ]}
         />

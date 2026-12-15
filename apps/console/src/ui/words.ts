@@ -110,3 +110,20 @@ export function speakerLabel(role: string | null | undefined): string {
   if (r === 'assistant' || r === 'agent' || r === 'avatar' || r === 'ai') return 'Avatar';
   return r ? humanize(r) : 'Someone';
 }
+
+type FamilyNames = { id: string; children: { name: string }[]; parents: { name: string; email: string }[] };
+
+/**
+ * A family in words: "Mia's family", else the first parent's name, else (never when `forUrl`) their email, else "Family 1a2b3c4d".
+ * Pass `forUrl` for anything put in an address, which must never carry an email.
+ */
+export function familyLabel(f: FamilyNames, forUrl = false): string {
+  const first = (s: string | undefined) => s?.trim().split(/\s+/)[0] || '';
+  const child = first(f.children[0]?.name);
+  if (child) return `${child}'s family`;
+  const parent = f.parents[0];
+  const name = parent?.name.trim();
+  if (name) return `${name}'s family`;
+  if (!forUrl && parent?.email.trim()) return `${parent.email.trim()}'s family`;
+  return `Family ${f.id.slice(0, 8)}`;
+}

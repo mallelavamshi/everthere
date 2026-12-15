@@ -200,6 +200,8 @@ function History() {
   const family = (params.get('family') ?? '').trim();
   const avatar = (params.get('avatar') ?? '').trim();
   const org = (params.get('org') ?? '').trim();
+  const familyName = (params.get('familyName') ?? '').trim();
+  const avatarName = (params.get('avatarName') ?? '').trim();
   const set = (next: Record<string, string | null>) => {
     setParams((p) => {
       const n = new URLSearchParams(p);
@@ -254,14 +256,14 @@ function History() {
         </select>
         {family ? (
           <span className="chip">
-            Family {short(family)}
-            <button type="button" aria-label="Stop filtering by this family" onClick={() => set({ family: null })}>×</button>
+            Family: {familyName || short(family)}
+            <button type="button" aria-label="Stop filtering by this family" onClick={() => set({ family: null, familyName: null })}>×</button>
           </span>
         ) : null}
         {avatar ? (
           <span className="chip">
-            Avatar {short(avatar)}
-            <button type="button" aria-label="Stop filtering by this avatar" onClick={() => set({ avatar: null })}>×</button>
+            Avatar: {avatarName || short(avatar)}
+            <button type="button" aria-label="Stop filtering by this avatar" onClick={() => set({ avatar: null, avatarName: null })}>×</button>
           </span>
         ) : null}
       </div>

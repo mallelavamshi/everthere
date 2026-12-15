@@ -163,6 +163,17 @@ describe('Call history', () => {
 
   const lastHistoryUrl = (calls: { url: string }[]) => new URL(calls.filter((c) => c.url.startsWith('/owner-api/owner/calls?')).at(-1)!.url, 'http://x').searchParams;
 
+  it('chips show the name from the address, and clearing removes both parameters', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup({ path: "/calls?family=fam1&familyName=Kid's%20family&avatar=av1&avatarName=Video%20(Mum)" });
+    expect(await screen.findByText("Family: Kid's family")).toBeInTheDocument();
+    expect(screen.getByText('Avatar: Video (Mum)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Stop filtering by this family' }));
+    expect(screen.queryByText(/Kid's family/)).not.toBeInTheDocument();
+    expect(screen.getByText('Avatar: Video (Mum)')).toBeInTheDocument();
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
   it('the daycare select sends orgId', async () => {
     const user = userEvent.setup();
     const { calls } = setup();
@@ -179,7 +190,8 @@ describe('Call history', () => {
     const q = lastHistoryUrl(calls);
     expect(q.get('familyId')).toBe('fam12345-aaaa');
     expect(q.get('avatarId')).toBe('av123456-bbbb');
-    expect(screen.getByText(/Family fam12345/)).toBeInTheDocument();
+    expect(screen.getByText('Family: fam12345')).toBeInTheDocument();
+    expect(screen.getByText('Avatar: av123456')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Stop filtering by this family' }));
     await user.click(await screen.findByRole('button', { name: 'Stop filtering by this avatar' }));
     await screen.findByText('Daycare demo');
@@ -188,7 +200,7 @@ describe('Call history', () => {
       expect(u.get('familyId')).toBeNull();
       expect(u.get('avatarId')).toBeNull();
     });
-    expect(screen.queryByText(/Family fam12345/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Family: /)).not.toBeInTheDocument();
   });
 });
 
