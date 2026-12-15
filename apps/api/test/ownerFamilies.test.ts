@@ -138,6 +138,9 @@ describe('family page', () => {
     await env.DB.prepare('UPDATE child SET birthday = ? WHERE id = ?').bind(next, f.child).run();
     v = (await (await call('GET', `/owner/families/${f.fam}`, SAM)).json()) as Json;
     expect(v.children[0].age).toBe(4);
+    await env.DB.prepare('UPDATE child SET birthday = ? WHERE id = ?').bind('2020-13-45', f.child).run();
+    v = (await (await call('GET', `/owner/families/${f.fam}`, SAM)).json()) as Json;
+    expect(v.children[0].age).toBeNull();
     await env.DB.prepare('UPDATE child SET birthday = NULL WHERE id = ?').bind(f.child).run();
     v = (await (await call('GET', `/owner/families/${f.fam}`, SAM)).json()) as Json;
     expect(v.children[0].age).toBeNull();

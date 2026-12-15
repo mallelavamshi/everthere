@@ -48,6 +48,7 @@ export function ageInYears(birthday: string | null, now: number): number | null 
   if (!m) return null;
   const t = new Date(now);
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
   let age = t.getUTCFullYear() - y;
   if (t.getUTCMonth() + 1 < mo || (t.getUTCMonth() + 1 === mo && t.getUTCDate() < d)) age -= 1;
   return age >= 0 ? age : null;

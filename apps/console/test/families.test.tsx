@@ -19,7 +19,7 @@ const family = (over: Record<string, unknown> = {}) => ({
   plan: { usage, effectiveStatus: 'active' },
   recentCalls: [{ id: 's1', childId: 'c1', caregiverUserId: 'n1', kind: 'child', status: 'closed', startedAt: 1_700_000_000_000, endedAt: 1_700_000_300_000, durationS: 300, endedReason: 'cap' }, { id: 's2', childId: 'c1', caregiverUserId: 'ghost', kind: 'child', status: 'ended', startedAt: 1_699_000_000_000, endedAt: null, durationS: null, endedReason: null }],
   flags: [{ id: 'fl1', sessionId: 's1', category: 'scared_of_person', severity: 'high', createdAt: 1_700_000_100_000, acknowledgedAt: null }],
-  timeline: [{ at: 1, source: 'audit', kind: 'family.suspend', detail: 'old' }, { at: 2, source: 'alert', kind: 'call.started', detail: null }],
+  timeline: [{ at: 1, source: 'audit', kind: 'family.suspend', detail: 'old' }, { at: 2, source: 'alert', kind: 'minutes', detail: null }, { at: 3, source: 'alert', kind: 'plan', detail: null }],
   ...over,
 });
 const billing = { plan: { usage, effectiveStatus: 'active', productId: 'plan_a', periodEnd: 1_800_000_000_000, isTrial: false }, grants: [], packs: [], events: [] };
@@ -306,7 +306,8 @@ describe('Family page', () => {
   it('lists the timeline newest first', async () => {
     setup();
     const items = await screen.findAllByTestId('timeline-item');
-    expect(items[0]).toHaveTextContent('Call started');
-    expect(items[1]).toHaveTextContent('Staff: Family paused');
+    expect(items[0]).toHaveTextContent('Plan needed');
+    expect(items[1]).toHaveTextContent('Out of minutes');
+    expect(items[2]).toHaveTextContent('Staff: Family paused');
   });
 });

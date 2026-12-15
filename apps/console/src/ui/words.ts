@@ -77,10 +77,9 @@ const AUDIT: Record<string, string> = {
 const ALERT: Record<string, string> = {
   summary: 'Call summary sent to parents',
   flag: 'Concern flagged to parents',
-  invite: 'Invitation sent',
-  avatar_ready: 'Avatar ready',
-  usage: 'Minutes warning sent',
-  call_started: 'Call started',
+  usage: 'Running low on minutes',
+  minutes: 'Out of minutes',
+  plan: 'Plan needed',
 };
 const BILLING: Record<string, string> = {
   INITIAL_PURCHASE: 'Started paying',
