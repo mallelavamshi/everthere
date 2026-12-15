@@ -35,3 +35,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .dialog textarea, .dialog input { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .dialog .error { color: var(--danger); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.segmented { display: inline-flex; gap: 4px; margin-bottom: 16px; }
+.stat-grid { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.bad { color: var(--danger); font-weight: 600; }
+.error { color: var(--danger); }
+.health-list { list-style: none; padding: 0; margin: 0 0 20px; }
+.health-list li { padding: 4px 0; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+.dot.green { background: #2e9e5b; }
+.dot.amber { background: #e0a21a; }
+.dot.red { background: var(--danger); }
+.bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 4px 0 8px; max-width: 420px; }
+.bar > div { height: 100%; background: var(--accent); }
+.bar.warn > div { background: var(--danger); }
