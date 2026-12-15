@@ -13,6 +13,8 @@ import { healthRoutes } from './routes/health';
 import { overviewRoutes } from './routes/overview';
 import { familyRoutes } from './routes/families';
 import { safetyRoutes } from './routes/safety';
+import { auditRoutes } from './routes/audit';
+import { switchRoutes } from './routes/switches';
 import { billingRoutes } from './routes/billing';
 import { avatarQueueRoutes, callRoutes } from './routes/calls';
 import type { OwnerAppEnv } from './roles';
@@ -76,5 +78,7 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   app.route('/', billingRoutes());
   app.route('/', avatarQueueRoutes({ napster: opts.napster }));
   app.route('/', callRoutes());
+  app.route('/', switchRoutes({ napster: opts.napster }));
+  app.route('/', auditRoutes);
   return app;
 }

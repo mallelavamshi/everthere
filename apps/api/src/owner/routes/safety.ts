@@ -84,6 +84,29 @@ async function requireNotRetired(env: Pick<Env, 'DB'>, id: string): Promise<void
   if (a.status === 'retired') throw apiError('INVALID', 'This avatar has been retired.');
 }
 
+/** Ends every live call, one audit row each plus one for the sweep. Shared by the calls page and the switches page. */
+export async function endAllCalls(
+  env: Env,
+  staff: Staff,
+  n: SessionNapster,
+  body: { reason: string; confirm?: string },
+): Promise<{ count: number }> {
+  requireConfirm(body.confirm, 'END');
+  const { results } = await env.DB.prepare(`SELECT id FROM comfort_session WHERE ${LIVE_SESSION_SQL} ORDER BY started_at`).all<{ id: string }>();
+  let count = 0;
+  for (const s of results) {
+    const now = Date.now();
+    const audit = auditStmt(env, staff, { action: 'call.end', targetType: 'session', targetId: s.id, reason: body.reason, details: {} }, now);
+    try {
+      if (await endLiveCall(env, n, s.id, now, [audit])) count++;
+    } catch (e) {
+      console.error('owner end-all: could not end a call', s.id, e);
+    }
+  }
+  await auditedBatch(env, staff, { action: 'call.end_all', targetType: 'session', targetId: null, reason: body.reason, details: { count } }, []);
+  return { count };
+}
+
 export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   const r = new Hono<OwnerAppEnv>();
   const both = requireRole('owner', 'support');
@@ -187,22 +210,7 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   // Registered before the `:id` route so "end-all" is never read as a call id.
   r.post('/owner/calls/end-all', ownerOnly, async (c) => {
     const body = ConfirmedReasonBody.parse(await readJson(c));
-    requireConfirm(body.confirm, 'END');
-    const { results } = await c.env.DB.prepare(`SELECT id FROM comfort_session WHERE ${LIVE_SESSION_SQL} ORDER BY started_at`).all<{ id: string }>();
-    const n = napster(c.env);
-    const staff = c.get('staff');
-    let count = 0;
-    for (const s of results) {
-      const now = Date.now();
-      const audit = auditStmt(c.env, staff, { action: 'call.end', targetType: 'session', targetId: s.id, reason: body.reason, details: {} }, now);
-      try {
-        if (await endLiveCall(c.env, n, s.id, now, [audit])) count++;
-      } catch (e) {
-        console.error('owner end-all: could not end a call', s.id, e);
-      }
-    }
-    await auditedBatch(c.env, staff, { action: 'call.end_all', targetType: 'session', targetId: null, reason: body.reason, details: { count } }, []);
-    return c.json({ count });
+    return c.json(await endAllCalls(c.env, c.get('staff'), napster(c.env), body));
   });
 
   r.post('/owner/calls/:id/end', ownerOnly, async (c) => {
