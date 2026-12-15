@@ -1,6 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
 
-// An invite token is a secret link: it is never logged, never put in a URL we build, and it lives only here
+// An invite token is a secret link: it is never logged, never put in a URL we show or send anywhere but the invite's own pages, and it lives only here
 // (Capacitor Preferences) until the invite is accepted or found dead, then it is removed. It survives sign-out on purpose,
 // so a parent who has to switch email accounts doesn't lose it.
 

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
@@ -43,6 +43,8 @@ let calls: Call[] = [];
 let children: { id: string; name: string }[] = [];
 let mine: { id: string; orgName: string; childName: string }[] = [];
 let peekMasked = 'p•••@gmail.com';
+let needsConsent = false;
+let consented = false;
 let acceptError: { code: string; message: string; status: number } | null = null;
 
 beforeEach(() => {
@@ -52,6 +54,8 @@ beforeEach(() => {
   children = [];
   mine = [];
   acceptError = null;
+  needsConsent = false;
+  consented = false;
   peekMasked = 'p•••@gmail.com';
   forgetInviteAnswers();
   appHandlers.state = [];
@@ -64,10 +68,19 @@ beforeEach(() => {
       const method = (init.method ?? 'GET').toUpperCase();
       const path = new URL(String(url), 'http://x').pathname.replace(/^.*\/api/, '');
       calls.push({ method, path, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
+      if (method === 'POST' && path === '/children') {
+        children.push({ id: 'kid1', name: calls[calls.length - 1]!.body.name });
+        return json({ id: 'kid1' }, 201);
+      }
+      if (method === 'POST' && path === '/me/consent') {
+        consented = true;
+        return json({ parentConsentAt: 1 });
+      }
       if (path === '/children') return json({ children });
       if (path === '/family-invites/mine') return json(mine);
       if (path === '/family-invites/peek') return json({ orgName: 'Little Sprouts Daycare', childName: 'Mia', emailMasked: peekMasked });
       if (path === '/family-invites/accept') {
+        if (needsConsent && !consented && children.length === 0) return json({ error: { code: 'INVALID', message: "Please confirm you're the parent or guardian" } }, 400);
         if (acceptError) return json({ error: { code: acceptError.code, message: acceptError.message } }, acceptError.status);
         return json({ ok: true, orgName: 'Little Sprouts Daycare', childId: 'c9' });
       }
@@ -316,6 +329,75 @@ describe('consent first', () => {
     expect(await screen.findByText("You're connected to Little Sprouts Daycare.")).toBeInTheDocument();
     expect(accepts()).toHaveLength(2);
     expect(await getPendingToken('invite')).toBeNull();
+  });
+});
+
+describe('a new parent finishing the first-child step', () => {
+  it('the invite is not accepted until the child exists, then the picker offers that child', async () => {
+    const { ParentStart } = await import('../src/features/onboarding/ParentStart');
+    needsConsent = true;
+    await setPendingToken('invite', TOKEN);
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <SessionProvider me={me}>
+            <InviteBridge />
+            <ParentStart />
+          </SessionProvider>
+        </MemoryRouter>
+        <Toaster />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(accepts()).toHaveLength(1)); // refused: consent first
+    await user.type(screen.getByLabelText(/first name/i), 'Leo');
+    fireEvent.change(screen.getByLabelText(/birthday/i), { target: { value: '2022-03-04' } });
+    await user.click(screen.getByRole('checkbox', { name: /parent or guardian/i }));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByText('Which child goes to Little Sprouts Daycare?')).toBeInTheDocument();
+    const at = (p: string) => calls.findIndex((c) => c.path === p && c.method === 'POST');
+    expect(accepts()).toHaveLength(1); // nothing accepted between the consent and the child
+    expect(at('/me/consent')).toBeGreaterThan(calls.indexOf(accepts()[0]!));
+    expect(peeks()[0] && calls.indexOf(peeks()[0]!)).toBeGreaterThan(at('/children'));
+    expect(screen.getByRole('button', { name: 'Leo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Mia' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Leo' }));
+    await waitFor(() => expect(accepts()).toHaveLength(2));
+    expect(accepts()[1]!.body).toEqual({ token: TOKEN, existingChildId: 'kid1' });
+  });
+
+  it('resumes while waiting for the consent step do not post accept again', async () => {
+    needsConsent = true;
+    await setPendingToken('invite', TOKEN);
+    mount();
+    await waitFor(() => expect(accepts()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    await resume();
+    await resume();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(accepts()).toHaveLength(1);
+  });
+
+  it('closing a picker opened from the prompt counts as Not now', async () => {
+    mine = [{ id: 'i1', orgName: 'Little Sprouts Daycare', childName: 'Mia' }];
+    children = [{ id: 'c1', name: 'Leo' }];
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
+    await screen.findByText('Which child goes to Little Sprouts Daycare?');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByText(/Which child/)).toBeNull());
+    await new Promise((r) => setTimeout(r, 60));
+    await waitFor(() => expect(screen.queryByText('Little Sprouts Daycare invited you to connect Mia')).toBeNull());
+  });
+
+  it('a prompt Accept before the first child says to add the child first', async () => {
+    needsConsent = true;
+    mine = [{ id: 'i1', orgName: 'Little Sprouts Daycare', childName: 'Mia' }];
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
+    expect(await screen.findByText('Add your child first, then try again.')).toBeInTheDocument();
   });
 });
 

@@ -45,11 +45,11 @@ export function ParentStart() {
       if (!alreadyAgreed && !done.current.consent) {
         await api('/me/consent', { method: 'POST' });
         done.current.consent = true;
-        pokePendingInvite(); // a daycare invite waiting for this step can go through now
       }
       if (!done.current.child) {
         await api('/children', { method: 'POST', json: { name: name.trim(), birthday, timezone: defaultTimezone() } });
         done.current.child = true;
+        pokePendingInvite(); // a daycare invite waiting for the parent step goes through now, with this child to choose
       }
       await setRolePref('parent');
       // The parent routes check the roles in /api/me: refresh it BEFORE navigating or they would bounce us back.

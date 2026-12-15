@@ -37,11 +37,14 @@ interface MyInvite {
 // Neither is asked again until a new link arrives (a different token) or the app restarts.
 const wrongEmailFor = new Set<string>();
 const pickerClosedFor = new Set<string>();
+// Waiting tokens the server said need the "I'm the parent" step first: not tried again until that step is done.
+const consentWaitFor = new Set<string>();
 const memoryKey = (userId: string, kind: 'invite' | 'director', token: string) => `${userId}:${kind}:${token}`;
 /** Tests: a fresh launch. */
 export function forgetInviteAnswers(): void {
   wrongEmailFor.clear();
   pickerClosedFor.clear();
+  consentWaitFor.clear();
 }
 
 /**
@@ -119,7 +122,10 @@ export function InviteBridge() {
           // A waiting token is simply kept and tried again right after the consent step. A prompt's Accept can't wait that way.
           if (inviteId) {
             setWaitConsent((s) => new Set(s).add(inviteId));
-            toast.info('Finish setting up your account first, then try again.');
+            toast.info('Add your child first, then try again.');
+          } else {
+            const token = await getPendingToken(kind);
+            if (token) consentWaitFor.add(memoryKey(userId, kind, token));
           }
           return;
         case 'failed':
@@ -129,7 +135,7 @@ export function InviteBridge() {
           return;
       }
     },
-    [wrongEmail],
+    [wrongEmail, userId],
   );
 
   const fetchChildren = useCallback(async (): Promise<ChildView[]> => {
@@ -175,11 +181,11 @@ export function InviteBridge() {
     running.current = true;
     try {
       const director = await getPendingToken('director');
-      if (director && !wrongEmailFor.has(memoryKey(userId, 'director', director))) {
+      if (director && !wrongEmailFor.has(memoryKey(userId, 'director', director)) && !consentWaitFor.has(memoryKey(userId, 'director', director))) {
         await finish(await acceptPendingDirectorInvite(api), 'director');
       }
       const token = await getPendingToken('invite');
-      if (token && !uiRef.current && !wrongEmailFor.has(memoryKey(userId, 'invite', token)) && !pickerClosedFor.has(memoryKey(userId, 'invite', token))) {
+      if (token && !uiRef.current && !wrongEmailFor.has(memoryKey(userId, 'invite', token)) && !pickerClosedFor.has(memoryKey(userId, 'invite', token)) && !consentWaitFor.has(memoryKey(userId, 'invite', token))) {
         await begin({});
       }
     } finally {
@@ -198,6 +204,7 @@ export function InviteBridge() {
     const offResume = onAppResume(() => void runRef.current());
     const offLink = onPendingInvite(() => {
       setWaitConsent(new Set());
+      consentWaitFor.clear();
       setMineRev((n) => n + 1);
       void runRef.current();
     });
@@ -233,7 +240,12 @@ export function InviteBridge() {
   };
 
   const closePicker = () => {
-    if (uiRef.current?.kind === 'pick' && uiRef.current.key) pickerClosedFor.add(uiRef.current.key);
+    const open = uiRef.current;
+    if (open?.kind === 'pick') {
+      if (open.key) pickerClosedFor.add(open.key);
+      const id = open.source.inviteId;
+      if (id) setNotNow((s) => new Set(s).add(id)); // closing a picker that came from the prompt is "Not now"
+    }
     setUi(null);
     setActing(null);
   };
