@@ -207,7 +207,7 @@ describe('credit guard admin', () => {
     const s = setup();
     await env.DB.prepare('UPDATE credit_guard SET spent_usd = 12.5 WHERE id = 1').run();
     const get = await s.request('/api/admin/credit-guard', admin('GET'));
-    expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 12.5 });
+    expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 12.5, period: 'lifetime' });
     const put = await s.request('/api/admin/credit-guard', admin('PUT', { capUsd: 90 }));
     expect(put.status).toBe(200);
     expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 12.5, period: 'lifetime' });
