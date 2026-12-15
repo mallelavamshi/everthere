@@ -12,6 +12,7 @@ import { staffRoutes } from './routes/staff';
 import { healthRoutes } from './routes/health';
 import { overviewRoutes } from './routes/overview';
 import { familyRoutes } from './routes/families';
+import { safetyRoutes } from './routes/safety';
 import type { OwnerAppEnv } from './roles';
 
 export { requireRole } from './roles';
@@ -69,5 +70,6 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   app.route('/', healthRoutes);
   app.route('/', overviewRoutes);
   app.route('/', familyRoutes({ clerkAdmin: opts.clerkAdmin }));
+  app.route('/', safetyRoutes({ napster: opts.napster }));
   return app;
 }

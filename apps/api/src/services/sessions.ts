@@ -45,6 +45,46 @@ export const loadSession = (env: E, id: string) => env.DB.prepare('SELECT * FROM
 
 export const isActive = (s: Pick<SessionRow, 'status' | 'ended_at'>): boolean => s.ended_at == null && LIVE_STATUSES.has(s.status);
 
+/** SQL for "this call is still live": the statuses a call can be in before it ends. */
+export const LIVE_SESSION_SQL = `status IN ('pending', 'started', 'active') AND ended_at IS NULL`;
+
+/**
+ * Drops the Napster connection (errors ignored), then marks the live session closed with `reason`, its duration capped
+ * at `maxS` seconds. True when this call ended it (false when it had already ended).
+ */
+export async function closeLiveSession(
+  env: E,
+  napster: Pick<SessionNapster, 'deleteConnection'>,
+  s: { id: string; napster_session_id: string | null },
+  reason: 'cap' | 'owner',
+  now: number,
+  maxS: number,
+): Promise<boolean> {
+  if (s.napster_session_id) {
+    await napster.deleteConnection(s.napster_session_id).catch((e) => console.warn('deleteConnection failed', s.id, e));
+  }
+  // `reason` is a closed union, so it is written as a literal (cron tests match the SQL text).
+  const res = await env.DB
+    .prepare(
+      `UPDATE comfort_session
+       SET status = 'closed', ended_at = ?, ended_reason = '${reason}',
+           duration_s = COALESCE(duration_s, MIN(?, MAX(0, CAST((? - started_at) / 1000 AS INTEGER))))
+       WHERE id = ? AND ended_at IS NULL`,
+    )
+    .bind(now, maxS, now, s.id)
+    .run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+/** Staff ending a call that is live right now. False when the call is not live (or does not exist). */
+export async function endLiveCall(env: E, napster: Pick<SessionNapster, 'deleteConnection'>, sessionId: string, now: number): Promise<boolean> {
+  const s = await env.DB
+    .prepare(`SELECT id, napster_session_id FROM comfort_session WHERE id = ? AND ${LIVE_SESSION_SQL}`)
+    .bind(sessionId)
+    .first<{ id: string; napster_session_id: string | null }>();
+  return s ? closeLiveSession(env, napster, s, 'owner', now, Math.round(LIMITS.sessionMaxMs / 1000)) : false;
+}
+
 /**
  * A pending/started child session older than this can no longer be live (Napster caps sessions at sessionMaxMs),
  * so it stops holding the child's slot even if nothing has closed it yet (crash, lost end call). Sweeps close it later.

@@ -94,3 +94,28 @@ export type FamilyView = {
   flags: { id: string; sessionId: string; category: string; severity: string; createdAt: number; acknowledgedAt: number | null }[];
   timeline: FamilyTimelineItem[];
 };
+
+export const FLAG_REVIEW_STATUSES = ['resolved', 'dismissed', 'escalated'] as const;
+export type FlagReviewStatus = (typeof FLAG_REVIEW_STATUSES)[number];
+/** Reviewing a safety flag: the outcome, a note kept only on the review, and the reason staff acted. */
+export const FlagReviewBody = z.object({
+  status: z.enum(FLAG_REVIEW_STATUSES),
+  note: z.string().trim().max(2000).nullish(),
+  reason: Reason,
+});
+
+/** One parent report or serious concern in the safety queue. */
+export type SafetyItem = {
+  flagId: string;
+  sessionId: string;
+  at: number;
+  category: string;
+  severity: string;
+  quote: string | null;
+  /** 'open' until staff review it. */
+  status: 'open' | FlagReviewStatus;
+  familyId: string | null;
+  avatarId: string;
+  childFirstName: string | null;
+};
+export type SafetyItemView = SafetyItem & { context: { speaker: string; text: string }[] };

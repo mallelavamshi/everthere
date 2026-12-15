@@ -3,6 +3,7 @@ import type { Env } from './env';
 import { napster as makeNapster, type NapsterClient } from './napster/client';
 import { advanceAvatar, deleteDueRawFiles, finishDeferredRetirements, type AvatarNapster, type AvatarRow } from './services/avatars';
 import { resetDemoWorld } from './services/demo';
+import { closeLiveSession } from './services/sessions';
 import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
@@ -65,19 +66,7 @@ export async function capOverdue(env: Env, napster: CronNapster, now: number): P
   let closed = 0;
   for (const r of results) {
     const maxS = Math.round((r.max_call_ms ?? LIMITS.sessionMaxMs) / 1000);
-    if (r.napster_session_id) {
-      await napster.deleteConnection(r.napster_session_id).catch((e) => console.warn('cron: deleteConnection failed', r.id, e));
-    }
-    const res = await env.DB
-      .prepare(
-        `UPDATE comfort_session
-         SET status = 'closed', ended_at = ?, ended_reason = 'cap',
-             duration_s = COALESCE(duration_s, MIN(?, MAX(0, CAST((? - started_at) / 1000 AS INTEGER))))
-         WHERE id = ? AND ended_at IS NULL`,
-      )
-      .bind(now, maxS, now, r.id)
-      .run();
-    closed += res.meta.changes ?? 0;
+    if (await closeLiveSession(env, napster, r, 'cap', now, maxS)) closed++;
   }
   return closed;
 }
