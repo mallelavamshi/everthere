@@ -10,7 +10,7 @@ export interface PlanOption {
   /** Pass to buy(). */
   id: string;
   kind: PlanKind;
-  /** The store's own formatted price, e.g. "$24.99". */
+  /** The store's own formatted price, e.g. "$39.00". */
   price: string;
   /**
    * Days of free trial this family can still get on this plan, or null for none. Google Play returns only the offers

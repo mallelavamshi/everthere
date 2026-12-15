@@ -15,13 +15,13 @@ These came out of the 2.0 build reviews. None of them blocks Internal testing. F
 
 - **Free trial button.** Test with a license-tester account twice: once that has never had the trial (the button should say "Start 7-day free trial") and once that has (the button should show the price straight away).
 - **Credit guard.** Choose the production cap with `PUT /api/admin/credit-guard` (see `launch-checklist.md`).
-- **First real `cost_usd`.** Compare it with the $24.99 / 150-minute price to confirm the margin.
+- **First real `cost_usd`.** Compare it with the $39 / 200-minute price to confirm the margin.
 
 ## Known limits, by design for now
 
 - **Parents can't start a call themselves.** Only a nanny, a daycare login or a shared tablet can start one.
 - **A nanny's children can't be changed after they're added.** To change them, remove the nanny and add them again.
-- **Daycare billing and limits.** These are the next phase.
+- **Daycare calls.** A daycare has no minutes of its own: its calls use the family's plan and minutes. Daycare approval, invites and rewards come with the owner console.
 - **Upgrading from 1.2 to 2.0.** The 1.2 Play install updates to 2.0 and moves to the new production stack, so 1.2 accounts don't carry over.
 
 ## Cleanup to ask about

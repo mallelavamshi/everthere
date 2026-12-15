@@ -403,3 +403,9 @@ New migrations start at `0007_*`. They run on the fresh production D1. Note: the
 - the exact prompt layout within the 6,000-character budget;
 - the order of work inside the one release, provided the MP4 spike and the Napster enablement check come first;
 - the visual design of new screens, which follows the existing app style.
+
+## Owner decisions after the build (2026-12-14)
+
+- **Price:** one plan, $39 a month with 200 minutes. There's no yearly plan. The 7-day trial with 30 minutes and the $7.99 60-minute pack stay the same.
+- **Daycare calls:** a daycare has no minutes of its own. A teacher's or classroom tablet's call needs the family's plan and uses its minutes, and still follows the daycare's own rules.
+- **Daycares in the owner-console work:** approval before inviting families, invites by emailed link tied to the parent's email, a flat commission per paying family, no free trial for daycare-invited families, and a demo parent and child with 200 demo minutes per daycare.

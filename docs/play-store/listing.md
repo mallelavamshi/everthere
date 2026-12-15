@@ -55,7 +55,7 @@ SAFE BY DESIGN
 • Delete a child, or your whole account, at any time in the app.
 
 PLANS
-EverThere Family: $24.99 a month or $199.99 a year, with 150 call minutes every month. Start with a 7-day free trial that includes 30 minutes. Need more? Buy a 60-minute pack for $7.99. Cancel any time in Google Play.
+EverThere Family: $39 a month, with 200 call minutes every month. Start with a 7-day free trial that includes 30 minutes. Need more? Buy a 60-minute pack for $7.99. Cancel any time in Google Play.
 
 Available in the United States, for adults 18 and over.
 
@@ -78,14 +78,13 @@ EverThere 2.0
 
 | Product | Type | Price (US) | Notes |
 |---|---|---|---|
-| `everthere_family` base plan monthly | Subscription | $24.99 per month | 7-day free trial offer; 150 min/month |
-| `everthere_family` base plan yearly | Subscription | $199.99 per year | 7-day free trial offer; 150 min/month |
+| `everthere_family` base plan monthly | Subscription | $39.00 per month | 7-day free trial offer; 200 min/month |
 | `minutes_60` | In-app product (consumable) | $7.99 | 60 call minutes |
 
 Subscription description (Play shows it on the purchase sheet):
 
 ```
-Live avatar calls with your child's parent avatar. 150 call minutes every month. Start with a 7-day free trial that includes 30 minutes. Renews automatically; cancel any time in Google Play.
+Live avatar calls with your child's parent avatar. 200 call minutes every month. Start with a 7-day free trial that includes 30 minutes. Renews automatically; cancel any time in Google Play.
 ```
 
 Terms of use: https://[domain]/terms. Set the app's countries to United States only before the first release.

@@ -7,7 +7,7 @@ import { PRIVACY_URL, TERMS_URL } from './links';
 import * as purchases from './purchases';
 import type { PlanKind } from './purchases';
 
-const FALLBACK_PRICE: Record<PlanKind, string> = { monthly: '$24.99', yearly: '$199.99' };
+const FALLBACK_PRICE: Record<PlanKind, string> = { monthly: '$39.00', yearly: '' };
 const LABEL: Record<PlanKind, string> = { monthly: 'Monthly', yearly: 'Yearly' };
 const PER: Record<PlanKind, string> = { monthly: '/month', yearly: '/year' };
 
@@ -74,7 +74,7 @@ export function Paywall() {
       <div className="flex flex-col gap-4 pt-1">
         <div>
           <h2 className="text-[24px] font-semibold text-ink">EverThere Family</h2>
-          <p className="mt-1 text-[16px] leading-snug text-ink">About 35 calls a month. Both parents, unlimited kids, up to 3 nannies.</p>
+          <p className="mt-1 text-[16px] leading-snug text-ink">About 45 calls a month. Both parents, unlimited kids, up to 3 nannies.</p>
         </div>
 
         {pending || (!plans && !unavailable && familyId) ? (
@@ -112,7 +112,7 @@ export function Paywall() {
 
         {plans ? null : (
           <p className="text-[13px] leading-snug text-mutedText">
-            Plans renew automatically at $24.99/month (or $199.99/year) until you cancel in Google Play.
+            The plan renews automatically at $39/month until you cancel in Google Play.
           </p>
         )}
         <div className="flex justify-center gap-6 text-[14px]">

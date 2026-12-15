@@ -22,7 +22,7 @@ Names of secrets only; never paste a value into the repo or a chat. Nothing belo
 
 - [ ] Clerk: create a production instance on the domain; enable sign-in with **username** (plus email); copy the `pk_live_` publishable key and the `sk_live_` secret key.
 - [ ] Napster: confirm the production key has digital twins enabled; create the companion webhook pointing at `https://<prod-api>/api/webhooks/napster` and note its signing secret.
-- [ ] Google Play Console: create the app (US only), and the products: subscription `everthere_family` with monthly ($24.99) and yearly ($199.99) base plans, each with a 7-day free-trial offer; in-app product `minutes_60` ($7.99). Add the reviewer account in App access (see `listing.md`).
+- [ ] Google Play Console: create the app (US only), and the products: subscription `everthere_family` with a monthly ($39.00) base plan and a 7-day free-trial offer (no yearly plan); in-app product `minutes_60` ($7.99). Add the reviewer account in App access (see `listing.md`).
 - [ ] RevenueCat: new project linked to Play; entitlement `family`; attach `everthere_family` (monthly, yearly) and `minutes_60`; copy the Android public SDK key; webhook URL `https://<prod-api>/api/webhooks/revenuecat` with Authorization header `Bearer <value you choose>` (that value is `REVENUECAT_WEBHOOK_AUTH`).
 - [ ] Firebase: new project, Android app `app.everthere`; download `google-services.json` into `apps/mobile/android/app/` (it is gitignored: check `git status` does not list it); create a service account key (JSON) for FCM.
 

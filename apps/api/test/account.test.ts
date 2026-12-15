@@ -208,7 +208,7 @@ async function seedFamilyOwned(e: Env, p: string) {
     ],
     family_subscription: [{ family_id: fam, status: 'active', is_trial: 0, updated_at: NOW }],
     minute_pack: [{ id: `${p}.pack`, family_id: fam, minutes: 60, purchased_at: NOW, store_txn_id: `${p}.txn` }],
-    usage_entry: [{ session_id: `${p}.s1`, family_id: fam, seconds: 120, window_start: NOW, created_at: NOW, included_s: 9000 }],
+    usage_entry: [{ session_id: `${p}.s1`, family_id: fam, seconds: 120, window_start: NOW, created_at: NOW, included_s: 12000 }],
   });
 }
 

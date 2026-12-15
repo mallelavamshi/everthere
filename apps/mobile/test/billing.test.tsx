@@ -20,7 +20,7 @@ const p = vi.hoisted(() => {
     BillingUnavailableError,
     configure: vi.fn(async (_id: string) => {}),
     offerings: vi.fn(async () => ({
-      monthly: { id: 'm', kind: 'monthly' as const, price: '$24.99', freeTrialDays: 7 as number | null },
+      monthly: { id: 'm', kind: 'monthly' as const, price: '$39.00', freeTrialDays: 7 as number | null },
       yearly: { id: 'y', kind: 'yearly' as const, price: '$199.99', freeTrialDays: 7 as number | null },
     })),
     buy: vi.fn(async (_id: string) => true),
@@ -33,7 +33,7 @@ vi.mock('../src/features/billing/purchases', () => p);
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const leo = { id: 'c1', name: 'Leo', familyId: 'fam1' } as ChildView;
 const usage = (o: Partial<UsageView> = {}): UsageView => ({
-  status: 'active', includedSeconds: 9000, packSeconds: 0, usedSeconds: 3125, windowStart: 0, windowEnd: Date.UTC(2027, 0, 20, 12), renewsAt: Date.UTC(2027, 0, 20, 12), ...o,
+  status: 'active', includedSeconds: 12000, packSeconds: 0, usedSeconds: 3125, windowStart: 0, windowEnd: Date.UTC(2027, 0, 20, 12), renewsAt: Date.UTC(2027, 0, 20, 12), ...o,
 });
 
 function stub(u: UsageView = usage()) {
@@ -63,11 +63,11 @@ describe('Paywall', () => {
   it('shows both prices, the trial button, the auto-renew text and Terms/Privacy links', async () => {
     stub();
     mount(<Paywall />);
-    expect(await screen.findByText(/\$24\.99\/month/, { selector: 'span' })).toBeInTheDocument();
+    expect(await screen.findByText(/\$39\.00\/month/, { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText(/\$199\.99\/year/, { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start 7-day free trial' })).toBeInTheDocument();
-    expect(screen.getByText('Free for 7 days, then $24.99/month. Renews automatically until you cancel in Google Play.')).toBeInTheDocument();
-    expect(screen.getByText('About 35 calls a month. Both parents, unlimited kids, up to 3 nannies.')).toBeInTheDocument();
+    expect(screen.getByText('Free for 7 days, then $39.00/month. Renews automatically until you cancel in Google Play.')).toBeInTheDocument();
+    expect(screen.getByText('About 45 calls a month. Both parents, unlimited kids, up to 3 nannies.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', expect.stringMatching(/terms$/));
     expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', expect.stringMatching(/privacy$/));
   });
@@ -86,14 +86,14 @@ describe('Paywall', () => {
   it('a family that already used the trial sees "Subscribe" and a charge that starts today (final review I6)', async () => {
     stub();
     p.offerings.mockResolvedValueOnce({
-      monthly: { id: 'm', kind: 'monthly' as const, price: '$24.99', freeTrialDays: null },
+      monthly: { id: 'm', kind: 'monthly' as const, price: '$39.00', freeTrialDays: null },
       yearly: { id: 'y', kind: 'yearly' as const, price: '$199.99', freeTrialDays: null },
     });
     const user = userEvent.setup();
     mount(<Paywall />);
     expect(await screen.findByRole('button', { name: 'Subscribe' })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/free|trial/i);
-    expect(screen.getByText("You're charged $24.99 today. Renews automatically at $24.99/month until you cancel in Google Play.")).toBeInTheDocument();
+    expect(screen.getByText("You're charged $39.00 today. Renews automatically at $39.00/month until you cancel in Google Play.")).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /Yearly/ }));
     expect(screen.getByText("You're charged $199.99 today. Renews automatically at $199.99/year until you cancel in Google Play.")).toBeInTheDocument();
   });
@@ -111,7 +111,7 @@ describe('UsageScreen', () => {
   it('shows minutes used with the refresh date, the pack button, Play link and restore', async () => {
     stub();
     mount(<UsageScreen />);
-    expect(await screen.findByText(/52 of 150 minutes used · refreshes Jan 20/)).toBeInTheDocument();
+    expect(await screen.findByText(/52 of 200 minutes used · refreshes Jan 20/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Buy 60 minutes ($7.99)' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Manage in Google Play' })).toHaveAttribute('href', 'https://play.google.com/store/account/subscriptions');
     expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeInTheDocument();

@@ -149,7 +149,7 @@ export type PlanStatus = 'none' | 'trial' | 'active' | 'grace' | 'cancelled' | '
 /** GET /api/families/:id/usage (parents only). Times are epoch ms; durations are seconds. */
 export interface UsageView {
   status: PlanStatus;
-  /** 9000 (150 min) a month while active, in grace or cancelled-but-paid; 1800 (30 min) for the whole trial; else 0. */
+  /** 12000 (200 min) a month while active, in grace or cancelled-but-paid; 1800 (30 min) for the whole trial; else 0. */
   includedSeconds: number;
   /** Pack seconds left (after any used this window): minutes left = max(0, included - used) + packSeconds. */
   packSeconds: number;

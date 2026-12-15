@@ -19,16 +19,16 @@ beforeEach(() => rc.getOfferings.mockReset());
 
 describe('offerings and the free trial', () => {
   it('an eligible family gets the trial length from the free phase', async () => {
-    rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$24.99', week), pkg('y', 'ANNUAL', '$199.99', days(7))] } });
+    rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$39.00', week), pkg('y', 'ANNUAL', '$199.99', days(7))] } });
     const o = await offerings();
-    expect(o.monthly).toEqual({ id: 'm', kind: 'monthly', price: '$24.99', freeTrialDays: 7 });
+    expect(o.monthly).toEqual({ id: 'm', kind: 'monthly', price: '$39.00', freeTrialDays: 7 });
     expect(o.yearly).toEqual({ id: 'y', kind: 'yearly', price: '$199.99', freeTrialDays: 7 });
   });
 
   it('no free phase (trial used, or not on Google Play) means no trial', async () => {
-    rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$24.99', null), pkg('y', 'ANNUAL', '$199.99', undefined)] } });
+    rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$39.00', null), pkg('y', 'ANNUAL', '$199.99', undefined)] } });
     const o = await offerings();
-    expect(o.monthly).toEqual({ id: 'm', kind: 'monthly', price: '$24.99', freeTrialDays: null });
+    expect(o.monthly).toEqual({ id: 'm', kind: 'monthly', price: '$39.00', freeTrialDays: null });
     expect(o.yearly?.freeTrialDays).toBeNull();
   });
 });

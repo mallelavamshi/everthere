@@ -310,12 +310,12 @@ describe('summary, flag and usage pushes', () => {
     await seedRows(env, {
       family_subscription: [{ family_id: f, status: 'active', is_trial: 0, product_id: 'everthere_family:monthly', updated_at: 1, sub_started_at: anchor, period_end: NOW + 20 * 24 * 60 * MIN }],
     });
-    await seedRows(env, { usage_entry: [{ session_id: 'pfs3-old', family_id: f, seconds: 7000, window_start: windowStart(anchor, NOW), included_s: 9000, created_at: 1 }] });
+    await seedRows(env, { usage_entry: [{ session_id: 'pfs3-old', family_id: f, seconds: 9400, window_start: windowStart(anchor, NOW), included_s: 12000, created_at: 1 }] });
     const s = spyPush();
     await finalizeSession(env as Env, w.id('s'), { napster: fakeNapster(), meta: fakeMeta(), ai: null, push: s.push });
     const usage = s.sent.filter((x) => x.msg.data?.kind === 'usage');
     expect(usage).toEqual([
-      { userIds: [w.id('P'), w.id('P2')].sort(), msg: { title: 'Minutes running low', body: '120 of 150 minutes used this month.', data: { route: '/parent/plan', kind: 'usage' } } },
+      { userIds: [w.id('P'), w.id('P2')].sort(), msg: { title: 'Minutes running low', body: '160 of 200 minutes used this month.', data: { route: '/parent/plan', kind: 'usage' } } },
     ]);
   });
 });
