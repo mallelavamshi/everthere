@@ -203,6 +203,18 @@ describe('credit guard admin', () => {
     await env.DB.prepare('UPDATE credit_guard SET cap_usd = 120, spent_usd = 0 WHERE id = 1').run();
   });
 
+  it('monthly: GET and PUT show this month only; last month moves to history', async () => {
+    const s = setup({ CREDIT_GUARD_PERIOD: 'monthly' });
+    await env.DB.prepare('UPDATE credit_guard SET spent_usd = 30, period_start = ? WHERE id = 1').bind(Date.UTC(2020, 0, 1)).run();
+    const get = await s.request('/api/admin/credit-guard', admin('GET'));
+    expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 0, period: 'monthly' });
+    expect(await all('SELECT month, spent_usd FROM credit_guard_month')).toEqual([{ month: '2020-01', spent_usd: 30 }]);
+    const put = await s.request('/api/admin/credit-guard', admin('PUT', { capUsd: 90 }));
+    expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 0, period: 'monthly' });
+    await env.DB.prepare('DELETE FROM credit_guard_month').run();
+    await env.DB.prepare('UPDATE credit_guard SET period_start = NULL').run();
+  });
+
   it('GET returns {capUsd, spentUsd}; PUT updates the cap', async () => {
     const s = setup();
     await env.DB.prepare('UPDATE credit_guard SET spent_usd = 12.5 WHERE id = 1').run();

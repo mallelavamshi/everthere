@@ -4,7 +4,7 @@ import type { AppEnv } from '../env';
 import { apiError, readJson } from '../http';
 import { timingSafeEqualHex } from '../lib/crypto';
 import { seedDemoWorld } from '../services/demo';
-import { guardPeriod, readGuard } from '../services/creditGuard';
+import { guardPeriod, readGuard, rollMonthIfNeeded } from '../services/creditGuard';
 
 /**
  * Admin routes authenticate with the X-Admin-Token header ONLY (Clerk is skipped for /api/admin/, see
@@ -19,6 +19,7 @@ export const requireAdminToken: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 async function guardView(env: AppEnv['Bindings']) {
+  await rollMonthIfNeeded(env);
   const { capUsd, spentUsd } = await readGuard(env);
   return { capUsd, spentUsd, period: guardPeriod(env) };
 }

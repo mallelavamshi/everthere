@@ -1,7 +1,7 @@
 import { LIMITS } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
-import { recordOps } from './ops';
+import { newId } from '../lib/ids';
 
 type E = Pick<Env, 'DB' | 'CREDIT_GUARD_PERIOD'>;
 
@@ -90,11 +90,19 @@ export async function guardStatus(
   const { capUsd, spentUsd } = await readGuard(env);
   const warn = spentUsd >= 0.8 * capUsd;
   if (warn) {
-    const seen = await env.DB
-      .prepare("SELECT 1 AS x FROM ops_event WHERE kind = 'cap_warning' AND at >= ? LIMIT 1")
-      .bind(monthStart(now))
-      .first();
-    if (!seen) await recordOps(env, { source: 'api', kind: 'cap_warning', detail: `spent ${spentUsd.toFixed(2)} of ${capUsd.toFixed(2)} USD` }, now);
+    try {
+      // One statement: the NOT EXISTS check and the insert cannot interleave with another request's.
+      await env.DB
+        .prepare(
+          `INSERT INTO ops_event (id, at, source, kind, detail)
+           SELECT ?, ?, 'api', 'cap_warning', ?
+           WHERE NOT EXISTS (SELECT 1 FROM ops_event WHERE kind = 'cap_warning' AND at >= ?)`,
+        )
+        .bind(newId(), now, `spent ${spentUsd.toFixed(2)} of ${capUsd.toFixed(2)} USD`, monthStart(now))
+        .run();
+    } catch (err) {
+      console.error('creditGuard: could not record cap warning', err instanceof Error ? err.message : 'error');
+    }
   }
   return { capUsd, spentUsd, period: guardPeriod(env), warn };
 }
