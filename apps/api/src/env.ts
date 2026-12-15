@@ -37,6 +37,8 @@ export interface Env {
   EMAIL_FROM?: string;
   SUPPORT_EMAIL?: string;
   APP_LINK_HOST?: string;
+  /** SHA-256 fingerprint of the Android signing certificate, for /.well-known/assetlinks.json. Empty: that file is a 404. */
+  ANDROID_CERT_SHA256?: string;
   // secrets
   /** Resend API key for owner emails (director invites, approvals); validated where used. */
   EMAIL_API_KEY?: string;

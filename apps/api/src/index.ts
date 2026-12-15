@@ -7,6 +7,8 @@ import { meRoutes } from './routes/me';
 import { accountRoutes } from './routes/account';
 import type { AuthUserDeleter } from './services/erase';
 import { directorInviteRoutes, inviteRoutes } from './routes/invites';
+import { familyInviteRoutes } from './routes/familyInvites';
+import { linkRoutes } from './routes/links';
 import type { VerifiedEmailFetcher } from './auth/clerkAdmin';
 import type { EmailSender } from './services/email';
 import { familyRoutes } from './routes/families';
@@ -105,6 +107,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', accountRoutes({ napsterDeleteSession: opts.napsterDeleteSession, napster: opts.napster, deleteAuthUser: opts.deleteAuthUser, clerkAdmin: opts.clerkAdmin }));
   app.route('/api', inviteRoutes);
   app.route('/api', directorInviteRoutes({ fetchVerifiedEmail: opts.fetchVerifiedEmail }));
+  app.route('/api', familyInviteRoutes({ email: opts.email, fetchVerifiedEmail: opts.fetchVerifiedEmail }));
   app.route('/api', familyRoutes);
   app.route('/api', childRoutes({ napsterDeleteSession: opts.napsterDeleteSession }));
   app.route('/api', avatarRoutes({ napster: opts.napster, push: opts.push }));
@@ -138,6 +141,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/api', revenuecatRoutes);
   // Public by design (outside /api, so no auth guard): authorized by HMAC signature + expiry only.
   app.route('/', publicMediaRoutes);
+  // Public by design (outside /api): the emailed invite links and the Android App Links file.
+  app.route('/', linkRoutes);
   opts.extraRoutes?.(app);
   return app;
 }

@@ -83,3 +83,6 @@ NAPSTER_KNOWLEDGE_BASE_ID = ""
 ACCESS_TEAM_DOMAIN = "REPLACE_WITH_TEAM.cloudflareaccess.com"
 ACCESS_AUD = "REPLACE_WITH_AUD"
 OWNER_EMAILS = ""
+# SHA-256 fingerprint of the Android app signing certificate (for Android App Links). The owner fills this in; empty: the
+# /.well-known/assetlinks.json file is not served.
+ANDROID_CERT_SHA256 = ""

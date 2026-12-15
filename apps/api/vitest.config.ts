@@ -19,6 +19,7 @@ const HERMETIC_TEST_VARS = {
   ACCESS_TEAM_DOMAIN: '',
   ACCESS_AUD: '',
   CREDIT_GUARD_PERIOD: '',
+  ANDROID_CERT_SHA256: '',
 };
 
 export default defineConfig(async () => {

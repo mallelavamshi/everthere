@@ -218,6 +218,24 @@ export const US_STATES = [
 /** POST /api/invites/director/accept: the token from the emailed link. */
 export const DirectorAcceptBody = z.object({ token: z.string().trim().min(16).max(128) });
 
+/** POST /api/orgs/:id/family-invites and PUT /api/family-invites/:id/email. */
+const inviteEmail = z.string().trim().toLowerCase().email().max(254);
+export const FamilyInviteBody = z.object({
+  email: inviteEmail,
+  childName: z.string().trim().min(1).max(60),
+  classroomId: z.string().min(1).max(64),
+});
+export const FamilyInviteEmailBody = z.object({ email: inviteEmail });
+/** POST /api/family-invites/accept (and peek): the emailed token, or the invite's id from the sign-in prompt. */
+export const FamilyInviteAcceptBody = z
+  .object({
+    token: z.string().trim().min(16).max(128).optional(),
+    inviteId: z.string().min(1).max(64).optional(),
+    existingChildId: z.string().min(1).max(64).optional(),
+  })
+  .refine((b) => (b.token == null) !== (b.inviteId == null), { message: 'Send either token or inviteId' });
+export const FamilyInvitePeekBody = z.object({ token: z.string().trim().min(16).max(128) });
+
 /** POST /api/orgs. Strict: the logo is set with PATCH after upload (its key needs the org id). */
 export const OrgBody = z
   .object({

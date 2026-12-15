@@ -8,6 +8,7 @@ import { forbidNanny, isParentOf } from '../auth/access';
 import { assertPinFormat, hashPin } from '../auth/acting';
 import { createInvite, loadLiveInvite, newId, normalizeCode, peekInvite } from '../lib/invites';
 import { hitRateLimit } from '../services/demo';
+import { hasActivePlan } from '../services/billing';
 
 export const inviteRoutes = new Hono<AppEnv>();
 
@@ -53,7 +54,7 @@ inviteRoutes.post('/invites', forbidNanny, async (c) => {
 export const INVITE_TRY_LIMIT = 10;
 export const INVITE_TRY_WINDOW_MS = 60_000;
 
-async function limitInviteTries(env: Env, userId: string): Promise<void> {
+export async function limitInviteTries(env: Env, userId: string): Promise<void> {
   if (!(await hitRateLimit(env, `invite-try:${userId}`, INVITE_TRY_LIMIT, INVITE_TRY_WINDOW_MS))) {
     throw apiError('RATE_LIMITED', 'Too many tries. Please wait a minute and try again.');
   }
@@ -94,6 +95,8 @@ inviteRoutes.post('/invites/redeem', forbidNanny, async (c) => {
   const code = normalizeCode(body.code);
 
   const inv = await loadLiveInvite(c.env, code);
+  // Production families join by emailed invite only; enrollment codes belong to the hackathon stack.
+  if (inv.type === 'parent_enrollment' && c.env.DEMO_ENABLED === '0') throw apiError('INVITE_INVALID', 'Invite code is not valid');
   if (inv.created_by === userId) throw apiError('INVITE_INVALID', 'You cannot redeem your own invite');
   // Invites never cross the demo boundary: a real account can't join the demo world, nor a demo account a real one.
   const creator = await c.env.DB.prepare('SELECT is_demo FROM user WHERE id = ?').bind(inv.created_by).first<{ is_demo: number }>();
@@ -212,62 +215,95 @@ async function buildEffects(
     const org = await env.DB.prepare('SELECT timezone FROM org WHERE id = ?').bind(enrollment.org_id).first<{ timezone: string }>();
     if (!org) throw apiError('INVITE_INVALID', 'Invite code is not valid');
 
-    const fam = await env.DB
-      .prepare('SELECT family_id FROM family_member WHERE user_id = ? ORDER BY family_id LIMIT 1')
-      .bind(userId)
-      .first<{ family_id: string }>();
-
-    const stmts: D1PreparedStatement[] = [];
-    let familyId = fam?.family_id;
-    let childId: string;
-
-    if (body.existingChildId) {
-      if (!(await isParentOf(env, userId, body.existingChildId))) throw apiError('FORBIDDEN', 'Not a parent of this child');
-      childId = body.existingChildId;
-    } else {
-      childId = newId();
-    }
-    if (!familyId) {
-      familyId = newId();
-      stmts.push(
-        P(`INSERT INTO family (id, created_at) SELECT ?, ? WHERE ${G}`, familyId, now, ...g),
-        P(`INSERT INTO family_member (family_id, user_id, role) SELECT ?, ?, 'parent' WHERE ${G}`, familyId, userId, ...g),
-      );
-    }
-    if (!body.existingChildId) {
-      stmts.push(
-        P(
-          `INSERT INTO child (id, family_id, name, timezone) SELECT ?, ?, ?, ? WHERE ${G}`,
-          childId,
-          familyId,
-          enrollment.child_name,
-          org.timezone,
-          ...g,
-        ),
-      );
-    }
-    stmts.push(
-      P(
-        `INSERT INTO connection (id, child_id, kind, org_id, caregiver_user_id, transcript_access)
-         SELECT ?, ?, 'daycare', ?, NULL, 0 WHERE ${G}
-           AND NOT EXISTS (SELECT 1 FROM connection x WHERE x.child_id = ? AND x.kind = 'daycare' AND x.org_id = ?)`,
-        newId(),
-        childId,
-        enrollment.org_id,
-        ...g,
-        childId,
-        enrollment.org_id,
-      ),
-      P(`INSERT OR IGNORE INTO classroom_child (classroom_id, child_id) SELECT ?, ? WHERE ${G}`, enrollment.classroom_id, childId, ...g),
-      P(
-        `UPDATE enrollment SET child_id = ?, status = 'linked' WHERE id = ? AND status = 'invited' AND ${G}`,
-        childId,
-        enrollment.id,
-        ...g,
-      ),
+    const link = await prepareLink(
+      env,
+      { userId, orgId: enrollment.org_id, classroomId: enrollment.classroom_id, childName: enrollment.child_name, existingChildId: body.existingChildId, timezone: org.timezone, now },
+      { sql: G, binds: g },
     );
-    return stmts;
+    return [
+      ...link.stmts,
+      P(`UPDATE enrollment SET child_id = ?, status = 'linked' WHERE id = ? AND status = 'invited' AND ${G}`, link.childId, enrollment.id, ...g),
+    ];
   }
 
   throw apiError('INVITE_INVALID', 'Invite code is not valid');
+}
+
+export type LinkArgs = {
+  userId: string;
+  orgId: string;
+  classroomId: string;
+  childName: string;
+  existingChildId?: string;
+  timezone: string;
+  now: number;
+};
+export type LinkResult = { familyId: string; childId: string; familyIsNew: boolean; hadPlan: boolean };
+/** A SQL condition (with its binds) that every effect statement carries, so they all no-op when the caller's claim lost. */
+export type LinkGuard = { sql: string; binds: unknown[] };
+
+/**
+ * The statements that connect a parent's child to a daycare: the family (made if the parent has none), the child (made,
+ * or the parent's existing one), the daycare connection and the classroom seat. Each one is guarded by `guard`.
+ */
+async function prepareLink(env: Env, a: LinkArgs, guard: LinkGuard): Promise<LinkResult & { stmts: D1PreparedStatement[] }> {
+  const P = (sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds);
+  const { sql: G, binds: g } = guard;
+  const fam = await env.DB
+    .prepare('SELECT family_id FROM family_member WHERE user_id = ? ORDER BY family_id LIMIT 1')
+    .bind(a.userId)
+    .first<{ family_id: string }>();
+
+  const stmts: D1PreparedStatement[] = [];
+  let familyId = fam?.family_id;
+  const familyIsNew = !familyId;
+  let childId: string;
+
+  if (a.existingChildId) {
+    if (!(await isParentOf(env, a.userId, a.existingChildId))) throw apiError('FORBIDDEN', 'Not a parent of this child');
+    childId = a.existingChildId;
+  } else {
+    childId = newId();
+  }
+  if (!familyId) {
+    familyId = newId();
+    stmts.push(
+      P(`INSERT INTO family (id, created_at) SELECT ?, ? WHERE ${G}`, familyId, a.now, ...g),
+      P(`INSERT INTO family_member (family_id, user_id, role) SELECT ?, ?, 'parent' WHERE ${G}`, familyId, a.userId, ...g),
+    );
+  }
+  if (!a.existingChildId) {
+    stmts.push(P(`INSERT INTO child (id, family_id, name, timezone) SELECT ?, ?, ?, ? WHERE ${G}`, childId, familyId, a.childName, a.timezone, ...g));
+  }
+  stmts.push(
+    P(
+      `INSERT INTO connection (id, child_id, kind, org_id, caregiver_user_id, transcript_access)
+       SELECT ?, ?, 'daycare', ?, NULL, 0 WHERE ${G}
+         AND NOT EXISTS (SELECT 1 FROM connection x WHERE x.child_id = ? AND x.kind = 'daycare' AND x.org_id = ?)`,
+      newId(),
+      childId,
+      a.orgId,
+      ...g,
+      childId,
+      a.orgId,
+    ),
+    P(`INSERT OR IGNORE INTO classroom_child (classroom_id, child_id) SELECT ?, ? WHERE ${G}`, a.classroomId, childId, ...g),
+  );
+  const hadPlan = familyIsNew ? false : await hasActivePlan(env, familyId, a.now);
+  return { familyId, childId, familyIsNew, hadPlan, stmts };
+}
+
+/**
+ * Links the parent's child to the daycare in one batch, optionally under a guard and with a closing statement
+ * (`finish`, given the ids) that runs last in the same batch. `finishChanges` is that statement's row count.
+ */
+export async function linkChildToDaycare(
+  env: Env,
+  a: LinkArgs,
+  opts: { guard?: LinkGuard; finish?: (r: LinkResult) => D1PreparedStatement } = {},
+): Promise<LinkResult & { finishChanges: number }> {
+  const { stmts, ...r } = await prepareLink(env, a, opts.guard ?? { sql: '1 = 1', binds: [] });
+  const all = opts.finish ? [...stmts, opts.finish(r)] : stmts;
+  const results = await env.DB.batch(all);
+  return { ...r, finishChanges: opts.finish ? (results[results.length - 1]?.meta.changes ?? 0) : 0 };
 }
