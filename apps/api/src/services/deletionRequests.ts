@@ -20,6 +20,7 @@ export type DeletionRequestRow = {
   due_at: number | null;
   completed_at: number | null;
   note: string | null;
+  erase_user_ids: string | null;
 };
 
 export const normalizeEmail = (email: string): string => email.trim().toLowerCase();

@@ -9,6 +9,7 @@ export const REASON_UNUSED_UPLOAD = 'upload never used';
 export const REASON_AVATAR_FAILED = 'avatar failed';
 export const REASON_AVATAR_NEVER_APPROVED = 'avatar never approved';
 const FIND_LIMIT = 200;
+const R2_BATCH = 500;
 
 type Db = Pick<Env, 'DB'>;
 type Bucket = Pick<Env, 'MEDIA'>;
@@ -87,14 +88,16 @@ export async function deleteCandidates(env: Db & Bucket, keys: string[], now: nu
     .all<{ r2_key: string }>();
   const open = new Set(listed.map((r) => r.r2_key));
   const ok = new Set((await candidateRows(env, now, unique)).map((r) => r.key));
+  const doomed = unique.filter((k) => open.has(k) && ok.has(k));
   const deleted: string[] = [];
-  for (const key of unique) {
-    if (!open.has(key) || !ok.has(key)) continue;
+  for (let i = 0; i < doomed.length; i += R2_BATCH) {
+    const batch = doomed.slice(i, i + R2_BATCH);
     try {
-      await env.MEDIA.delete(key);
-      deleted.push(key);
+      await env.MEDIA.delete(batch);
+      deleted.push(...batch);
     } catch (e) {
-      console.error('cleanup: R2 delete failed', key, e instanceof Error ? e.name : 'error');
+      // A failed batch counts as skipped: nothing is marked deleted, so it can be tried again.
+      console.error('cleanup: R2 delete failed', batch.length, e instanceof Error ? e.name : 'error');
     }
   }
   return { deleted, skipped: unique.length - deleted.length };

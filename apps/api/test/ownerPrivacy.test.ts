@@ -123,6 +123,22 @@ describe('family export', () => {
     expect(row.details_json ?? '').not.toContain('@');
   });
 
+  it("leaves out another family's calls when a parent is in two families", async () => {
+    await seed('x3');
+    await seedRows(e, {
+      family: [{ id: 'x3.other', created_at: NOW }],
+      family_member: [{ family_id: 'x3.other', user_id: 'x3.parent', role: 'parent' }],
+      child: [{ id: 'x3.otherkid', family_id: 'x3.other', name: 'Zed', timezone: 'UTC' }],
+      comfort_session: [
+        { id: 'x3.s2', child_id: 'x3.otherkid', avatar_id: 'x3.av', caregiver_user_id: 'x3.parent', started_at: NOW - 4000, summary: 'OTHER FAMILY', status: 'closed', kind: 'child' },
+        { id: 'x3.s3', child_id: null, avatar_id: 'x3.av', caregiver_user_id: 'x3.parent', started_at: NOW - 3000, summary: 'own test call', status: 'closed', kind: 'test' },
+      ],
+    });
+    const out = await buildFamilyExport(e, 'x3.fam', NOW);
+    expect(out.calls.map((c) => c.id).sort()).toEqual(['x3.s1', 'x3.s3']);
+    expect(JSON.stringify(out)).not.toContain('OTHER FAMILY');
+  });
+
   it('builds the same export directly', async () => {
     await seed('x2');
     const out = await buildFamilyExport(e, 'x2.fam', NOW);
@@ -214,24 +230,74 @@ describe('deletion requests', () => {
     expect((await call('POST', '/owner/deletion-requests/none/carry-out', BOSS, { reason: 'as requested', confirm: 'DELETE x' })).status).toBe(404);
   });
 
-  it('keeps the request open when erasing fails', async () => {
+  it('keeps the request open when the sign-in account delete fails, and a retry finishes it', async () => {
     await seedParent('co3');
-    const failing = createOwnerApp({
-      verify: async (t) => ({ email: t }),
-      ...deps,
-      deleteAuthUser: async () => {
-        throw new Error('clerk down');
-      },
+    let failing = true;
+    const flaky = vi.fn(async (_id: string) => {
+      if (failing) throw new Error('clerk down');
     });
+    const app = createOwnerApp({ verify: async (t) => ({ email: t }), ...deps, deleteAuthUser: flaky });
     const { id } = (await (await create({ requesterEmail: 'co3@x.com' })).json()) as Json;
-    const res = await failing.request(
-      `/owner/deletion-requests/${id}/carry-out`,
-      { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': BOSS, 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'as requested', confirm: 'DELETE co3@x.com' }) },
-      e,
-    );
-    expect(res.status).toBeGreaterThanOrEqual(500);
-    const row = (await q<Json>('SELECT status, requester_email FROM deletion_request WHERE id = ?', id))[0];
-    expect(row).toEqual({ status: 'open', requester_email: 'co3@x.com' });
+    const send = () =>
+      app.request(
+        `/owner/deletion-requests/${id}/carry-out`,
+        { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': BOSS, 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'as requested', confirm: 'DELETE co3@x.com' }) },
+        e,
+      );
+    expect((await send()).status).toBeGreaterThanOrEqual(500);
+    const row = (await q<Json>('SELECT status, requester_email, erase_user_ids, family_id FROM deletion_request WHERE id = ?', id))[0]!;
+    expect(row).toEqual({ status: 'open', requester_email: 'co3@x.com', erase_user_ids: JSON.stringify(['co3']), family_id: 'co3.fam' });
+    expect(await q('SELECT 1 FROM user WHERE id = ?', 'co3')).toHaveLength(0); // the data is gone already
+    const started = (await audits('deletion_request.carry_out_started')).filter((r) => r.target_id === id);
+    expect(started).toHaveLength(1);
+    expect(started[0]!.details_json).toBe(JSON.stringify({ parents: 1 }));
+    expect(await audits('deletion_request.carry_out').then((r) => r.filter((x) => x.target_id === id))).toHaveLength(0);
+
+    failing = false;
+    flaky.mockClear();
+    expect((await send()).status).toBe(200);
+    expect(flaky).toHaveBeenCalledWith('co3');
+    expect((await q<Json>('SELECT status, requester_email FROM deletion_request WHERE id = ?', id))[0]).toEqual({
+      status: 'done',
+      requester_email: await sha256Hex('co3@x.com'),
+    });
+    expect((await audits('deletion_request.carry_out')).filter((r) => r.target_id === id)).toHaveLength(1);
+    expect((await audits('deletion_request.carry_out_started')).filter((r) => r.target_id === id)).toHaveLength(1);
+  });
+
+  it("refuses a named family when the email isn't one of its parents", async () => {
+    await seedParent('co4');
+    const { id } = (await (await create({ requesterEmail: 'stranger@x.com', familyId: 'co4.fam' })).json()) as Json;
+    const res = await call('POST', `/owner/deletion-requests/${id}/carry-out`, BOSS, { reason: 'as requested', confirm: 'DELETE stranger@x.com' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Json).error.message).toBe("That email isn't a parent in this family.");
+    expect(await q('SELECT 1 FROM user WHERE id = ?', 'co4')).toHaveLength(1);
+    expect((await q<Json>('SELECT status, erase_user_ids FROM deletion_request WHERE id = ?', id))[0]).toEqual({ status: 'open', erase_user_ids: null });
+  });
+
+  it("won't carry out a request with no email, or one that would erase a demo account", async () => {
+    await env.DB
+      .prepare(`INSERT INTO deletion_request (id, received_at, channel, requester_email, status, due_at) VALUES ('co5.noemail', ?, 'other', NULL, 'open', ?)`)
+      .bind(NOW, NOW + DAY)
+      .run();
+    expect(await code(await call('POST', '/owner/deletion-requests/co5.noemail/carry-out', BOSS, { reason: 'as requested', confirm: 'DELETE ' }))).toBe('INVALID');
+    await seedRows(e, {
+      user: [user('co6', { is_demo: 1 })],
+      family: [{ id: 'co6.fam', created_at: NOW }],
+      family_member: [{ family_id: 'co6.fam', user_id: 'co6', role: 'parent' }],
+    });
+    const { id } = (await (await create({ requesterEmail: 'co6@x.com' })).json()) as Json;
+    const res = await call('POST', `/owner/deletion-requests/${id}/carry-out`, BOSS, { reason: 'as requested', confirm: 'DELETE co6@x.com' });
+    expect(((await res.json()) as Json).error.message).toBe("Demo accounts can't be erased.");
+    expect(await q('SELECT 1 FROM user WHERE id = ?', 'co6')).toHaveLength(1);
+  });
+
+  it('accepts a long confirmation for a long address', async () => {
+    const long = `${'a'.repeat(60)}@${'b'.repeat(60)}.com`;
+    const { id } = (await (await create({ requesterEmail: long })).json()) as Json;
+    const res = await call('POST', `/owner/deletion-requests/${id}/carry-out`, BOSS, { reason: 'as requested', confirm: `DELETE ${long}${' '.repeat(150)}` });
+    expect(res.status).toBe(400); // past the field limit would be INVALID too; here the account is simply missing
+    expect(((await res.json()) as Json).error.message).toBe("We couldn't find an account for that email.");
   });
 
   it('refuses a request and hashes the address', async () => {
@@ -407,6 +473,19 @@ describe('recording cleanup', () => {
     expect((await audits('cleanup.delete')).at(-1)!.details_json).toBe(JSON.stringify({ deleted: 1, skipped: 2 }));
     const listed = (await (await call('GET', '/owner/cleanup', BOSS)).json()) as Json;
     expect(listed.candidates.map((x: Json) => x.key)).not.toContain(a);
+  });
+
+  it('hides a listed file that has been used again', async () => {
+    const k = 'avatar-video/st.user/a-aaaaaaaaaaaaaaaaaaaaaaaaa.mp4';
+    await put(k);
+    await seedRows(e, {
+      upload: [up('st.1', k, { user_id: 'st.user' })],
+      cleanup_candidate: [{ r2_key: k, reason: 'upload never used', size: 1, found_at: NOW }],
+    });
+    const keysNow = async () => ((await (await call('GET', '/owner/cleanup', BOSS)).json()) as Json).candidates.map((x: Json) => x.key);
+    expect(await keysNow()).toContain(k);
+    await seedRows(e, { avatar: [avatar('st.av', { user_id: 'st.user', source_video_key: k })] });
+    expect(await keysNow()).not.toContain(k);
   });
 
   it('counts a failed R2 delete as skipped', async () => {

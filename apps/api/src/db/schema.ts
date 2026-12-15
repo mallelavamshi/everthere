@@ -577,6 +577,7 @@ export const deletionRequest = sqliteTable('deletion_request', {
   dueAt: integer('due_at'),
   completedAt: integer('completed_at'),
   note: text('note'),
+  eraseUserIds: text('erase_user_ids'), // JSON array: the parents a carry-out is erasing (so a retry can finish)
 });
 
 export const cleanupCandidate = sqliteTable('cleanup_candidate', {

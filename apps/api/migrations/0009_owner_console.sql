@@ -138,7 +138,8 @@ CREATE TABLE `deletion_request` (
   `status` text NOT NULL,
   `due_at` integer,
   `completed_at` integer,
-  `note` text
+  `note` text,
+  `erase_user_ids` text
 );
 
 CREATE TABLE `cleanup_candidate` (

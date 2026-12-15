@@ -45,7 +45,7 @@ export async function buildFamilyExport(env: Env, familyId: string, now: number)
   const people = `SELECT user_id FROM family_member WHERE family_id = ?1 UNION SELECT user_id FROM nanny_login WHERE family_id = ?1`;
   const kids = `SELECT id FROM child WHERE family_id = ?1`;
   const avatarsOf = `SELECT id FROM avatar WHERE user_id IN (SELECT user_id FROM family_member WHERE family_id = ?1)`;
-  const sessions = `SELECT id FROM comfort_session WHERE child_id IN (${kids}) OR avatar_id IN (${avatarsOf})`;
+  const sessions = `SELECT id FROM comfort_session WHERE child_id IN (${kids}) OR (child_id IS NULL AND avatar_id IN (${avatarsOf}))`;
 
   const [users, nannies, children, rules, profiles, memories, stories, plans, avatars, calls, flags, alerts, subscription, usage, packs, grants, billingEvents] =
     await Promise.all([

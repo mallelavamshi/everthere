@@ -143,7 +143,7 @@ describe('cron 0 8 * * *', () => {
     expect(after!.ok).toBe(1);
   });
 
-  it('runs resetDemoWorld only', async () => {
+  it('runs the demo reset and the cleanup scan, and nothing from the sweep', async () => {
     const { id } = await seedCronWorld('c8');
     const resetDemoWorld = vi.fn(async () => {});
     const d = deps({ resetDemoWorld });
