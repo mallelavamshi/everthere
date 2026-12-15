@@ -22,6 +22,7 @@ export const demoIds = (orgId: string) => ({
   childId: `demo-child-${orgId}`,
   avatarId: `demo-avatar-${orgId}`,
   connectionId: `demo-connection-${orgId}`,
+  enrollmentId: `demo-enrollment-${orgId}`,
 });
 
 /** The demo avatar used by the fewest daycares (avatar rows on its Napster agent); a tie goes to the oldest. */
@@ -36,7 +37,7 @@ async function pickLibraryAvatar(env: E): Promise<{ napster_agent_id: string; na
 }
 
 /**
- * Creates the daycare's demo family, child, connection, classroom seat and library avatar in one batch. Skipped (null)
+ * Creates the daycare's demo family, child, connection, classroom seat, roster enrollment and library avatar in one batch. Skipped (null)
  * on the hackathon stack (DEMO_ENABLED is not '0') and when the daycare's demo is switched off. Safe to repeat: every
  * row has a fixed id, so a second call only fills in what is missing (an avatar, once the library has one).
  * An empty library gives a demo without an avatar (avatarId null); the console flags it.
@@ -63,7 +64,18 @@ export async function createDaycareDemo(env: Pick<Env, 'DB' | 'DEMO_ENABLED'>, o
       ids.connectionId, ids.childId, orgId, ids.connectionId,
     ),
   ];
-  if (room) stmts.push(P('INSERT OR IGNORE INTO classroom_child (classroom_id, child_id) VALUES (?, ?)', room.id, ids.childId));
+  if (room) {
+    stmts.push(
+      P('INSERT OR IGNORE INTO classroom_child (classroom_id, child_id) VALUES (?, ?)', room.id, ids.childId),
+      // The roster lists enrollments: the demo child's is linked from the start (and never a second one).
+      P(
+        `INSERT INTO enrollment (id, org_id, classroom_id, child_name, invite_code, child_id, status, created_at)
+         SELECT ?, ?, ?, 'Demo child', ?, ?, 'linked', ?
+         WHERE NOT EXISTS (SELECT 1 FROM enrollment WHERE id = ? OR (child_id = ? AND org_id = ?))`,
+        ids.enrollmentId, orgId, room.id, `demo:${orgId}`, ids.childId, now, ids.enrollmentId, ids.childId, orgId,
+      ),
+    );
+  }
   if (lib) {
     stmts.push(
       // is_synthetic keeps the replaced-avatar cleanup and the owner's avatar queue away from the copy.

@@ -78,7 +78,17 @@ export type FamilyView = {
   nannies: { id: string; name: string; username: string; suspendedAt: number | null; lastCallAt: number | null; lastSignInAt: number | null }[];
   daycares: { id: string; name: string; status: string }[];
   children: { id: string; name: string; /** Whole years, or null when no birthday is saved. */ age: number | null; rules: ChildRulesView }[];
-  avatars: { id: string; userId: string; status: string; kind: string; approvedAt: number | null; napsterAgentId: string | null; disabledAt: number | null }[];
+  avatars: {
+    id: string;
+    userId: string;
+    status: string;
+    kind: string;
+    approvedAt: number | null;
+    napsterAgentId: string | null;
+    disabledAt: number | null;
+    /** A staff account made it and it is approved and on: it may be put in the demo library. A family's never is. */
+    demoEligible: boolean;
+  }[];
   plan: { usage: UsageView; effectiveStatus: PlanStatus };
   recentCalls: {
     id: string;

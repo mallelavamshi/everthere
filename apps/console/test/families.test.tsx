@@ -15,7 +15,7 @@ const family = (over: Record<string, unknown> = {}) => ({
   parents: [{ id: 'u1', name: 'Mum', email: 'mum@test.local', suspendedAt: null }],
   nannies: [{ id: 'n1', name: 'Nan', username: 'nan_1', suspendedAt: null, lastCallAt: null, lastSignInAt: null }],
   daycares: [], children: [{ id: 'c1', name: 'Kid', age: 4, rules: { maxCallMin: 10, callsPerDay: null, quietStart: null, quietEnd: null, notifyOnStart: true } }],
-  avatars: [{ id: 'a1', userId: 'u1', status: 'approved', kind: 'photo_stock', approvedAt: 1_700_000_000_000, napsterAgentId: 'agent-9', disabledAt: null }],
+  avatars: [{ id: 'a1', userId: 'u1', status: 'approved', kind: 'photo_stock', approvedAt: 1_700_000_000_000, napsterAgentId: 'agent-9', disabledAt: null, demoEligible: true }],
   plan: { usage, effectiveStatus: 'active' },
   recentCalls: [{ id: 's1', childId: 'c1', caregiverUserId: 'n1', kind: 'child', status: 'closed', startedAt: 1_700_000_000_000, endedAt: 1_700_000_300_000, durationS: 300, endedReason: 'cap' }, { id: 's2', childId: 'c1', caregiverUserId: 'ghost', kind: 'child', status: 'ended', startedAt: 1_699_000_000_000, endedAt: null, durationS: null, endedReason: null }],
   flags: [{ id: 'fl1', sessionId: 's1', category: 'scared_of_person', severity: 'high', createdAt: 1_700_000_100_000, acknowledgedAt: null }],
@@ -318,6 +318,13 @@ describe('Family page', () => {
     await confirmDialog(user, 'Good for demos');
     expect(await screen.findByText('Added to the demo library.')).toBeInTheDocument();
     expect(calls.find((c) => c.url === '/owner-api/owner/demo-avatars')?.body).toEqual({ avatarId: 'a1', reason: 'Good for demos' });
+  });
+
+  it("a family's own avatar (not made by staff) has no demo avatar button", async () => {
+    setup({ fam: family({ avatars: [{ id: 'a1', userId: 'u1', status: 'approved', kind: 'photo_stock', approvedAt: 1, napsterAgentId: 'agent-9', disabledAt: null, demoEligible: false }] }) });
+    await screen.findByText('Avatars');
+    expect(await screen.findByRole('link', { name: 'See calls' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use as a demo avatar' })).not.toBeInTheDocument();
   });
 
   it('support does not see the demo avatar button', async () => {

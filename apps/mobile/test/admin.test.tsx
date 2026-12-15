@@ -426,6 +426,21 @@ describe('Enrollments', () => {
     expect(within(await row('Mia')).getByText('Linked')).toBeInTheDocument();
     expect(within(await row('Zoe')).getByText('Avatar ready')).toBeInTheDocument();
     expect(within(await row('Leo')).getByText('Butterflies')).toBeInTheDocument();
+    expect(within(await row('Mia')).queryByText('Demo')).not.toBeInTheDocument();
+  });
+
+  it("labels the daycare's demo child Demo", async () => {
+    overrides.push(
+      on('GET', /\/orgs\/o1\/enrollments$/, () =>
+        json({ enrollments: [...ENR, { id: 'eD', orgId: 'o1', classroomId: 'cl1', childName: 'Demo child', inviteCode: 'demo:o1', childId: 'cD', status: 'linked', createdAt: NOW }] }),
+      ),
+      on('GET', /\/orgs\/o1\/roster$/, () =>
+        json({ tiles: [...TILES, { enrollmentId: 'eD', childId: 'cD', name: 'Demo child', status: 'ready', readyAvatars: [{ avatarId: 'aD', parentTitle: 'Mommy' }], demo: true }] }),
+      ),
+    );
+    mount('/admin/enrollments');
+    const demo = await screen.findByRole('listitem', { name: 'Demo child' });
+    expect(within(demo).getByText('Demo')).toBeInTheDocument();
   });
 
   it('re-shares a live invite from the stored code', async () => {

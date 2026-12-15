@@ -92,6 +92,7 @@ export function Enrollments() {
                   <p className="truncate text-[13px] text-mutedText">{roomName(e.classroomId)}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <Badge tone={chip.tone}>{chip.text}</Badge>
+                    {tiles.get(e.id)?.demo ? <Badge tone="lilac">Demo</Badge> : null}
                     {waiting && !live ? <span className="text-[12px] text-mutedText">Invite expired</span> : null}
                   </div>
                 </div>

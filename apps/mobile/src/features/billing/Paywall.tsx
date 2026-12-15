@@ -12,20 +12,26 @@ const FALLBACK_PRICE: Record<PlanKind, string> = { monthly: '$39.00', yearly: ''
 const LABEL: Record<PlanKind, string> = { monthly: 'Monthly', yearly: 'Yearly' };
 const PER: Record<PlanKind, string> = { monthly: '/month', yearly: '/year' };
 
-/** Which plans this family gets. Asked twice at most; if we still can't ask, the default plans. */
-async function whichOffering(): Promise<purchases.OfferingId> {
+/**
+ * Which plans this family gets. Asked twice at most; null when we still can't ask. Never guessed: a daycare family
+ * must not be shown the free-trial plans just because the question failed.
+ */
+async function whichOffering(): Promise<purchases.OfferingId | null> {
   for (let tries = 0; tries < 2; tries++) {
     try {
       const r = await api<{ offering?: string }>('/billing/offering');
       return r?.offering === 'daycare' ? 'daycare' : 'default';
     } catch {
-      /* once more, then the default */
+      /* once more, then give up */
     }
   }
-  return 'default';
+  return null;
 }
 
-/** A daycare family whose no-trial plans are missing is never shown the trial plans instead. */
+/**
+ * Shown, with no purchase button, when we can't tell which plans this family gets or a daycare family's no-trial
+ * plans are missing: they are never shown the trial plans instead.
+ */
 export const DAYCARE_PLANS_MISSING = "Plans aren't available right now. Please try again in a little while.";
 
 export function Paywall() {
@@ -44,8 +50,16 @@ export function Paywall() {
     void (async () => {
       try {
         await purchases.configure(familyId);
-        // Which plans: families who joined through a daycare invite get the one without a free trial. If we can't ask, the default.
+        // Which plans: families who joined through a daycare invite get the one without a free trial. If we can't ask,
+        // no plans at all (never the default, which would sell the trial to a daycare family).
         const which = await whichOffering();
+        if (which === null) {
+          if (live) {
+            setDaycareMissing(true);
+            setUnavailable(true);
+          }
+          return;
+        }
         const o = await purchases.offerings(which);
         if (!live) return;
         if (!o.monthly && !o.yearly) {

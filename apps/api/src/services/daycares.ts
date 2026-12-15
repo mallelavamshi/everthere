@@ -5,6 +5,7 @@ import { newId } from '../lib/ids';
 import { auditStmtIf, type Staff } from '../owner/audit';
 import { escapeHtml, type EmailMessage, type EmailSender } from './email';
 import type { PushSender } from './notify';
+import type { VerifiedEmailFetcher } from '../auth/clerkAdmin';
 import { recordOps } from './ops';
 
 type E = Pick<Env, 'DB'>;
@@ -69,6 +70,8 @@ export type ApproveDeps = {
   push: PushSender;
   /** Creates the daycare's demo world (Task 18). A failure is recorded and never undoes the approval. */
   demo: (orgId: string) => Promise<void>;
+  /** An admin's verified sign-in email (Clerk), or null: the "approved" email never goes to an unverified address. */
+  verifiedEmail: VerifiedEmailFetcher;
 };
 
 export async function approveDaycare(env: Env, orgId: string, actor: Staff, reason: string, now: number, deps: ApproveDeps): Promise<void> {
@@ -99,7 +102,7 @@ export async function approveDaycare(env: Env, orgId: string, actor: Staff, reas
   // The director's address when we have one (owner-created daycares); self-signups don't, so the admins' accounts get it.
   let recipients: string[] = [];
   try {
-    recipients = org.director_email ? [org.director_email] : await adminEmails(env, orgId);
+    recipients = org.director_email ? [org.director_email] : await adminEmails(env, orgId, deps.verifiedEmail);
   } catch (e) {
     await recordOps(env, { source: 'email', kind: 'send_failed', detail: `daycare approved: ${e instanceof Error ? e.name : 'error'}` });
   }
@@ -117,12 +120,18 @@ export async function approveDaycare(env: Env, orgId: string, actor: Staff, reas
   }
 }
 
-async function adminEmails(env: E, orgId: string): Promise<string[]> {
+/** The admins' verified sign-in emails (an admin without one is skipped), each once. */
+async function adminEmails(env: E, orgId: string, verifiedEmail: VerifiedEmailFetcher): Promise<string[]> {
   const { results } = await env.DB
-    .prepare(`SELECT DISTINCT LOWER(TRIM(u.email)) AS email FROM org_member om JOIN user u ON u.id = om.user_id WHERE om.org_id = ? AND om.role = 'admin' AND u.email LIKE '%@%' AND u.email NOT LIKE '%@unknown.invalid' ORDER BY 1`)
+    .prepare(`SELECT user_id FROM org_member WHERE org_id = ? AND role = 'admin' ORDER BY user_id`)
     .bind(orgId)
-    .all<{ email: string }>();
-  return results.map((r) => r.email);
+    .all<{ user_id: string }>();
+  const out = new Set<string>();
+  for (const r of results) {
+    const email = await verifiedEmail(r.user_id);
+    if (email) out.add(email.trim().toLowerCase());
+  }
+  return [...out].sort();
 }
 
 function approvedEmail(env: Pick<Env, 'SUPPORT_EMAIL'>, org: OrgRow, to: string): EmailMessage {

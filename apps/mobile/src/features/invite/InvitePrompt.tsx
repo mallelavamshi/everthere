@@ -111,7 +111,8 @@ export function InviteBridge() {
           setMineRev((n) => n + 1);
           return;
         case 'expired':
-          toast.error(kind === 'director' ? EXPIRED_DIRECTOR_COPY : EXPIRED_COPY);
+          // A dead token from the store's install record (often an invite already used before a reinstall) goes quietly.
+          if (!r.quiet) toast.error(kind === 'director' ? EXPIRED_DIRECTOR_COPY : EXPIRED_COPY);
           return;
         case 'wrong_email': {
           const token = await getPendingToken(kind);
@@ -154,9 +155,9 @@ export function InviteBridge() {
       if (kids.length > 0) {
         let names = known;
         if (!names) {
-          const { peek, dead } = await peekPendingInvite(api);
+          const { peek, dead, quiet } = await peekPendingInvite(api);
           if (dead) {
-            await finish({ status: 'expired' }, 'invite');
+            await finish(quiet ? { status: 'expired', quiet } : { status: 'expired' }, 'invite');
             return;
           }
           if (!peek) return; // can't reach us: it stays waiting for the next resume

@@ -82,7 +82,8 @@ NAPSTER_KNOWLEDGE_BASE_ID = ""
 # Owner console sign-in (Cloudflare Access). Fill in at the production-deploy task; empty values refuse every request.
 ACCESS_TEAM_DOMAIN = "REPLACE_WITH_TEAM.cloudflareaccess.com"
 ACCESS_AUD = "REPLACE_WITH_AUD"
-OWNER_EMAILS = ""
+# OWNER_EMAILS (the always-owner addresses) is a Worker secret, never a var here: an email address must not be committed,
+# and a var of the same name would block the secret. Set it with: npx wrangler secret put OWNER_EMAILS --env production
 # Emailed invite links (https://<APP_LINK_HOST>/i/<token>) and the Android App Links file are served on this host (host name only, no https://). Also set it as -PAPP_LINK_HOST for the Android build.
 APP_LINK_HOST = "REPLACE_WITH_INVITE_HOST"
 # Where owner emails come from, and the support address shown in the daycare director's approval email. The email provider key is the secret EMAIL_API_KEY (never put it here).

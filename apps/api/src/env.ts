@@ -29,7 +29,7 @@ export interface Env {
   ACCESS_AUD?: string;
   /** 'monthly': the spending cap resets on the 1st (UTC) and past months are kept; anything else: lifetime (hackathon). */
   CREDIT_GUARD_PERIOD?: string;
-  /** Comma-separated staff emails that are always owners. */
+  /** Comma-separated staff emails that are always owners. A Worker secret in production (never committed to wrangler.toml). */
   OWNER_EMAILS?: string;
   /** Local dev only: signs requests without an Access token in as this owner. Never set in production. */
   OWNER_DEV_EMAIL?: string;

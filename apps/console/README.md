@@ -8,17 +8,18 @@ In production nobody reaches it without passing Cloudflare Access (Google sign-i
 
 You need two terminals, both from the repo root, and one local file.
 
-1. **Make the local settings file** `apps/api/.dev.vars` (it is git-ignored; never commit it). Put in the usual local secrets for the API, plus one line that signs you in as an owner without Cloudflare Access:
+1. **Make the local settings file** `apps/api/.dev.vars` (it is git-ignored; never commit it). Put in the usual local secrets for the API, plus these two lines (the first switches on the local-only routes, the second signs you in as an owner without Cloudflare Access):
 
    ```
+   DEV_ROUTES=1
    OWNER_DEV_EMAIL=you@everthere.invalid
    ```
 
-   Use any address you like. It is used only on your computer. Leave `ACCESS_TEAM_DOMAIN` unset: the sign-in shortcut is switched off whenever it is set, so it can never work on a deployed Worker that has Access configured. Never put `OWNER_DEV_EMAIL` in `wrangler.toml`.
+   Use any address you like. It is used only on your computer. Leave `ACCESS_TEAM_DOMAIN` unset: the sign-in shortcut is switched off whenever it is set, and also whenever `DEV_ROUTES` is not `1` (deployed Workers have `DEV_ROUTES = "0"`), so it can never work on a deployed Worker. Never put `OWNER_DEV_EMAIL` in `wrangler.toml`.
 2. **Terminal 1, the API:** `cd apps/api && npx wrangler dev` (it listens on port 8787).
 3. **Terminal 2, the console:** `pnpm --filter console dev`, then open the address it prints (usually http://localhost:5173).
 
-The console's dev server sends `/owner-api/*` to `http://localhost:8787/owner-dev/*`, which only exists while `OWNER_DEV_EMAIL` is set. You are signed in as an owner with that address.
+The console's dev server sends `/owner-api/*` to `http://localhost:8787/owner-dev/*`, which only exists while `DEV_ROUTES=1` and `OWNER_DEV_EMAIL` are set. You are signed in as an owner with that address.
 
 `wrangler dev` uses your local database, which starts empty. Apply the migrations to it first if you have not: `cd apps/api && npx wrangler d1 migrations apply everthere --local`.
 

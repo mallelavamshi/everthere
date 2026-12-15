@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { AddStaffBody, ChangeStaffRoleBody, RemoveStaffBody } from '@everthere/shared';
 import { apiError, readJson } from '../../http';
 import { auditedBatch } from '../audit';
-import { staffTargetId } from '../staff';
+import { parseList, staffTargetId } from '../staff';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
 type StaffRow = { email: string; role: 'owner' | 'support'; added_by: string; added_at: number };
@@ -47,8 +47,12 @@ async function activeRow(c: { env: { DB: D1Database } }, email: string): Promise
   return row;
 }
 
-/** Refuses leaving owner_staff with no owner row: someone must be able to manage staff. */
-async function requireAnotherOwner(c: { env: { DB: D1Database } }, email: string): Promise<void> {
+/**
+ * Refuses leaving no owner besides `email`: someone must be able to manage staff. An OWNER_EMAILS address is always an
+ * owner, so it counts as well as an owner row in the staff list.
+ */
+async function requireAnotherOwner(c: { env: { DB: D1Database; OWNER_EMAILS?: string } }, email: string): Promise<void> {
+  if (parseList(c.env.OWNER_EMAILS).some((e) => e !== email)) return;
   const other = await c.env.DB
     .prepare("SELECT 1 AS x FROM owner_staff WHERE role = 'owner' AND removed_at IS NULL AND email <> ? LIMIT 1")
     .bind(email)

@@ -20,6 +20,8 @@ import {
 } from '../../services/daycares';
 import { resendSender, type EmailSender } from '../../services/email';
 import { auditedBatch, auditStmtIf } from '../audit';
+import { clerkVerifiedEmail, type VerifiedEmailFetcher } from '../../auth/clerkAdmin';
+import { isStaffUser } from '../staff';
 import { requireConfirm } from '../confirm';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
@@ -70,7 +72,7 @@ type OrgDetails = {
   demo_topup_window_start: number | null;
 };
 
-export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; demo?: (orgId: string) => Promise<void> } = {}) {
+export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; demo?: (orgId: string) => Promise<void>; fetchVerifiedEmail?: VerifiedEmailFetcher } = {}) {
   const r = new Hono<OwnerAppEnv>();
   const ownerOnly = requireRole('owner');
   const readers = requireRole('owner', 'support');
@@ -263,6 +265,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       email: email(c.env),
       push,
       demo: makeDemo(c.env),
+      verifiedEmail: opts.fetchVerifiedEmail ?? clerkVerifiedEmail(c.env),
     });
     return c.json({ ok: true });
   });
@@ -379,12 +382,16 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
   r.post('/owner/demo-avatars', ownerOnly, async (c) => {
     const body = AddDemoAvatarBody.parse(await readJson(c));
     const a = await c.env.DB
-      .prepare('SELECT id, status, napster_agent_id, napster_companion_id, photo_key, parent_title, disabled_at FROM avatar WHERE id = ?')
+      .prepare('SELECT id, user_id, status, napster_agent_id, napster_companion_id, photo_key, parent_title, disabled_at, is_synthetic FROM avatar WHERE id = ?')
       .bind(body.avatarId)
-      .first<{ id: string; status: string; napster_agent_id: string | null; napster_companion_id: string | null; photo_key: string | null; parent_title: string; disabled_at: number | null }>();
+      .first<{ id: string; user_id: string; status: string; napster_agent_id: string | null; napster_companion_id: string | null; photo_key: string | null; parent_title: string; disabled_at: number | null; is_synthetic: number }>();
     if (!a) throw apiError('NOT_FOUND', 'Not found');
     if (a.status !== 'approved' || !a.napster_agent_id) throw apiError('INVALID', 'Only an approved avatar can be used as a demo avatar.');
     if (a.disabled_at != null) throw apiError('INVALID', 'This avatar is switched off.');
+    // Only the owner's (or staff's) own test avatars, never a family's face and voice (spec 7.6).
+    if (a.is_synthetic === 1 || !(await isStaffUser(c.env, a.user_id))) {
+      throw apiError('INVALID', "Only an avatar made with a staff account can be a demo avatar. A family's avatar can't be shared with daycares.");
+    }
     const now = Date.now();
     const id = newId();
     const free = `NOT EXISTS (SELECT 1 FROM demo_avatar WHERE removed_at IS NULL AND napster_agent_id = ?)`;

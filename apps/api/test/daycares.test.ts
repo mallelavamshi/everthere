@@ -30,7 +30,10 @@ const fakeEmail: EmailSender = { send: vi.fn(async (m: EmailMessage) => void sen
 const pushes: { ids: string[]; title: string }[] = [];
 const fakePush = vi.fn(async (_e: unknown, ids: string[], m: { title: string }) => void pushes.push({ ids, title: m.title }));
 const demo = vi.fn(async (_orgId: string) => {});
-const ownerApp = createOwnerApp({ verify: async (t) => ({ email: t }), email: fakeEmail, push: fakePush as never });
+/** Verified sign-in emails by user id (a missing user has none); stands in for Clerk. */
+const verifiedEmails: Record<string, string | null> = {};
+const fetchVerifiedEmail = async (id: string) => verifiedEmails[id] ?? null;
+const ownerApp = createOwnerApp({ verify: async (t) => ({ email: t }), email: fakeEmail, push: fakePush as never, fetchVerifiedEmail });
 const owner = (method: string, path: string, who: string, body?: unknown, app = ownerApp) =>
   app.request(
     path,
@@ -125,17 +128,30 @@ describe('owner approval', () => {
     const reg = await json(await asParent('POST', '/api/orgs', 'ap7', REG));
     expect(await q('SELECT director_email FROM org WHERE id = ?', reg.id)).toEqual([{ director_email: null }]);
     sent.length = 0;
+    verifiedEmails.ap7 = 'AP7@x';
     expect((await owner('POST', `/owner/daycares/${reg.id}/approve`, BOSS, { reason: 'Licence checked' })).status).toBe(200);
     expect(sent.map((m) => m.to)).toEqual(['ap7@x']);
     expect(sent[0]!.subject).toBe('Little Oaks is approved on EverThere');
     expect(sent[0]!.text.startsWith('Hello Dee Director,')).toBe(true);
   });
 
+  it("the approved email goes only to admins' verified sign-in addresses, never the profile one", async () => {
+    await users('ap8', 'ap8b');
+    const reg = await json(await asParent('POST', '/api/orgs', 'ap8', REG));
+    await seedRows(env, { org_member: [{ org_id: reg.id, user_id: 'ap8b', role: 'admin' }] });
+    // ap8's profile says ap8@x but the sign-in address is not verified; ap8b has a verified one that differs.
+    verifiedEmails.ap8 = null;
+    verifiedEmails.ap8b = 'verified.ap8b@school.test';
+    sent.length = 0;
+    expect((await owner('POST', `/owner/daycares/${reg.id}/approve`, BOSS, { reason: 'Licence checked' })).status).toBe(200);
+    expect(sent.map((m) => m.to)).toEqual(['verified.ap8b@school.test']);
+  });
+
   it('approve calls deps.demo, and a failing demo hook never undoes the approval', async () => {
     const { approveDaycare } = await import('../src/services/daycares');
     const a = await seedOrg('ap2');
     const b = await seedOrg('ap3');
-    const deps = { email: fakeEmail, push: fakePush as never, demo };
+    const deps = { email: fakeEmail, push: fakePush as never, demo, verifiedEmail: fetchVerifiedEmail };
     await approveDaycare(env, a, { email: BOSS, role: 'owner' }, 'Looks good', NOW, deps);
     expect(demo).toHaveBeenCalledWith(a);
     demo.mockRejectedValueOnce(new Error('napster down'));
@@ -149,7 +165,7 @@ describe('owner approval', () => {
     const orgId = await seedOrg('ap4');
     const badEmail: EmailSender = { send: async () => { throw new Error("Email isn't set up"); } };
     const badPush = async () => { throw new Error('fcm down'); };
-    await approveDaycare(env, orgId, { email: BOSS, role: 'owner' }, 'Looks good', NOW, { email: badEmail, push: badPush, demo });
+    await approveDaycare(env, orgId, { email: BOSS, role: 'owner' }, 'Looks good', NOW, { email: badEmail, push: badPush, demo, verifiedEmail: fetchVerifiedEmail });
     expect(await q('SELECT status FROM org WHERE id = ?', orgId)).toEqual([{ status: 'approved' }]);
     const ops = await q<{ source: string }>(`SELECT source FROM ops_event WHERE detail LIKE 'daycare approved%'`);
     expect(ops.map((o) => o.source).sort()).toEqual(['email', 'fcm']);
@@ -269,7 +285,7 @@ describe('owner-created daycare and director invite', () => {
   });
 
   it('a failed email still creates the daycare, answers 200 with emailSent false and logs no address or token', async () => {
-    const failing = createOwnerApp({ verify: async (t) => ({ email: t }), email: { send: async () => { throw new Error("Email isn't set up"); } } });
+    const failing = createOwnerApp({ verify: async (t) => ({ email: t }), email: { send: async () => { throw new Error("Email isn't set up"); } }, fetchVerifiedEmail });
     const res = await owner('POST', '/owner/daycares', BOSS, { ...NEW, directorEmail: 'secret.person@school.test' }, failing);
     expect(res.status).toBe(200);
     const body = await json(res);

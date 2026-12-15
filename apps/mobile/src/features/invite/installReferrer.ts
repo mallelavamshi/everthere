@@ -45,8 +45,8 @@ export async function readInstallReferrerToken(): Promise<string | null> {
     if (!referrer) return null;
     const invite = tokenIn(referrer, 'invite');
     const director = tokenIn(referrer, 'director');
-    if (invite) await setPendingTokenIfAbsent('invite', invite);
-    if (director) await setPendingTokenIfAbsent('director', director);
+    if (invite) await setPendingTokenIfAbsent('invite', invite, { fromStore: true });
+    if (director) await setPendingTokenIfAbsent('director', director, { fromStore: true });
     return invite;
   } catch {
     return null;

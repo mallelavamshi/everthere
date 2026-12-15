@@ -501,6 +501,38 @@ describe('the safety net and peek', () => {
     expect(await json(await api('GET', '/api/family-invites/mine', 'fm1p'))).toEqual([]);
   });
 
+  it('mine reuses a verified email for 5 minutes per user; accept always asks afresh', async () => {
+    const o = await seedOrg('fm9');
+    const inv = await invite(o, 'fm9mum@x.co', 'Mia');
+    await users('fm9p', 'fm9q');
+    verified.fm9p = 'fm9mum@x.co';
+    verified.fm9q = null;
+    const lookups: string[] = [];
+    const fetchVerifiedEmail = async (id: string) => (lookups.push(id), verified[id] ?? null);
+    const { createApp } = await import('../src/index');
+    const { testVerify, testFetchProfile } = await import('./helpers');
+    const app = createApp({ verify: testVerify, fetchProfile: testFetchProfile, email: fakeEmail, fetchVerifiedEmail });
+    const get = async (user: string) => json(await app.request('/api/family-invites/mine', { headers: authAs(user) }, prod));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(NOW);
+      expect(await get('fm9p')).toEqual([{ id: inv.id, orgName: 'Little fm9 Daycare', childName: 'Mia' }]);
+      expect(await get('fm9p')).toHaveLength(1);
+      expect(await get('fm9q')).toEqual([]);
+      expect(lookups).toEqual(['fm9p', 'fm9q']); // one lookup each
+      // Five minutes on, it asks again.
+      vi.setSystemTime(NOW + 5 * 60_000 + 1);
+      await get('fm9p');
+      expect(lookups).toEqual(['fm9p', 'fm9q', 'fm9p']);
+      // Accepting never uses the remembered email.
+      const res = await app.request('/api/family-invites/accept', { method: 'POST', headers: { ...authAs('fm9p'), 'content-type': 'application/json' }, body: JSON.stringify({ inviteId: inv.id }) }, prod);
+      expect(res.status).toBe(200);
+      expect(lookups).toEqual(['fm9p', 'fm9q', 'fm9p', 'fm9p']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('peek tells a token holder who invited them, without signing in', async () => {
     const o = await seedOrg('fm2');
     const { token, id } = await invite(o, 'parent@gmail.com', 'Mia');

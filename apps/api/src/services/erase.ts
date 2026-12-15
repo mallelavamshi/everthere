@@ -8,6 +8,8 @@ import type { NapsterSessionDeleter } from '../napster/sessions';
 import type { NapsterClient } from '../napster/client';
 import type { ClerkAdmin } from '../auth/clerkAdmin';
 import { agentInUse, deleteRawFiles } from './avatars';
+import { LINK_ONLY_ENROLLMENT } from '../lib/invites';
+import { isStaffUser } from '../owner/staff';
 
 export type AvatarDeleter = Pick<NapsterClient, 'deleteAgent' | 'deleteCompanion'>;
 /** Deletes the person's sign-in account (Clerk). */
@@ -73,6 +75,7 @@ export async function eraseChild(env: Env, childId: string, deleteRemote: Napste
     P('DELETE FROM child_rules WHERE child_id = ?', childId),
     P('DELETE FROM connection WHERE child_id = ?', childId),
     P('DELETE FROM classroom_child WHERE child_id = ?', childId),
+    P(`DELETE FROM enrollment WHERE child_id = ? AND ${LINK_ONLY_ENROLLMENT}`, childId),
     P(`UPDATE enrollment SET child_id = NULL, status = 'invited' WHERE child_id = ?`, childId),
     P('DELETE FROM child WHERE id = ?', childId),
   ]);
@@ -215,7 +218,8 @@ async function eraseFamilyNannies(
  *   and minute-pack rows (billing itself is the store's: the app warns to cancel first), and the family;
  *   shared families: only their membership, and everything the family owns stays for the other parent;
  * - their avatars (Napster agent and companion, photo, raw video and voice) and their Mia & me plans; the family's
- *   calls with those avatars stay in its history with avatar_id = 'deleted' (only their own test calls go);
+ *   calls with those avatars stay in its history with avatar_id = 'deleted' (only their own test calls go); unless
+ *   they are console staff, their demo-library entries go and the daycares' copies of them are retired;
  * - their uploads, push tokens, nanny login (a nanny deleting herself) and caregiver links;
  * - daycares where they are the only admin: the whole daycare; otherwise their staff membership;
  * - alerts, unused invites; sessions they ran as a teacher stay with the families, unattributed.
@@ -223,6 +227,8 @@ async function eraseFamilyNannies(
  */
 export async function eraseAccount(env: Env, userId: string, deps: EraseAccountDeps): Promise<void> {
   const all: All = async <T>(sql: string, ...b: unknown[]) => (await env.DB.prepare(sql).bind(...b).all<T>()).results;
+  // Read before anything is erased (the user row goes in step 4).
+  const isStaff = await isStaffUser(env, userId);
 
   // 1. Families where they are the last parent.
   const families = await all<{ family_id: string; members: number }>(
@@ -266,6 +272,22 @@ export async function eraseAccount(env: Env, userId: string, deps: EraseAccountD
       ...ids,
     );
     await deleteRemoteSessions(ownSessions.map((s) => s.napster_session_id), deps.deleteRemoteSession);
+    // A customer's avatar must never outlive their account in the demo library: unless they are console staff (whose
+    // test avatars the library is for), their library entries go and every daycare's copy of them is retired, so the
+    // shared agent is no longer in use and is deleted below like any other.
+    if (!isStaff) {
+      const now = Date.now();
+      const entries = `SELECT napster_agent_id FROM demo_avatar WHERE source_avatar_id IN (${marks}) AND napster_agent_id IS NOT NULL`;
+      await env.DB.batch([
+        env.DB
+          .prepare(
+            `UPDATE avatar SET status = 'retired', disabled_at = COALESCE(disabled_at, ?), photo_key = NULL
+             WHERE is_synthetic = 1 AND napster_agent_id IN (${entries})`,
+          )
+          .bind(now, ...ids),
+        env.DB.prepare(`DELETE FROM demo_avatar WHERE source_avatar_id IN (${marks})`).bind(...ids),
+      ]);
+    }
     for (const a of avatars) {
       // An agent a library entry or a daycare's demo copy still uses stays; the last user's delete removes it.
       if (await agentInUse(env, { avatarId: a.id, agentId: a.napster_agent_id, companionId: a.napster_companion_id })) continue;

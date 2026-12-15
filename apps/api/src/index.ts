@@ -145,10 +145,11 @@ export function createApp(opts: CreateAppOptions = {}) {
   // Public by design (outside /api): the emailed invite links and the Android App Links file.
   app.route('/', linkRoutes);
   // Local development only: the owner API under /owner-dev/* so the console's dev server can reach it through
-  // `wrangler dev`. Mounted only with OWNER_DEV_EMAIL set AND ACCESS_TEAM_DOMAIN empty; 404 otherwise, so a
-  // production Worker with Access configured never exposes it, even if the var is set by mistake.
+  // `wrangler dev`. Mounted only with DEV_ROUTES = '1' (local .dev.vars), OWNER_DEV_EMAIL set AND ACCESS_TEAM_DOMAIN
+  // empty; 404 otherwise, so a deployed Worker (DEV_ROUTES "0", Access configured or not) never exposes it, even if
+  // OWNER_DEV_EMAIL is set there by mistake.
   app.all('/owner-dev/*', (c, next) => {
-    if (!c.env.OWNER_DEV_EMAIL || c.env.ACCESS_TEAM_DOMAIN) return next();
+    if (c.env.DEV_ROUTES !== '1' || !c.env.OWNER_DEV_EMAIL || c.env.ACCESS_TEAM_DOMAIN) return next();
     const url = new URL(c.req.url);
     url.pathname = url.pathname.replace(/^\/owner-dev/, '/owner');
     let ctx: ExecutionContext | undefined;

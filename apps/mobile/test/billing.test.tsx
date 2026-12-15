@@ -80,25 +80,48 @@ describe('Paywall', () => {
     expect(screen.queryByRole('button', { name: /Start|Subscribe/ })).toBeNull();
   });
 
-  it('asks for the offering again once when that fails, then uses the default', async () => {
+  it('asks for the offering again once when that fails, then shows no plans (never the trial ones) and no purchase button', async () => {
     offeringReply = json({ error: { code: 'INTERNAL', message: 'x' } }, 500);
     stub();
     mount(<Paywall />);
-    await screen.findByRole('button', { name: /Start|Subscribe/ });
-    expect(p.offerings).toHaveBeenLastCalledWith('default');
+    expect(await screen.findByText("Plans aren't available right now. Please try again in a little while.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Start|Subscribe/ })).toBeNull();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(p.offerings).not.toHaveBeenCalled();
     expect((fetch as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).endsWith('/billing/offering'))).toHaveLength(2);
   });
 
-  it('asks for the default offering otherwise, and when the offering request fails', async () => {
+  it('a network failure on the offering question is treated the same way', async () => {
+    stub();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/billing/offering')) throw new TypeError('Failed to fetch');
+      return base(url, init);
+    }));
+    mount(<Paywall />);
+    expect(await screen.findByText("Plans aren't available right now. Please try again in a little while.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Start|Subscribe/ })).toBeNull();
+    expect(p.offerings).not.toHaveBeenCalled();
+  });
+
+  it('asks for the default offering when the server answers default', async () => {
     stub();
     mount(<Paywall />);
     await screen.findByRole('button', { name: /Start|Subscribe/ });
     expect(p.offerings).toHaveBeenLastCalledWith('default');
-    p.offerings.mockClear();
-    offeringReply = json({ error: { code: 'INTERNAL', message: 'x' } }, 500);
+  });
+
+  it('a first failure followed by an answer uses that answer', async () => {
+    let n = 0;
     stub();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/billing/offering')) return n++ === 0 ? json({ error: { code: 'INTERNAL', message: 'x' } }, 500) : json({ offering: 'daycare' });
+      return base(url, init);
+    }));
     mount(<Paywall />);
-    await waitFor(() => expect(p.offerings).toHaveBeenCalledWith('default'));
+    await screen.findByRole('button', { name: /Start|Subscribe/ });
+    expect(p.offerings).toHaveBeenCalledWith('daycare');
   });
 
   it('shows both prices, the trial button, the auto-renew text and Terms/Privacy links', async () => {

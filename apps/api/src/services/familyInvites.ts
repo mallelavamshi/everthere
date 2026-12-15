@@ -350,6 +350,8 @@ export async function acceptFamilyInvite(
     { userId, orgId: row.org_id, classroomId: row.classroom_id!, childName: row.child_name, existingChildId: a.existingChildId, timezone: org.timezone, now },
     {
       guard: { sql: `EXISTS (SELECT 1 FROM family_invite WHERE id = ? AND ${open})`, binds: [row.id, now] },
+      // The roster lists enrollments, so the joined child gets one (linked from the start).
+      enrollmentSource: `invite:${row.id}`,
       // The invite closes first, then the referral (written only if this request just closed it), all in one batch.
       finish: (r) => [
         env.DB

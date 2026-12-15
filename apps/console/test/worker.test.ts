@@ -42,6 +42,32 @@ describe('console worker', () => {
     expect(seen.api).toHaveLength(0);
   });
 
+  it('refuses a change sent from another site, and lets the console own pages through', async () => {
+    const { env, seen } = makeEnv();
+    const post = (headers: Record<string, string>, method = 'POST') =>
+      worker.fetch(new Request('https://console.test/owner-api/families/f1/grant-minutes', { method, headers, body: '{"minutes":5}' }), env);
+    for (const headers of <Record<string, string>[]>[
+      { 'Sec-Fetch-Site': 'cross-site', Origin: 'https://evil.test' },
+      { 'Sec-Fetch-Site': 'same-site', Origin: 'https://other.console.test' },
+      { 'Sec-Fetch-Site': 'none' },
+    ]) {
+      const res = await post(headers);
+      expect(res.status).toBe(403);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect(await res.json()).toEqual({ error: { code: 'FORBIDDEN', message: 'Changes can only be made from the console itself. Open the console and try again.' } });
+    }
+    expect((await post({ 'Sec-Fetch-Site': 'cross-site' }, 'DELETE')).status).toBe(403);
+    expect(seen.api).toHaveLength(0);
+
+    expect((await post({ 'Sec-Fetch-Site': 'same-origin', Origin: 'https://console.test' })).status).toBe(200);
+    expect((await post({ Origin: 'https://console.test' })).status).toBe(200); // older browser: no Sec-Fetch-Site
+    expect((await post({})).status).toBe(200);
+    expect(seen.api).toHaveLength(3);
+    // Reads are never refused here (a link to a console page is fine).
+    const read = await worker.fetch(new Request('https://console.test/owner-api/me', { headers: { 'Sec-Fetch-Site': 'cross-site' } }), env);
+    expect(read.status).toBe(200);
+  });
+
   it('serves assets for /families, with security headers', async () => {
     const { env, seen } = makeEnv();
     const res = await worker.fetch(new Request('https://console.test/families'), env);

@@ -143,6 +143,19 @@ describe('cron 0 8 * * *', () => {
     expect(after!.ok).toBe(1);
   });
 
+  it.each([undefined, '0', '1'])('prunes old rate-limit windows every day on every stack (DEMO_ENABLED %j)', async (flag) => {
+    const now = Date.now();
+    const key = `cron-prune-${String(flag)}`;
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO rate_limit (key, window_start, count) VALUES (?, ?, 1)').bind(`${key}:old`, now - 3 * 86_400_000),
+      env.DB.prepare('INSERT INTO rate_limit (key, window_start, count) VALUES (?, ?, 1)').bind(`${key}:new`, now - 60_000),
+    ]);
+    await runCron(DAILY_8, { ...env, DEMO_ENABLED: flag } as Env, deps({ resetDemoWorld: vi.fn(async () => {}) }));
+    const left = await env.DB.prepare('SELECT key FROM rate_limit WHERE key LIKE ? ORDER BY key').bind(`${key}:%`).all<{ key: string }>();
+    expect(left.results.map((r) => r.key)).toEqual([`${key}:new`]);
+    expect(await env.DB.prepare(`SELECT MAX(ok) AS ok FROM cron_run WHERE name = 'pruneRateLimits'`).first<{ ok: number }>()).toEqual({ ok: 1 });
+  });
+
   it('runs the demo reset and the cleanup scan, and nothing from the sweep', async () => {
     const { id } = await seedCronWorld('c8');
     const resetDemoWorld = vi.fn(async () => {});

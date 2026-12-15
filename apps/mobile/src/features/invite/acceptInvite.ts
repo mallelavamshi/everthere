@@ -1,6 +1,6 @@
 import { ApiError, friendlyMessage, type ApiInit } from '../../lib/api';
 import { technical } from '../../lib/technical';
-import { clearPendingToken, getPendingToken } from './pendingInvite';
+import { clearPendingToken, getPendingToken, pendingTokenFromStore, type InviteKind } from './pendingInvite';
 
 type Api = <T = unknown>(path: string, init?: ApiInit) => Promise<T>;
 
@@ -10,8 +10,11 @@ export const EXPIRED_DIRECTOR_COPY = 'This invite has expired. Ask for a new one
 export type AcceptResult =
   | { status: 'none' }
   | { status: 'accepted'; orgName: string }
-  /** The invite is dead; the waiting token is gone. */
-  | { status: 'expired' }
+  /**
+   * The invite is dead; the waiting token is gone. `quiet`: the token came from the store's install record (perhaps an
+   * invite already used before a reinstall), so nothing is said.
+   */
+  | { status: 'expired'; quiet?: boolean }
   /** Signed in with the wrong email; `message` already names the masked address. The token is kept. */
   | { status: 'wrong_email'; message: string }
   /** Couldn't reach us; the token is kept and the next resume tries again. */
@@ -36,7 +39,7 @@ const plain = (e: ApiError): string => {
   return m && !technical(m) ? m : friendlyMessage(e.code);
 };
 
-async function run(call: () => Promise<{ orgName?: string }>, token: () => Promise<void>): Promise<AcceptResult> {
+async function run(call: () => Promise<{ orgName?: string }>, token: () => Promise<void>, kind: InviteKind | null): Promise<AcceptResult> {
   try {
     const out = await call();
     await token();
@@ -44,8 +47,9 @@ async function run(call: () => Promise<{ orgName?: string }>, token: () => Promi
   } catch (e) {
     if (!(e instanceof ApiError)) return { status: 'retry' };
     if (e.code === 'INVITE_INVALID') {
+      const quiet = kind !== null && (await pendingTokenFromStore(kind));
       await token();
-      return { status: 'expired' };
+      return quiet ? { status: 'expired', quiet } : { status: 'expired' };
     }
     if (e.code === 'INVITE_WRONG_EMAIL') return { status: 'wrong_email', message: plain(e) };
     if (e.code === 'NETWORK' || e.code === 'RESTING' || e.code === 'RATE_LIMITED' || e.code === 'INTERNAL' || e.code === 'UNAUTHENTICATED') return { status: 'retry' };
@@ -70,6 +74,7 @@ export async function acceptPendingInvite(api: Api, opts: AcceptOpts = {}): Prom
   return run(
     () => api<{ orgName?: string }>('/family-invites/accept', { method: 'POST', json: body }),
     () => (byId ? Promise.resolve() : clearPendingToken('invite')),
+    byId ? null : 'invite',
   );
 }
 
@@ -80,6 +85,7 @@ export async function acceptPendingDirectorInvite(api: Api): Promise<AcceptResul
   return run(
     () => api<{ orgName?: string }>('/invites/director/accept', { method: 'POST', json: { token } }),
     () => clearPendingToken('director'),
+    'director',
   );
 }
 
@@ -97,8 +103,11 @@ export function maskEmail(email: string): string {
   return at < 1 ? '•••' : `${[...e.slice(0, at)][0]}•••${e.slice(at)}`;
 }
 
-/** Who the waiting invite is from and for (public; the token is the secret). null = dead (token removed) or unreachable. */
-export async function peekPendingInvite(api: Api): Promise<{ peek: InvitePeek | null; dead: boolean }> {
+/**
+ * Who the waiting invite is from and for (public; the token is the secret). null = dead (token removed) or unreachable.
+ * `quiet` (with dead): the dead token came from the store's install record, so nothing should be said.
+ */
+export async function peekPendingInvite(api: Api): Promise<{ peek: InvitePeek | null; dead: boolean; quiet?: boolean }> {
   const token = await getPendingToken('invite');
   if (!token) return { peek: null, dead: false };
   try {
@@ -106,8 +115,9 @@ export async function peekPendingInvite(api: Api): Promise<{ peek: InvitePeek | 
     return { peek: { orgName: r.orgName, childName: r.childName, emailMasked: r.emailMasked }, dead: false };
   } catch (e) {
     if (e instanceof ApiError && e.code === 'INVITE_INVALID') {
+      const quiet = await pendingTokenFromStore('invite');
       await clearPendingToken('invite');
-      return { peek: null, dead: true };
+      return quiet ? { peek: null, dead: true, quiet } : { peek: null, dead: true };
     }
     return { peek: null, dead: false };
   }

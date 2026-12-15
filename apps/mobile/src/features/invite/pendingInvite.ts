@@ -6,6 +6,12 @@ import { Preferences } from '@capacitor/preferences';
 
 export type InviteKind = 'invite' | 'director';
 const KEYS: Record<InviteKind, string> = { invite: 'pending_invite_token', director: 'pending_director_token' };
+/**
+ * Set while the waiting token came from the Play install referrer rather than a link the parent just opened. Play keeps
+ * the referrer for 90 days, so after a reinstall it can hand back an invite the parent already used: such a token that
+ * turns out dead is dropped quietly instead of saying "This invite has expired".
+ */
+const FROM_STORE: Record<InviteKind, string> = { invite: 'pending_invite_from_store', director: 'pending_director_from_store' };
 
 // The server's own bounds (FamilyInviteAcceptBody / DirectorAcceptBody): 16 to 128 URL-safe characters.
 const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
@@ -27,9 +33,11 @@ export async function getPendingToken(kind: InviteKind): Promise<string | null> 
   }
 }
 
-export async function setPendingToken(kind: InviteKind, token: string): Promise<void> {
+export async function setPendingToken(kind: InviteKind, token: string, opts: { fromStore?: boolean } = {}): Promise<void> {
   if (!validToken(token)) return;
   try {
+    if (opts.fromStore) await Preferences.set({ key: FROM_STORE[kind], value: '1' });
+    else await Preferences.remove({ key: FROM_STORE[kind] });
     await Preferences.set({ key: KEYS[kind], value: token });
   } catch {
     return;
@@ -38,9 +46,18 @@ export async function setPendingToken(kind: InviteKind, token: string): Promise<
 }
 
 /** Keeps `token` only if nothing is waiting at the moment of writing (the store referrer must never beat a newer link). */
-export async function setPendingTokenIfAbsent(kind: InviteKind, token: string): Promise<void> {
+export async function setPendingTokenIfAbsent(kind: InviteKind, token: string, opts: { fromStore?: boolean } = {}): Promise<void> {
   if (await getPendingToken(kind)) return;
-  await setPendingToken(kind, token);
+  await setPendingToken(kind, token, opts);
+}
+
+/** True when the waiting token came from the Play install referrer (not from a link). */
+export async function pendingTokenFromStore(kind: InviteKind): Promise<boolean> {
+  try {
+    return (await Preferences.get({ key: FROM_STORE[kind] })).value === '1';
+  } catch {
+    return false;
+  }
 }
 
 /** Something changed that may let a waiting invite through (the parent just finished the consent step): try again now. */
@@ -51,6 +68,7 @@ export function pokePendingInvite(): void {
 export async function clearPendingToken(kind: InviteKind): Promise<void> {
   try {
     await Preferences.remove({ key: KEYS[kind] });
+    await Preferences.remove({ key: FROM_STORE[kind] });
   } catch {
     /* ignore */
   }

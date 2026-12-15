@@ -139,6 +139,32 @@ describe('family export', () => {
     expect(JSON.stringify(out)).not.toContain('OTHER FAMILY');
   });
 
+  it("leaves out alerts about another family's children when a parent is in two families", async () => {
+    await seed('x4');
+    await seedRows(e, {
+      family: [{ id: 'x4.other', created_at: NOW }],
+      family_member: [{ family_id: 'x4.other', user_id: 'x4.parent', role: 'parent' }],
+      child: [{ id: 'x4.otherkid', family_id: 'x4.other', name: 'Zed', timezone: 'UTC' }],
+      comfort_session: [{ id: 'x4.s2', child_id: 'x4.otherkid', avatar_id: 'x4.av', caregiver_user_id: 'x4.parent', started_at: NOW - 4000, status: 'closed', kind: 'child' }],
+      session_flag: [{ id: 'x4.f2', session_id: 'x4.s2', source: 'live', category: 'injury', quote: 'zed fell', severity: 'high', created_at: NOW - 3500 }],
+      alert: [
+        // This family's: a call summary, a flag on its call, and a usage alert for its plan.
+        { id: 'x4.a1', user_id: 'x4.parent', kind: 'summary', ref_id: 'x4.s1', title: 'This family call', body: 'ok', created_at: NOW - 100 },
+        { id: 'x4.a2', user_id: 'x4.parent', kind: 'usage', ref_id: 'x4.fam:123', title: 'Minutes used', body: 'ok', created_at: NOW - 90 },
+        // The other family's, addressed to the same parent.
+        { id: 'x4.b1', user_id: 'x4.parent', kind: 'flag', ref_id: 'x4.s2', title: 'Heads up about Zed', body: 'OTHER FAMILY QUOTE', created_at: NOW - 80 },
+        { id: 'x4.b2', user_id: 'x4.parent', kind: 'flag', ref_id: 'x4.f2', title: 'Heads up about Zed', body: 'OTHER FAMILY FLAG', created_at: NOW - 70 },
+        { id: 'x4.b3', user_id: 'x4.parent', kind: 'usage', ref_id: 'x4.other:123', title: 'Minutes used', body: 'OTHER FAMILY PLAN', created_at: NOW - 60 },
+        // An id that only starts like this family's id is not this family's.
+        { id: 'x4.b4', user_id: 'x4.parent', kind: 'usage', ref_id: 'x4.family:1', title: 'Minutes used', body: 'LOOKALIKE', created_at: NOW - 50 },
+      ],
+    });
+    const out = await buildFamilyExport(e, 'x4.fam', NOW);
+    expect((out.alerts as Json[]).map((a) => a.id).sort()).toEqual(['x4.a1', 'x4.a2']);
+    const text = JSON.stringify(out);
+    for (const s of ['OTHER FAMILY', 'Zed', 'LOOKALIKE']) expect(text).not.toContain(s);
+  });
+
   it('builds the same export directly', async () => {
     await seed('x2');
     const out = await buildFamilyExport(e, 'x2.fam', NOW);
@@ -510,11 +536,11 @@ describe('recording cleanup', () => {
 });
 
 describe('erasing a library avatar', () => {
-  it("erasing a library avatar's source account keeps its Napster agent", async () => {
+  it("erasing a staff source account of a library avatar keeps its Napster agent", async () => {
     napster.deleteAgent.mockClear();
     napster.deleteCompanion.mockClear();
     await seedRows(e, {
-      user: [user('lib1')],
+      user: [user('lib1', { email: SAM })], // the owner's own test account (support staff)
       family: [{ id: 'lib1.fam', created_at: NOW }],
       family_member: [{ family_id: 'lib1.fam', user_id: 'lib1', role: 'parent' }],
       avatar: [
@@ -536,5 +562,28 @@ describe('erasing a library avatar', () => {
     expect(napster.deleteCompanion.mock.calls.map((c) => c[0])).toEqual(['lib1.comp2']);
     // The library still shows that avatar's face.
     expect(await has('avatar/lib1/p.jpg')).toBe(true);
+  });
+
+  it("a customer deleting their account takes their avatar out of the library, with its face and agent", async () => {
+    napster.deleteAgent.mockClear();
+    napster.deleteCompanion.mockClear();
+    await seedRows(e, {
+      user: [user('lib2')],
+      family: [{ id: 'lib2.fam', created_at: NOW }],
+      family_member: [{ family_id: 'lib2.fam', user_id: 'lib2', role: 'parent' }],
+      avatar: [{ id: 'lib2.av', user_id: 'lib2', status: 'approved', napster_agent_id: 'lib2.agent', napster_companion_id: 'lib2.comp', photo_key: 'avatar/lib2/p.jpg', created_at: NOW }],
+      demo_avatar: [{ id: 'lib2.d', source_avatar_id: 'lib2.av', napster_agent_id: 'lib2.agent', napster_companion_id: 'lib2.comp', photo_key: 'avatar/lib2/p.jpg', parent_title: 'Mom', added_at: NOW }],
+    });
+    await put('avatar/lib2/p.jpg');
+    const res = await publicApp.request(
+      '/api/me',
+      { method: 'DELETE', headers: { ...authAs('lib2'), 'content-type': 'application/json' }, body: JSON.stringify({ confirm: 'DELETE' }) },
+      e,
+    );
+    expect(res.status).toBe(200);
+    expect(await e.DB.prepare('SELECT id FROM demo_avatar WHERE id = ?').bind('lib2.d').all().then((r) => r.results)).toEqual([]);
+    expect(napster.deleteAgent.mock.calls.map((c) => c[0])).toEqual(['lib2.agent']);
+    expect(napster.deleteCompanion.mock.calls.map((c) => c[0])).toEqual(['lib2.comp']);
+    expect(await has('avatar/lib2/p.jpg')).toBe(false);
   });
 });

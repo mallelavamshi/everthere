@@ -37,7 +37,7 @@ export type OwnerAppOptions = {
   push?: PushSender;
   /** Sends the director invite and approval emails; defaults to Resend (EMAIL_API_KEY). */
   email?: EmailSender;
-  /** The verified email of a signed-in user (Clerk); the director invite accept route lives on the main API. */
+  /** The verified email of a user (Clerk): the "approved" email to a self-signed-up daycare's admins goes only there. */
   fetchVerifiedEmail?: VerifiedEmailFetcher;
   /** Account erasure (a deletion request carried out): same steps as a person deleting their own account. */
   napsterDeleteSession?: NapsterSessionDeleter;
@@ -59,6 +59,16 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   const app = new Hono<OwnerAppEnv>();
   app.onError(onError as never);
   app.notFound(onNotFound as never);
+
+  // A change must say it is JSON. A form on another site can't send that type without the browser asking first (a
+  // preflight nobody answers), so this stops a page elsewhere from using the owner's console sign-in.
+  app.use('/owner/*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      const type = (c.req.header('Content-Type') ?? '').split(';')[0]!.trim().toLowerCase();
+      if (type !== 'application/json') throw apiError('INVALID', 'Changes can only be made from the console. Reload the console and try again.');
+    }
+    await next();
+  });
 
   app.use('/owner/*', async (c, next) => {
     const token = c.req.header('Cf-Access-Jwt-Assertion');
@@ -87,7 +97,7 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   app.route('/', staffRoutes);
   app.route('/', healthRoutes);
   app.route('/', overviewRoutes);
-  app.route('/', familyRoutes({ clerkAdmin: opts.clerkAdmin }));
+  app.route('/', familyRoutes({ clerkAdmin: opts.clerkAdmin, napster: opts.napster }));
   app.route('/', safetyRoutes({ napster: opts.napster }));
   app.route('/', billingRoutes());
   app.route('/', avatarQueueRoutes({ napster: opts.napster }));
@@ -102,7 +112,7 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
       deleteAuthUser: opts.deleteAuthUser,
     }),
   );
-  app.route('/', daycareRoutes({ email: opts.email, push: opts.push }));
+  app.route('/', daycareRoutes({ email: opts.email, push: opts.push, fetchVerifiedEmail: opts.fetchVerifiedEmail }));
   app.route('/', moneyRoutes());
   app.route('/', auditRoutes);
   return app;

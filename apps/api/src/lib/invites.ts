@@ -77,3 +77,6 @@ export async function peekInvite(env: E, rawCode: string) {
 }
 
 export { newId };
+
+/** Enrollments that exist only because the child is linked (no code to re-share): unlinking the child removes them. */
+export const LINK_ONLY_ENROLLMENT = `(invite_code LIKE 'invite:%' OR invite_code LIKE 'demo:%')`;

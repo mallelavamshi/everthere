@@ -16,7 +16,10 @@ import { loadRules } from '../../services/rules';
 import { auditedBatch, auditStmt, type Staff } from '../audit';
 import { requireConfirm } from '../confirm';
 import { recordOps } from '../../services/ops';
+import { endLiveCall, LIVE_SESSION_SQL, type SessionNapster } from '../../services/sessions';
+import { napster as makeNapster } from '../../napster/client';
 import { requireRole, type OwnerAppEnv } from '../roles';
+import { isStaffUser } from '../staff';
 
 const SEARCH_LIMIT = 20;
 const RECENT_CALLS = 20;
@@ -149,7 +152,7 @@ async function search(env: Pick<Env, 'DB'>, q: string): Promise<OwnerSearchResul
   };
 }
 
-async function familyView(env: Pick<Env, 'DB'>, id: string, fam: Awaited<ReturnType<typeof requireFamily>>, now: number): Promise<FamilyView> {
+async function familyView(env: Pick<Env, 'DB' | 'OWNER_EMAILS'>, id: string, fam: Awaited<ReturnType<typeof requireFamily>>, now: number): Promise<FamilyView> {
   const P = <T>(sql: string, ...b: unknown[]) => env.DB.prepare(sql).bind(...b).all<T>().then((r) => r.results);
   const users = `SELECT user_id FROM family_member WHERE family_id = ?1 UNION SELECT user_id FROM nanny_login WHERE family_id = ?1`;
   const [parents, nannies, daycares, children, avatars, recentCalls, flags, alerts, billing, audit, sub, usage] = await Promise.all([
@@ -200,6 +203,10 @@ async function familyView(env: Pick<Env, 'DB'>, id: string, fam: Awaited<ReturnT
   ]);
 
   const rules = await Promise.all(children.map((c) => loadRules(env, c.id)));
+  // "Use as a demo avatar" is offered only for avatars a staff account made (the server refuses any other).
+  const avatarUsers = [...new Set(avatars.map((a) => a.user_id))];
+  const staffFlags = await Promise.all(avatarUsers.map((u) => isStaffUser(env, u)));
+  const staffUsers = new Set(avatarUsers.filter((_, i) => staffFlags[i]));
   const timeline: FamilyTimelineItem[] = [
     ...alerts.map((a): FamilyTimelineItem => ({ at: a.at, source: 'alert', kind: a.kind, detail: null })),
     ...billing.map((b): FamilyTimelineItem => ({ at: b.at, source: 'billing', kind: b.kind, detail: b.detail })),
@@ -226,6 +233,7 @@ async function familyView(env: Pick<Env, 'DB'>, id: string, fam: Awaited<ReturnT
       approvedAt: a.approved_at,
       napsterAgentId: a.napster_agent_id,
       disabledAt: a.disabled_at,
+      demoEligible: a.status === 'approved' && a.napster_agent_id !== null && a.disabled_at === null && staffUsers.has(a.user_id),
     })),
     plan: { usage, effectiveStatus: effectiveStatus(sub, now) },
     recentCalls: recentCalls.map((s) => ({
@@ -280,9 +288,37 @@ async function revokeAfterSuspend(env: Env, admin: ClerkAdmin, staff: Staff, use
   }
 }
 
-export function familyRoutes(opts: { clerkAdmin?: ClerkAdmin } = {}) {
+/**
+ * Ends the family's live calls (its children's calls and test calls on its parents' avatars) with the same machinery
+ * as the Safety page's "End call": one audited batch per call. Never throws; returns how many it ended.
+ */
+async function endFamilyCalls(env: Env, staff: Staff, n: SessionNapster, familyId: string, reason: string): Promise<number> {
+  const { results } = await env.DB
+    .prepare(
+      `SELECT id FROM comfort_session WHERE ${LIVE_SESSION_SQL}
+         AND (child_id IN (SELECT id FROM child WHERE family_id = ?1)
+              OR (child_id IS NULL AND avatar_id IN (SELECT a.id FROM avatar a JOIN family_member fm ON fm.user_id = a.user_id WHERE fm.family_id = ?1)))
+       ORDER BY started_at`,
+    )
+    .bind(familyId)
+    .all<{ id: string }>();
+  let ended = 0;
+  for (const s of results) {
+    const now = Date.now();
+    const audit = auditStmt(env, staff, { action: 'call.end', targetType: 'session', targetId: s.id, reason, details: { familySuspended: true } }, now);
+    try {
+      if (await endLiveCall(env, n, s.id, now, [audit])) ended++;
+    } catch (e) {
+      console.error('suspend: could not end a call', s.id, e);
+    }
+  }
+  return ended;
+}
+
+export function familyRoutes(opts: { clerkAdmin?: ClerkAdmin; napster?: SessionNapster } = {}) {
   const r = new Hono<OwnerAppEnv>();
   const admin = (env: Env): ClerkAdmin => opts.clerkAdmin ?? defaultClerkAdmin(env);
+  const napster = (env: Env): SessionNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
   const both = requireRole('owner', 'support');
   const ownerOnly = requireRole('owner');
 
@@ -311,8 +347,10 @@ export function familyRoutes(opts: { clerkAdmin?: ClerkAdmin } = {}) {
       [c.env.DB.prepare('UPDATE family SET suspended_at = ? WHERE id = ?').bind(now, id)],
       now,
     );
+    // The reason to suspend is usually urgent: a call already running ends now instead of running to its limit.
+    const callsEnded = await endFamilyCalls(c.env, c.get('staff'), napster(c.env), id, body.reason);
     await revokeAfterSuspend(c.env, admin(c.env), c.get('staff'), users, body.reason);
-    return c.json({ ok: true });
+    return c.json({ ok: true, callsEnded });
   });
 
   r.post('/owner/families/:id/unsuspend', ownerOnly, async (c) => {

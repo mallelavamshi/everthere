@@ -146,7 +146,7 @@ function FamilyDetail({ id }: { id: string }) {
         {owner ? (
           <>
             {f.suspendedAt === null
-              ? btn('Pause this family', { title: 'Pause this family', description: 'Every parent and nanny is signed out and cannot sign in, and calls stop.', confirmText: parentEmail, danger: true, success: 'Family paused.', run: (v) => post(`${base}/suspend`, v).then(() => undefined) }, true)
+              ? btn('Pause this family', { title: 'Pause this family', description: 'Every parent and nanny is signed out and cannot sign in. Any call they are on ends now, and no new calls can start.', confirmText: parentEmail, danger: true, success: 'Family paused.', run: (v) => post(`${base}/suspend`, v).then(() => undefined) }, true)
               : btn('Turn this family back on', { title: 'Turn this family back on', description: 'Everyone in this family can sign in again.', success: 'Family turned back on.', run: (v) => post(`${base}/unsuspend`, v).then(() => undefined) })}
             {f.callsPausedAt === null
               ? btn('Turn calls off', { title: 'Turn calls off for this family', description: 'No one in this family can start a call.', confirmText: 'OFF', danger: true, success: 'Calls turned off.', run: (v) => post(`${base}/calls-off`, v).then(() => undefined) }, true)
@@ -226,7 +226,7 @@ function FamilyDetail({ id }: { id: string }) {
                     ) : (
                       btn('Turn this avatar back on', { title: 'Turn this avatar back on', description: 'It can take calls again.', success: 'Avatar turned back on.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/enable`, v).then(() => undefined) })
                     )}
-                    {owner && a.status === 'approved' && a.disabledAt === null ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
+                    {owner && a.demoEligible ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
                   </div>
                 );
               },

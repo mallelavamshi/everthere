@@ -93,7 +93,16 @@ export async function buildFamilyExport(env: Env, familyId: string, now: number)
          WHERE session_id IN (${sessions}) ORDER BY created_at, id`,
         familyId,
       ),
-      all(`SELECT id, user_id, kind, ref_id, title, body, read_at, created_at FROM alert WHERE user_id IN (${people}) ORDER BY created_at, id`, familyId),
+      // Only this family's alerts: a parent in two families also has alerts about the other family's children. An
+      // alert points at a call (flag, summary) or at the family itself ('<familyId>:<window>' for usage, minutes, plan).
+      all(
+        `SELECT id, user_id, kind, ref_id, title, body, read_at, created_at FROM alert
+         WHERE user_id IN (${people})
+           AND (ref_id IN (${sessions}) OR ref_id IN (SELECT id FROM session_flag WHERE session_id IN (${sessions}))
+                OR substr(ref_id, 1, length(?1) + 1) = ?1 || ':')
+         ORDER BY created_at, id`,
+        familyId,
+      ),
       env.DB.prepare('SELECT * FROM family_subscription WHERE family_id = ?').bind(familyId).first<Row>(),
       all('SELECT * FROM usage_entry WHERE family_id = ? ORDER BY window_start, session_id', familyId),
       all('SELECT id, minutes, purchased_at FROM minute_pack WHERE family_id = ? ORDER BY purchased_at, id', familyId),

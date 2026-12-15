@@ -5,6 +5,7 @@ import { verifyAccessJwt } from '../src/owner/accessJwt';
 import type { Env } from '../src/env';
 import { authAs, makeApp, seedRows } from './helpers';
 import { makeAccessKeys, TEST_AUD, TEST_TEAM, type AccessKeys } from './ownerHelpers';
+import wranglerToml from '../wrangler.toml?raw';
 
 let keys: AccessKeys;
 beforeAll(async () => {
@@ -95,6 +96,34 @@ describe('owner sign-in', () => {
     expect(res.status).toBe(401);
   });
 
+  it('a change that is not sent as JSON is refused before anything happens (a form on another site)', async () => {
+    await seedRows(env, { family: [{ id: 'csrf_f', created_at: 1 }] });
+    const token = await keys.mint({ email: 'boss@x.com' });
+    const forged = '{"minutes":1000,"reason":"thank you!","x":"="}';
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', null]) {
+      const headers: Record<string, string> = { 'Cf-Access-Jwt-Assertion': token };
+      if (type) headers['content-type'] = type;
+      const res = await ownerApp().request('/owner/families/csrf_f/grant-minutes', { method: 'POST', headers, body: forged }, withEnv({ OWNER_EMAILS: 'boss@x.com' }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: { code: 'INVALID', message: 'Changes can only be made from the console. Reload the console and try again.' } });
+    }
+    // Nothing was granted or audited; JSON (with a charset) still goes through to the route's own checks.
+    expect(await count(`SELECT COUNT(*) AS n FROM minute_pack WHERE family_id = 'csrf_f'`)).toBe(0);
+    expect(await count(`SELECT COUNT(*) AS n FROM audit_log WHERE target_id = 'csrf_f'`)).toBe(0);
+    const json = await ownerApp().request(
+      '/owner/families/csrf_f/grant-minutes',
+      { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': token, 'content-type': 'application/json; charset=utf-8' }, body: forged },
+      withEnv({ OWNER_EMAILS: 'boss@x.com' }),
+    );
+    expect(json.status).toBe(200);
+    // Reads need no content type.
+    expect((await call('/owner/me', token)).status).toBe(200);
+  });
+
+  it('OWNER_EMAILS is never a committed var (it is a Worker secret, which a same-named var would block)', () => {
+    expect(wranglerToml).not.toMatch(/^\s*OWNER_EMAILS\s*=/m);
+  });
+
   it('the public app has no /owner routes', async () => {
     const app = makeApp();
     expect((await app.request('/owner/me')).status).toBe(404);
@@ -160,13 +189,24 @@ describe('staff routes', () => {
     const self = await call('/owner/staff/boss%40x.com', boss, { method: 'PATCH', body: JSON.stringify({ role: 'support', reason: 'Demote me' }) });
     expect(self.status).toBe(400);
     expect(((await self.json()) as { error: { message: string } }).error.message).toBe("You can't change your own role. Ask another owner.");
-    const demote = await call('/owner/staff/lone%40x.com', boss, { method: 'PATCH', body: JSON.stringify({ role: 'support', reason: 'Demote last' }) });
+    // With no OWNER_EMAILS owner (here the local dev sign-in, which isn't in the list), the last owner row stays.
+    const noBootstrap = withEnv({ OWNER_EMAILS: '', OWNER_DEV_EMAIL: 'dev@x.com', ACCESS_TEAM_DOMAIN: '' });
+    const demote = await call('/owner/staff/lone%40x.com', null, { method: 'PATCH', body: JSON.stringify({ role: 'support', reason: 'Demote last' }) }, noBootstrap);
     expect(demote.status).toBe(400);
     expect(((await demote.json()) as { error: { message: string } }).error.message).toBe('There must be at least one owner.');
-    const remove = await call('/owner/staff/lone%40x.com', boss, { method: 'DELETE', body: JSON.stringify({ reason: 'Remove last' }) });
+    const remove = await call('/owner/staff/lone%40x.com', null, { method: 'DELETE', body: JSON.stringify({ reason: 'Remove last' }) }, noBootstrap);
     expect(remove.status).toBe(400);
     expect(await count('SELECT COUNT(*) AS n FROM audit_log')).toBe(before);
     expect((await env.DB.prepare('SELECT role FROM owner_staff WHERE email = ?').bind('lone@x.com').first<{ role: string }>())!.role).toBe('owner');
+  });
+
+  it('an OWNER_EMAILS owner counts as an owner, so the only owner row in the staff list can be demoted', async () => {
+    const boss = await keys.mint({ email: 'boss@x.com' });
+    await seedRows(env, { owner_staff: [{ email: 'solo@x.com', role: 'owner', added_by: 'b', added_at: 1 }] });
+    await env.DB.prepare("UPDATE owner_staff SET removed_at = 1 WHERE role = 'owner' AND email <> 'solo@x.com'").run();
+    const demote = await call('/owner/staff/solo%40x.com', boss, { method: 'PATCH', body: JSON.stringify({ role: 'support', reason: 'Demote, boss stays' }) });
+    expect(demote.status).toBe(200);
+    expect((await env.DB.prepare('SELECT role FROM owner_staff WHERE email = ?').bind('solo@x.com').first<{ role: string }>())!.role).toBe('support');
   });
 
   it('rejects a bad email or role', async () => {

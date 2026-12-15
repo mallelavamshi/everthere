@@ -18,12 +18,14 @@ export class ApiError extends Error {
 /** Sends the request and returns the response, or throws an ApiError for a network failure, an ended session or an error reply. */
 async function send(path: string, init: { method?: string; body?: unknown }): Promise<Response> {
   let res: Response;
+  const method = init.method ?? 'GET';
   try {
     res = await fetch(path.startsWith('/owner-api') ? path : `/owner-api${path}`, {
-      method: init.method ?? 'GET',
+      method,
       credentials: 'same-origin',
       redirect: 'manual',
-      headers: init.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      // Every change says it is JSON, even with no body: the API refuses changes that don't (a cross-site form can't).
+      headers: method === 'GET' && init.body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {

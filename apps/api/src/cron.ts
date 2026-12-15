@@ -2,7 +2,7 @@ import { LIMITS } from '@everthere/shared';
 import type { Env } from './env';
 import { napster as makeNapster, type NapsterClient } from './napster/client';
 import { advanceAvatar, deleteDueRawFiles, finishDeferredRetirements, type AvatarNapster, type AvatarRow } from './services/avatars';
-import { resetDemoWorld } from './services/demo';
+import { pruneRateLimits, resetDemoWorld } from './services/demo';
 import { closeLiveSession } from './services/sessions';
 import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
@@ -118,6 +118,8 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
     await isolated(env, 'findCleanupCandidates', async () => (await findCleanupCandidates(env, Date.now())).found);
     // Daycare referrals re-checked against the call and billing history: production too.
     await isolated(env, 'evaluateOpenReferrals', () => evaluateOpenReferrals(env, Date.now()));
+    // Old rate-limit windows go on every stack (some keys are public and per IP, so the table would only grow).
+    await isolated(env, 'pruneRateLimits', () => pruneRateLimits(env, Date.now()));
     return;
   }
   if (cron !== CRON_SWEEP) {

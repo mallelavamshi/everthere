@@ -317,15 +317,45 @@ async function isExistingCustomer(env: Env, familyId: string): Promise<boolean> 
 }
 
 /**
+ * The daycare's roster row for a child that joined without an enrollment code (an emailed invite, the daycare's demo):
+ * status 'linked' from the start, `invite_code` a sentinel naming where it came from (`invite:<id>`, `demo:<orgId>`).
+ * Skipped when an enrollment already links that child to that daycare, so a re-accept never adds a second tile.
+ */
+function linkedEnrollmentStmt(
+  db: D1Database,
+  r: { id: string; orgId: string; classroomId: string; childId: string; childName: string; source: string; now: number },
+  guard: LinkGuard = { sql: '1 = 1', binds: [] },
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO enrollment (id, org_id, classroom_id, child_name, invite_code, child_id, status, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, 'linked', ? WHERE ${guard.sql}
+         AND NOT EXISTS (SELECT 1 FROM enrollment x WHERE x.child_id = ? AND x.org_id = ?)`,
+    )
+    .bind(r.id, r.orgId, r.classroomId, r.childName, r.source, r.childId, r.now, ...guard.binds, r.childId, r.orgId);
+}
+
+/**
  * Links the parent's child to the daycare in one batch, optionally under a guard and with closing statements
  * (`finish`, given the ids) that run last in the same batch. `finishChanges` is the first closing statement's row count.
+ * With `enrollmentSource` the batch also writes the child's linked enrollment (the roster reads enrollments).
  */
 export async function linkChildToDaycare(
   env: Env,
   a: LinkArgs,
-  opts: { guard?: LinkGuard; finish?: (r: LinkResult) => D1PreparedStatement[] } = {},
+  opts: { guard?: LinkGuard; finish?: (r: LinkResult) => D1PreparedStatement[]; enrollmentSource?: string } = {},
 ): Promise<LinkResult & { finishChanges: number }> {
-  const { stmts, ...r } = await prepareLink(env, a, opts.guard ?? { sql: '1 = 1', binds: [] });
+  const guard = opts.guard ?? { sql: '1 = 1', binds: [] };
+  const { stmts, ...r } = await prepareLink(env, a, guard);
+  if (opts.enrollmentSource) {
+    stmts.push(
+      linkedEnrollmentStmt(
+        env.DB,
+        { id: newId(), orgId: a.orgId, classroomId: a.classroomId, childId: r.childId, childName: a.childName, source: opts.enrollmentSource, now: a.now },
+        guard,
+      ),
+    );
+  }
   const closing = opts.finish ? opts.finish(r) : [];
   const results = await env.DB.batch([...stmts, ...closing]);
   return { ...r, finishChanges: closing.length ? (results[stmts.length]?.meta.changes ?? 0) : 0 };

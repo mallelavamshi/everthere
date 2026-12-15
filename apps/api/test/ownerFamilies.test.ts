@@ -98,6 +98,22 @@ describe('owner search', () => {
 });
 
 describe('family page', () => {
+  it("only a staff account's approved avatar is marked as a possible demo avatar", async () => {
+    const f = await seedFamily('fv9');
+    const eligible = async () => ((await (await call('GET', `/owner/families/${f.fam}`, BOSS)).json()) as Json).avatars.map((a: Json) => a.demoEligible);
+    expect(await eligible()).toEqual([false]); // a customer
+    // The same account as support staff (any case of the address), and as an OWNER_EMAILS owner.
+    await env.DB.prepare('UPDATE user SET email = ? WHERE id = ?').bind('Sam@X.com', f.p1).run();
+    expect(await eligible()).toEqual([true]);
+    await env.DB.prepare('UPDATE user SET email = ? WHERE id = ?').bind(BOSS, f.p1).run();
+    expect(await eligible()).toEqual([true]);
+    // Switched off, or not approved: no.
+    await env.DB.prepare('UPDATE avatar SET disabled_at = 1 WHERE id = ?').bind('fv9_av').run();
+    expect(await eligible()).toEqual([false]);
+    await env.DB.prepare(`UPDATE avatar SET disabled_at = NULL, status = 'ready' WHERE id = ?`).bind('fv9_av').run();
+    expect(await eligible()).toEqual([false]);
+  });
+
   it('family view lists the nanny and the plan', async () => {
     const f = await seedFamily('fv1');
     await seedRows(env, {
@@ -111,7 +127,7 @@ describe('family page', () => {
     expect(v.parents.map((p: Json) => p.email)).toEqual([f.email1, 'pam.fv1@home.com']);
     expect(v.nannies).toEqual([{ id: f.nan, name: 'Nina Nanny', username: 'Nina.fv1', suspendedAt: null, lastCallAt: NOW - 60_000, lastSignInAt: null }]);
     expect(v.children[0]).toMatchObject({ id: f.child, name: 'Zorbofv1', rules: { maxCallMin: 10 } });
-    expect(v.avatars).toEqual([{ id: 'fv1_av', userId: f.p1, status: 'approved', kind: 'photo_stock', approvedAt: NOW - 500, napsterAgentId: 'agent_fv1', disabledAt: null }]);
+    expect(v.avatars).toEqual([{ id: 'fv1_av', userId: f.p1, status: 'approved', kind: 'photo_stock', approvedAt: NOW - 500, napsterAgentId: 'agent_fv1', disabledAt: null, demoEligible: false }]);
     expect(v.plan.effectiveStatus).toBe('trial');
     expect(v.plan.usage).toMatchObject({ status: 'trial', includedSeconds: 1800 });
     expect(v.recentCalls.map((c: Json) => c.id)).toEqual(['fv1_s1']);
@@ -191,6 +207,38 @@ describe('family actions', () => {
 
     expect((await call('POST', `/owner/families/${f.fam}/unsuspend`, BOSS, { reason: 'Resolved with parent' })).status).toBe(200);
     expect(await isSuspended(env, f.p2)).toBe(false);
+  });
+
+  it("suspending a family ends its live calls in the same action, each audited, and leaves other families' calls alone", async () => {
+    const f = await seedFamily('fe1');
+    const other = await seedFamily('fe2');
+    const napster = { deleteConnection: vi.fn(async (_id: string) => undefined) };
+    const app = createOwnerApp({ verify: async (t) => ({ email: t }), clerkAdmin: clerk, napster: napster as never });
+    const live = (id: string, child: string | null, avatar: string, kind = 'child') => ({
+      id, child_id: child, avatar_id: avatar, caregiver_user_id: 'teacher', started_at: NOW - 30_000, status: 'active', kind, napster_session_id: `nap_${id}`,
+    });
+    await seedRows(env, {
+      comfort_session: [live('fe1_live', f.child, 'fe1_av'), live('fe1_test', null, 'fe1_av', 'test'), live('fe2_live', other.child, 'fe2_av')],
+    });
+    const res = await app.request(
+      `/owner/families/${f.fam}/suspend`,
+      { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': BOSS, 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'Safety concern', confirm: f.email1 }) },
+      e,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, callsEnded: 2 });
+    const rows = await q<Json>('SELECT id, status, ended_reason, ended_at IS NOT NULL AS ended FROM comfort_session WHERE id IN (?, ?, ?) ORDER BY id', 'fe1_live', 'fe1_test', 'fe2_live');
+    expect(rows).toEqual([
+      { id: 'fe1_live', status: 'closed', ended_reason: 'owner', ended: 1 },
+      { id: 'fe1_test', status: 'closed', ended_reason: 'owner', ended: 1 },
+      { id: 'fe2_live', status: 'active', ended_reason: null, ended: 0 },
+    ]);
+    expect(napster.deleteConnection.mock.calls.map((c) => c[0]).sort()).toEqual(['nap_fe1_live', 'nap_fe1_test']);
+    const audits = await q<Json>("SELECT target_id, reason, actor_email FROM audit_log WHERE action = 'call.end' AND target_id IN (?, ?, ?) ORDER BY target_id", 'fe1_live', 'fe1_test', 'fe2_live');
+    expect(audits).toEqual([
+      { target_id: 'fe1_live', reason: 'Safety concern', actor_email: BOSS },
+      { target_id: 'fe1_test', reason: 'Safety concern', actor_email: BOSS },
+    ]);
   });
 
   it('a failed sign-out is recorded, not fatal', async () => {

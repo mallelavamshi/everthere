@@ -6,6 +6,7 @@ import { canViewChildInOrg, caregiverChildIds, requireParentOf } from '../auth/a
 import { readyAvatarsByChild } from '../lib/readyAvatars';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
 import { forbidDemo } from '../auth/demo';
+import { LINK_ONLY_ENROLLMENT } from '../lib/invites';
 
 const AccessBody = z.object({ transcriptAccess: z.boolean() });
 
@@ -128,11 +129,13 @@ caregiverRoutes.delete('/children/:id/caregivers/:connectionId', forbidDemo, asy
   const cn = await loadConnection(c.env, id, c.req.param('connectionId'));
   const stmts = [c.env.DB.prepare('DELETE FROM connection WHERE id = ?').bind(cn.id)];
   if (cn.kind === 'daycare' && cn.org_id) {
-    // Unlink the child from that daycare's classrooms and enrollment so no stale link outlives the connection.
+    // Unlink the child from that daycare's classrooms and enrollment so no stale link outlives the connection. An
+    // enrollment made by the link itself (an emailed invite) has no code to send again, so it goes.
     stmts.push(
       c.env.DB
         .prepare('DELETE FROM classroom_child WHERE child_id = ? AND classroom_id IN (SELECT id FROM classroom WHERE org_id = ?)')
         .bind(id, cn.org_id),
+      c.env.DB.prepare(`DELETE FROM enrollment WHERE child_id = ? AND org_id = ? AND ${LINK_ONLY_ENROLLMENT}`).bind(id, cn.org_id),
       c.env.DB
         .prepare(`UPDATE enrollment SET child_id = NULL, status = 'invited' WHERE child_id = ? AND org_id = ?`)
         .bind(id, cn.org_id),

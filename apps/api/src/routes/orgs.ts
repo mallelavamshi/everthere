@@ -375,16 +375,18 @@ orgRoutes.get('/orgs/:id/dashboard', async (c) => {
   const monthStart = orgMonthStart(org.timezone, now);
 
   // Children of families that aren't paying (or the demo family) are left out of the ready count and the flag list.
+  // The ready count reads the roster's own source (linked enrollments): it is the roster's "ready" tiles that can be
+  // called (a family whose plan ended shows on the roster, marked, but is not counted).
   const gated = billingEnabled(c.env);
   const classes = familyClassSql('?2', '?1');
   const bindOrgNow = gated ? [orgId, now] : [orgId];
   const [ready, today, month, flags] = await c.env.DB.batch([
     c.env.DB
       .prepare(
-        `SELECT COUNT(DISTINCT cn.child_id) AS n
-         FROM connection cn JOIN child ch ON ch.id = cn.child_id
+        `SELECT COUNT(DISTINCT e.child_id) AS n
+         FROM enrollment e JOIN child ch ON ch.id = e.child_id
          ${gated ? `JOIN ${classes} gc ON gc.fid = ch.family_id AND gc.cls IN ('paying', 'demo')` : ''}
-         WHERE cn.kind = 'daycare' AND cn.org_id = ?1
+         WHERE e.org_id = ?1
            AND EXISTS (SELECT 1 FROM family_member fm JOIN avatar a ON a.user_id = fm.user_id AND a.status = 'approved'
                        WHERE fm.family_id = ch.family_id)`,
       )

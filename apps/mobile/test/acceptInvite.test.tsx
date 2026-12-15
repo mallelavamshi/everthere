@@ -211,6 +211,44 @@ describe('accepting after sign-in', () => {
     expect(await getPendingToken('invite')).toBeNull();
   });
 
+  it('a dead invite from the store install record (an old one after a reinstall) is dropped quietly', async () => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    plugin.getReferrer.mockResolvedValue({ referrer: `invite=${TOKEN}` });
+    await readInstallReferrerToken();
+    acceptError = { code: 'INVITE_INVALID', message: 'Invite is not valid', status: 400 };
+    mount();
+    await waitFor(() => expect(accepts()).toHaveLength(1));
+    await waitFor(async () => expect(await getPendingToken('invite')).toBeNull());
+    expect(screen.queryByText(/This invite has expired/)).toBeNull();
+    expect(localStorage.getItem('CapacitorStorage.pending_invite_from_store')).toBeNull();
+  });
+
+  it('the same quiet drop when the family already has children (the invite is checked first)', async () => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    plugin.getReferrer.mockResolvedValue({ referrer: `invite=${TOKEN}` });
+    await readInstallReferrerToken();
+    children = [{ id: 'kid1', name: 'Leo' }];
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/family-invites/peek')) return json({ error: { code: 'INVITE_INVALID', message: 'Invite is not valid' } }, 400);
+      return base(url, init);
+    }));
+    mount();
+    await waitFor(async () => expect(await getPendingToken('invite')).toBeNull());
+    expect(screen.queryByText(/This invite has expired/)).toBeNull();
+    expect(accepts()).toHaveLength(0);
+  });
+
+  it('a link opened after the store token makes a dead invite speak up again', async () => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    plugin.getReferrer.mockResolvedValue({ referrer: 'invite=fromstore1234567' });
+    await readInstallReferrerToken();
+    await setPendingToken('invite', TOKEN); // the parent tapped the emailed link
+    acceptError = { code: 'INVITE_INVALID', message: 'Invite is not valid', status: 400 };
+    mount();
+    expect(await screen.findByText('This invite has expired. Ask the daycare to send a new one.')).toBeInTheDocument();
+  });
+
   it('a network failure keeps the token for the next try', async () => {
     await setPendingToken('invite', TOKEN);
     (fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {

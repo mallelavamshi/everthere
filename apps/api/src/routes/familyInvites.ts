@@ -21,17 +21,33 @@ import { rateLimitIpKey } from './demo';
 
 const PEEK_LIMIT = 30;
 const PEEK_WINDOW_MS = 60_000;
+/** The safety-net list (asked on every idle app open) reuses a verified email this long instead of asking Clerk again. */
+export const VERIFIED_EMAIL_TTL_MS = 5 * 60_000;
+const VERIFIED_EMAIL_CACHE_MAX = 1000;
 
 /** Family invites by emailed link: the daycare's routes and the parent's accept routes. The email sender and the verified-email lookup are injectable. */
 export function familyInviteRoutes(opts: { email?: EmailSender; fetchVerifiedEmail?: VerifiedEmailFetcher } = {}) {
   const r = new Hono<AppEnv>();
 
-  async function verifiedEmail(c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): Promise<string | null> {
+  // Per user, in this Worker's memory: the verified email and when it was looked up. Only the safety-net list reads it;
+  // accepting an invite always asks Clerk afresh (and refreshes the entry).
+  const emailCache = new Map<string, { email: string | null; at: number }>();
+
+  async function verifiedEmail(c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }, o: { cached?: boolean } = {}): Promise<string | null> {
+    const userId = c.var.userId;
+    const now = Date.now();
+    const hit = emailCache.get(userId);
+    if (o.cached && hit && now - hit.at < VERIFIED_EMAIL_TTL_MS) return hit.email;
+    let email: string | null;
     try {
-      return await (opts.fetchVerifiedEmail ?? clerkVerifiedEmail(c.env))(c.var.userId);
+      email = await (opts.fetchVerifiedEmail ?? clerkVerifiedEmail(c.env))(userId);
     } catch {
       throw apiError('INTERNAL', "We couldn't check your email just now. Please try again.");
     }
+    emailCache.delete(userId);
+    if (emailCache.size >= VERIFIED_EMAIL_CACHE_MAX) emailCache.delete(emailCache.keys().next().value!);
+    emailCache.set(userId, { email, at: now });
+    return email;
   }
 
   // ---- the daycare's side (admins of an approved daycare) ----
@@ -60,7 +76,7 @@ export function familyInviteRoutes(opts: { email?: EmailSender; fetchVerifiedEma
   // ---- the parent's side ----
 
   // The safety net: open invites for the signed-in parent's verified email.
-  r.get('/family-invites/mine', forbidNanny, async (c) => c.json(await myFamilyInvites(c.env, await verifiedEmail(c), Date.now())));
+  r.get('/family-invites/mine', forbidNanny, async (c) => c.json(await myFamilyInvites(c.env, await verifiedEmail(c, { cached: true }), Date.now())));
 
   // Public (in PUBLIC_PATHS): what the emailed link is for, before sign-in. Per-IP rate limit; the token is the secret.
   r.post('/family-invites/peek', async (c) => {

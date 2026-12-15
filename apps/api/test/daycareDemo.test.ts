@@ -25,7 +25,7 @@ const SAM = 'sam@x.com';
 const prod: Env = { ...env, DEMO_ENABLED: '0', OWNER_EMAILS: BOSS };
 type Json = Record<string, any>;
 
-const ownerApp = createOwnerApp({ verify: async (t) => ({ email: t }), email: { send: async () => {} }, push: (async () => {}) as never });
+const ownerApp = createOwnerApp({ verify: async (t) => ({ email: t }), email: { send: async () => {} }, push: (async () => {}) as never, fetchVerifiedEmail: async () => null });
 const call = (method: string, path: string, who: string, body?: unknown) =>
   ownerApp.request(
     path,
@@ -308,9 +308,10 @@ describe('daycare demo', () => {
 });
 
 describe('owner demo-avatar library', () => {
-  const avatar = (id: string, o: Record<string, unknown> = {}) =>
+  /** An avatar of a staff account (the owner's own test account) unless `email` says otherwise. */
+  const avatar = (id: string, o: Record<string, unknown> = {}, email = SAM) =>
     seedRows(env, {
-      user: [{ id: `${id}_u`, name: 'Pat', email: `${id}@x`, created_at: 1 }],
+      user: [{ id: `${id}_u`, name: 'Pat', email, created_at: 1 }],
       avatar: [{ id, user_id: `${id}_u`, status: 'approved', napster_agent_id: `${id}_ag`, napster_companion_id: `${id}_co`, photo_key: `photo/${id}`, parent_title: 'Grandma', created_at: 1, ...o }],
     });
 
@@ -353,6 +354,80 @@ describe('owner demo-avatar library', () => {
     // The daycare keeps its copy; a second delete is refused.
     expect(await q('SELECT napster_agent_id FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ napster_agent_id: 'lb1_ag' }]);
     expect(await code(await call('DELETE', `/owner/demo-avatars/${id}`, BOSS, { reason: REASON }))).toBe('NOT_FOUND');
+  });
+});
+
+describe('the demo library holds staff avatars only', () => {
+  const eraseDeps = (deleted: string[]) => ({
+    deleteRemoteSession: async () => {},
+    avatarNapster: { deleteAgent: async (id: string) => void deleted.push(id), deleteCompanion: async (id: string) => void deleted.push(id) },
+    deleteAuthUser: async () => {},
+    clerkAdmin: { revokeSessions: async () => {}, deleteUser: async () => {} },
+  });
+  const seedAvatar = (p: string, email: string) =>
+    seedRows(env, {
+      user: [{ id: `${p}_u`, name: 'Pat', email, created_at: 1 }],
+      avatar: [{ id: `${p}_a`, user_id: `${p}_u`, status: 'approved', napster_agent_id: `${p}_ag`, napster_companion_id: `${p}_co`, photo_key: `photo/${p}`, parent_title: 'Mommy', created_at: 1 }],
+    });
+
+  it("refuses a family's avatar and a daycare's demo copy, with plain words; a staff avatar is accepted", async () => {
+    await clearLibrary();
+    await seedAvatar('st1', 'parent@family.test');
+    const refused = await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'st1_a', reason: REASON });
+    expect(refused.status).toBe(400);
+    expect((await json(refused)).error.message).toBe("Only an avatar made with a staff account can be a demo avatar. A family's avatar can't be shared with daycares.");
+    expect(await q('SELECT id FROM demo_avatar WHERE source_avatar_id = ?', 'st1_a')).toEqual([]);
+    expect(await q('SELECT id FROM audit_log WHERE action = ? AND details_json LIKE ?', 'demo_avatar.add', '%st1_a%')).toEqual([]);
+
+    // A staff member removed from the staff list no longer counts.
+    await seedRows(env, { owner_staff: [{ email: 'gone@x.com', role: 'support', added_by: BOSS, added_at: 1, removed_at: 2 }] });
+    await seedAvatar('st2', 'gone@x.com');
+    expect(await code(await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'st2_a', reason: REASON }))).toBe('INVALID');
+
+    // An OWNER_EMAILS owner's avatar (any case) and a support member's are fine.
+    await seedAvatar('st3', 'Boss@X.com');
+    expect((await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'st3_a', reason: REASON })).status).toBe(201);
+    await seedAvatar('st4', SAM);
+    expect((await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'st4_a', reason: REASON })).status).toBe(201);
+
+    // A daycare's copy (owned by the demo parent) can't be put back in as a new entry.
+    const o = await org('st_o');
+    await createDaycareDemo(prod, o, NOW);
+    expect(await code(await call('POST', '/owner/demo-avatars', BOSS, { avatarId: `demo-avatar-${o}`, reason: REASON }))).toBe('INVALID');
+  });
+
+  it("erasing a non-staff source account removes its library entry, retires the daycares' copies and deletes the agent", async () => {
+    await clearLibrary();
+    // An entry made before the staff-only rule (or while the account was staff), from a customer's avatar.
+    await seedAvatar('er1', 'parent@family.test');
+    await seedRows(env, {
+      demo_avatar: [{ id: 'er1_lib', source_avatar_id: 'er1_a', napster_agent_id: 'er1_ag', napster_companion_id: 'er1_co', photo_key: 'photo/er1', parent_title: 'Mommy', added_at: 5 }],
+    });
+    const o = await org('er1o');
+    await createDaycareDemo(prod, o, NOW);
+    expect(await q('SELECT napster_agent_id, status FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ napster_agent_id: 'er1_ag', status: 'approved' }]);
+
+    const deleted: string[] = [];
+    await eraseAccount(prod, 'er1_u', eraseDeps(deleted));
+    expect(await q('SELECT id FROM demo_avatar WHERE id = ?', 'er1_lib')).toEqual([]);
+    expect(await q('SELECT status, photo_key, disabled_at IS NOT NULL AS off FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ status: 'retired', photo_key: null, off: 1 }]);
+    expect(await agentInUse(prod, { avatarId: 'none', agentId: 'er1_ag', companionId: 'er1_co' })).toBe(false);
+    expect(deleted.sort()).toEqual(['er1_ag', 'er1_co']);
+    // The demo child no longer shows that face on the roster.
+    expect(await q(`SELECT 1 FROM avatar WHERE napster_agent_id = 'er1_ag' AND status = 'approved'`)).toEqual([]);
+  });
+
+  it("erasing a staff source account keeps the library entry and the daycares' copies (and the agent)", async () => {
+    await clearLibrary();
+    await seedAvatar('er2', SAM);
+    expect((await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'er2_a', reason: REASON })).status).toBe(201);
+    const o = await org('er2o');
+    await createDaycareDemo(prod, o, NOW);
+    const deleted: string[] = [];
+    await eraseAccount(prod, 'er2_u', eraseDeps(deleted));
+    expect(deleted).toEqual([]);
+    expect(await q('SELECT removed_at FROM demo_avatar WHERE source_avatar_id = ?', 'er2_a')).toEqual([{ removed_at: null }]);
+    expect(await q('SELECT status FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ status: 'approved' }]);
   });
 });
 
@@ -452,7 +527,7 @@ describe('demo setup is completed and retried', () => {
     const b = await org('fl2');
     await createDaycareDemo(prod, a, NOW);
     await createDaycareDemo(prod, b, NOW);
-    await seedRows(env, { user: [{ id: 'fl_u', name: 'Pat', email: 'fl@x', created_at: 1 }], avatar: [{ id: 'fl_a', user_id: 'fl_u', status: 'approved', napster_agent_id: 'fl_ag', parent_title: 'Mommy', created_at: 1 }] });
+    await seedRows(env, { user: [{ id: 'fl_u', name: 'Pat', email: BOSS, created_at: 1 }], avatar: [{ id: 'fl_a', user_id: 'fl_u', status: 'approved', napster_agent_id: 'fl_ag', parent_title: 'Mommy', created_at: 1 }] });
     expect((await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'fl_a', reason: REASON })).status).toBe(201);
     for (const o of [a, b]) expect(await q('SELECT napster_agent_id FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ napster_agent_id: 'fl_ag' }]);
   });
