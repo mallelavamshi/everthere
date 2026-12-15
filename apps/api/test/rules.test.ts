@@ -22,7 +22,7 @@ async function world(p: string, tz = 'America/New_York') {
   const id = (s: string) => `${p}${s}`;
   await seedRows(e, {
     user: ['P', 'N', 'T', 'X'].map((u) => ({ id: id(u), name: u, email: `${id(u)}@x`, created_at: NOW })),
-    org: [{ id: id('A'), name: 'A' }],
+    org: [{ id: id('A'), name: 'A', status: 'approved' }],
     org_member: [{ org_id: id('A'), user_id: id('T'), role: 'teacher' }],
     classroom: [{ id: id('A1'), org_id: id('A'), name: 'A1' }],
     classroom_staff: [{ classroom_id: id('A1'), user_id: id('T') }],

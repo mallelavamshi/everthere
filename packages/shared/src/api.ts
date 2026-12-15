@@ -32,6 +32,8 @@ export interface FamilyAvatarView {
   isMine: boolean;
   /** The avatar's own face, a signed media URL (1 hour). Omitted when the avatar has no photo. */
   photoUrl?: string;
+  /** True when the platform has switched this avatar off: show "Not available right now". */
+  disabled?: boolean;
 }
 
 /**
@@ -63,6 +65,8 @@ export interface AvatarView {
   approvedAt: number | null;
   createdAt: number;
   hasAgent: boolean;
+  /** True when the platform has switched this avatar off. */
+  disabled?: boolean;
 }
 
 export interface PlanView {
@@ -179,6 +183,8 @@ export interface ReadyAvatarView {
   parentName?: string;
   /** The parent avatar's own face, a signed media URL (1 hour). Omitted when the avatar has no photo. */
   photoUrl?: string;
+  /** True when the platform has switched this avatar off: show "Not available right now". */
+  disabled?: boolean;
 }
 
 /** GET /api/caregiver/children: a home caregiver's children, shaped like a roster tile. */
@@ -295,4 +301,10 @@ export interface NannyCreateResponse {
 /** POST /nanny/sign-in: a one-time Clerk ticket (`signIn.create({ strategy: 'ticket', ticket })`). */
 export interface NannySignInResponse {
   ticket: string;
+}
+
+/** GET /api/platform/status (public): what every app needs before it shows anything. */
+export interface PlatformStatus {
+  banner: { text: string; level: 'info' | 'warning'; endsAt: number | null } | null;
+  callsPaused: boolean;
 }

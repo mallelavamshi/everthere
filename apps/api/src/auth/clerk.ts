@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import { eq } from 'drizzle-orm';
 import { apiError } from '../http';
 import type { AppEnv, Env } from '../env';
+import { isSuspended } from '../services/gates';
 
 /** `iat`: issued-at, in seconds (JWT). */
 export type Claims = { sub: string; email?: string; name?: string; iat?: number };
@@ -117,7 +118,7 @@ export async function upsertUser(env: Env, claims: Claims, fetchProfile?: Profil
 }
 
 /** Paths under /api that do not require a session. Everything else under /api/* is guarded. */
-export const PUBLIC_PATHS: readonly string[] = ['/api/health', '/api/webhooks/napster', '/api/webhooks/revenuecat', '/api/demo/sign-in', '/api/nanny/sign-in'];
+export const PUBLIC_PATHS: readonly string[] = ['/api/health', '/api/webhooks/napster', '/api/webhooks/revenuecat', '/api/demo/sign-in', '/api/nanny/sign-in', '/api/platform/status'];
 
 /** Path prefixes under /api that skip Clerk. /api/admin/ authenticates with X-Admin-Token only (routes/admin.ts). */
 export const PUBLIC_PREFIXES: readonly string[] = ['/api/admin/'];
@@ -141,6 +142,13 @@ export function authMiddleware(verify?: Verifier, fetchProfile?: ProfileFetcher)
     // working until it expires: refuse any token issued (iat, seconds) before that moment. No iat: refused too.
     if (nannyPasswordChangedAt != null && (claims.iat == null || claims.iat * 1000 < nannyPasswordChangedAt)) {
       throw apiError('UNAUTHENTICATED', 'Invalid or expired session');
+    }
+    // A suspended user (or a member of a suspended family) can only see who they are and delete their account,
+    // so the paused screen still works.
+    const method = c.req.method;
+    const exempt = c.req.path === '/api/me' && (method === 'GET' || method === 'DELETE');
+    if (!exempt && (me.suspendedAt != null || (await isSuspended(c.env, me.id)))) {
+      throw apiError('ACCOUNT_SUSPENDED', 'Your account is paused. Please contact support.');
     }
     c.set('userId', me.id);
     c.set('me', me);

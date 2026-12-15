@@ -48,6 +48,7 @@ import {
 } from '../services/sessions';
 import { loadStories } from '../services/profile';
 import { assertRulesAllow } from '../services/rules';
+import { assertCallAllowed } from '../services/gates';
 import { alertCallRefused, assertCanCall, familyOfChild, planRefusalOf } from '../services/billing';
 import { afterResponse, notifier, notifyCallStarted, requestNotifier, type PushSender } from '../services/notify';
 
@@ -108,6 +109,7 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
     // classroom tablet they act on). Only real teacher and shared-tablet calls by non-parents follow the daycare's.
     const orgId = actingOrg ?? (await daycareOrgOf(env, actor, b.childId));
     const familyCall = orgId == null || (await isParentOf(env, actor, b.childId));
+    await assertCallAllowed(env, { childId: b.childId, avatarId: b.avatarId, orgId, familyCall, kind: 'child', now });
     // Parent rules apply to family calls only (parents, nannies); a daycare teacher's calls are the daycare's own.
     const maxCallMs = familyCall ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
     // Every child call needs the family's plan and uses its minutes (BILLING_ENABLED only), daycare teacher calls

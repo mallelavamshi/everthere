@@ -30,6 +30,7 @@ import {
 } from '../services/avatars';
 import type { UploadPurpose } from '../lib/mediaKeys';
 import { requestNotifier, type PushSender } from '../services/notify';
+import { assertCallAllowed } from '../services/gates';
 
 async function view(env: Env, a: AvatarRow) {
   return {
@@ -45,6 +46,7 @@ async function view(env: Env, a: AvatarRow) {
     approvedAt: a.approved_at,
     createdAt: a.created_at,
     hasAgent: a.napster_agent_id != null,
+    ...(a.disabled_at != null ? { disabled: true } : {}),
   };
 }
 
@@ -301,6 +303,7 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
     const userId = c.var.userId;
     const a = await ownedAvatar(c.env, c.req.param('id'), userId);
     if ((a.status !== 'ready' && a.status !== 'approved') || !a.napster_agent_id) throw apiError('INVALID', 'Avatar is not ready yet');
+    await assertCallAllowed(c.env, { childId: null, avatarId: a.id, orgId: null, familyCall: true, kind: 'test', now: Date.now() });
     await creditGuard.check(c.env, userId, { kind: 'test' }); // spend cap only; test calls don't count toward 20/day
     const sessionId = newId();
     // With billing on, test calls are free but capped: 3 per build of the avatar (a failed start deletes its row, so

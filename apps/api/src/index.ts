@@ -31,6 +31,7 @@ import { pushRoutes } from './routes/push';
 import type { PushSender } from './services/notify';
 import { demoRoutes } from './routes/demo';
 import { adminRoutes } from './routes/admin';
+import { platformRoutes } from './routes/platform';
 import { devNapsterRoutes } from './routes/devNapster';
 import type { SignInTokenMinter } from './auth/demo';
 import type { ClerkAdmin } from './auth/clerkAdmin';
@@ -118,6 +119,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   // Parent-made nanny logins. POST /api/nanny/sign-in is public (in PUBLIC_PATHS) and rate-limited; the rest are
   // parent-only (NOT_FOUND for anyone else).
   app.route('/api', nannyRoutes({ clerkAdmin: opts.clerkAdmin, signInToken: opts.signInToken }));
+  // Public (in PUBLIC_PATHS): the banner and the pause-all flag.
+  app.route('/api', platformRoutes);
   // Public prefix /api/admin/ (no Clerk): X-Admin-Token only.
   app.route('/api', adminRoutes);
   // Dev only: 404 unless env.DEV_ROUTES === '1' (checked per request). Clerk-authenticated like other /api routes.

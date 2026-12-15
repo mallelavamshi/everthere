@@ -22,6 +22,7 @@ type FamilyAvatar = {
   isMine: boolean;
   /** The avatar's own face, signed for 1 hour; omitted without a photo. Never the raw key. */
   photoUrl?: string;
+  disabled?: boolean;
 };
 
 const photoUrlOf = async (env: Env, r: ChildRow) => (r.photo_key ? { photoUrl: await signMediaUrl(env, r.photo_key, MEDIA_URL_TTL_MS) } : {});
@@ -30,12 +31,12 @@ const photoUrlOf = async (env: Env, r: ChildRow) => (r.photo_key ? { photoUrl: a
 async function familyAvatarsOf(env: Env, familyId: string, userId: string): Promise<FamilyAvatar[]> {
   const { results } = await env.DB
     .prepare(
-      `SELECT a.id, a.user_id, u.name, a.parent_title, a.status, a.photo_key
+      `SELECT a.id, a.user_id, u.name, a.parent_title, a.status, a.photo_key, a.disabled_at
        FROM avatar a JOIN family_member fm ON fm.user_id = a.user_id JOIN user u ON u.id = a.user_id
        WHERE fm.family_id = ? AND a.status != 'retired' ORDER BY a.id`,
     )
     .bind(familyId)
-    .all<{ id: string; user_id: string; name: string; parent_title: string; status: string; photo_key: string | null }>();
+    .all<{ id: string; user_id: string; name: string; parent_title: string; status: string; photo_key: string | null; disabled_at: number | null }>();
   return Promise.all(
     results.map(async (a) => ({
       avatarId: a.id,
@@ -44,6 +45,7 @@ async function familyAvatarsOf(env: Env, familyId: string, userId: string): Prom
       parentTitle: a.parent_title,
       status: a.status,
       isMine: a.user_id === userId,
+      ...(a.disabled_at != null ? { disabled: true } : {}),
       ...(a.photo_key ? { photoUrl: await signMediaUrl(env, a.photo_key, MEDIA_URL_TTL_MS) } : {}),
     })),
   );

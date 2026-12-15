@@ -84,7 +84,7 @@ async function world(p: string) {
       email: `${id(u)}@x`,
       created_at: NOW,
     })),
-    org: [{ id: id('A'), name: 'A' }, { id: id('B'), name: 'B' }],
+    org: [{ id: id('A'), name: 'A', status: 'approved' }, { id: id('B'), name: 'B', status: 'approved' }],
     org_member: [
       { org_id: id('A'), user_id: id('T'), role: 'teacher' },
       { org_id: id('A'), user_id: id('T2'), role: 'teacher' },

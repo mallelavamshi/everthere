@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword } from '../lib/password';
 import type { ClerkAdmin } from '../auth/clerkAdmin';
 import type { SignInTokenMinter } from '../auth/demo';
 import { hitRateLimit } from './demo';
+import { isSuspended } from './gates';
 
 // Parent-made nanny logins. A nanny is a user with a nanny_login row: a Clerk user with no email or password of its
 // own, signed in with a username + password checked here, then a one-time Clerk ticket. Her access to children is
@@ -306,6 +307,8 @@ export async function nannySignIn(
     : null;
   const ok = await verifyPassword(body.password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !ok) throw apiError('UNAUTHENTICATED', WRONG_LOGIN);
+  // A suspended family's nanny gets the same answer as a wrong password.
+  if (await isSuspended(env, row.user_id)) throw apiError('UNAUTHENTICATED', WRONG_LOGIN);
 
   try {
     return await signInToken(env, row.user_id);

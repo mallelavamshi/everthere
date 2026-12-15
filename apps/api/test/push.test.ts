@@ -150,7 +150,7 @@ async function family(p: string, opts: { notifyOnStart?: 0 | 1 } = {}) {
       { family_id: id('F'), user_id: id('P2'), role: 'parent' },
     ],
     child: [{ id: id('C'), family_id: id('F'), name: 'Mia', birthday: '2022-03-01' }],
-    org: [{ id: id('A'), name: 'Sunny Days' }],
+    org: [{ id: id('A'), name: 'Sunny Days', status: 'approved' }],
     org_member: [{ org_id: id('A'), user_id: id('T'), role: 'teacher' }],
     classroom: [{ id: id('A1'), org_id: id('A'), name: 'A1' }],
     classroom_staff: [{ classroom_id: id('A1'), user_id: id('T') }],

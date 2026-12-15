@@ -35,6 +35,7 @@ export type AvatarRow = {
   raw_delete_after: number | null;
   gender: string | null;
   ethnicity: string | null;
+  disabled_at: number | null;
 };
 
 export const CREATE_TIMEOUT_MS = 30 * 60_000;

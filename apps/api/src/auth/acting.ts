@@ -109,12 +109,13 @@ export async function resolveActing(
     }
     if (target !== t.orgId) return null;
   }
-  // Device belongs to the org, the signed-in user is a member, and the teacher is still a member.
+  // Device belongs to the org (not suspended), the signed-in user is a member, and the teacher is still a member.
   const ok = await env.DB
     .prepare(
       `SELECT 1 FROM device d
        JOIN org_member me ON me.org_id = d.org_id AND me.user_id = ?
        JOIN org_member t ON t.org_id = d.org_id AND t.user_id = ?
+       JOIN org o ON o.id = d.org_id AND o.status != 'suspended'
        WHERE d.id = ? AND d.org_id = ? LIMIT 1`,
     )
     .bind(userId, t.teacherUserId, t.deviceId, t.orgId)
