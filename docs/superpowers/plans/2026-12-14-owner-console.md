@@ -327,12 +327,12 @@ numbers below (§) refer to it.
   - **Pruning:** `pruneOps(env, now)` deletes rows older than 30 days.
   - **Route:** `GET /owner/health` returns
     `{ sources: Record<OpsSource, 'green'|'amber'|'red'>, recent: OpsEventView[], cron: { name, lastRunAt, ok }[],
-    push: { day, sent, failed }[], creditGuard: { capUsd, spentUsd, period, warn } }`. A source is red for any event in
+    push: { day, sent, failed }[], creditGuard: { capUsd, spentUsd, period, warn, warnShare } }`. A source is red for any event in
     the last hour and amber for the last 24 hours. `push_sent` events don't count as errors.
   - `onError` records `{ source: 'api', kind: 'unhandled', statusCode: 500, route: c.req.routePath }`. `onError` gets
     the context `c` (the Hono `ErrorHandler` signature).
   - **The credit-guard part reads through `guardStatus(env, now)`,** which Task 6 adds to `creditGuard.ts`. For this
-    task, add `guardStatus` with today's lifetime behaviour, returning `{ capUsd, spentUsd, period: 'lifetime', warn:
+    task, add `guardStatus` with today's lifetime behaviour, returning `{ capUsd, spentUsd, period: 'lifetime', warnShare: 0.8, warn:
     spent >= 0.8 * cap }`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -418,7 +418,7 @@ numbers below (§) refer to it.
 
     The conditional update makes concurrent rolls safe.
   - `check` and `record` and `recordIfChangedStmt` callers call `rollMonthIfNeeded` first.
-  - `guardStatus(env, now)` → `{ capUsd, spentUsd, period: 'lifetime'|'monthly', warn: boolean }`. When it's warning
+  - `guardStatus(env, now)` → `{ capUsd, spentUsd, period: 'lifetime'|'monthly', warn: boolean, warnShare: number }`. When it's warning
     and no `cap_warning` ops event exists this month, it records one.
   - `guardHistory(env)` → `{ month, spentUsd, capUsd }[]`, newest first, at most 12.
 

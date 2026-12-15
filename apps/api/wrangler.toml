@@ -83,6 +83,11 @@ NAPSTER_KNOWLEDGE_BASE_ID = ""
 ACCESS_TEAM_DOMAIN = "REPLACE_WITH_TEAM.cloudflareaccess.com"
 ACCESS_AUD = "REPLACE_WITH_AUD"
 OWNER_EMAILS = ""
+# Emailed invite links (https://<APP_LINK_HOST>/i/<token>) and the Android App Links file are served on this host (host name only, no https://). Also set it as -PAPP_LINK_HOST for the Android build.
+APP_LINK_HOST = "REPLACE_WITH_INVITE_HOST"
+# Where owner emails come from, and the support address families see. The email provider key is the secret EMAIL_API_KEY (never put it here).
+EMAIL_FROM = "REPLACE_WITH_SENDER"
+SUPPORT_EMAIL = "REPLACE_WITH_SUPPORT_ADDRESS"
 # SHA-256 fingerprint of the Android app signing certificate (for Android App Links). The owner fills this in; empty: the
 # /.well-known/assetlinks.json file is not served.
 ANDROID_CERT_SHA256 = ""

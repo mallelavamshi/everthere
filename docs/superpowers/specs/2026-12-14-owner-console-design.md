@@ -211,12 +211,14 @@ families, the hackathon demo world and nanny logins are excluded everywhere.
 | Monthly revenue (estimate) | Paying families × plan price, shown gross and after Google's 15% |
 | Pack sales | Minute packs bought in the period × pack price |
 | Churn | Paying families that expired in the period ÷ paying families at its start |
-| Calls and minutes per day | Child calls and minutes (`comfort_session`, `usage_ledger`) |
-| Napster cost per day | `usage_ledger.cost_usd`, against estimated revenue per day, as a margin line |
+| Calls and minutes per day | Child calls and minutes (`comfort_session`) |
+| Napster cost per day | `comfort_session.cost_usd` summed per day, against estimated revenue per day, as a margin line |
 | Cost per minute | Napster cost ÷ minutes, against the plan's price per included minute ($39 ÷ 200) |
 | Avatar builds | Started, ready and failed per day, plus the current failure rate |
 | Push | Sent and failed per day (from the new push counts, 6.9) |
 | Daycares | Pending approval, approved, families brought, commission owed |
+
+As built: calls, minutes and cost all come from `comfort_session`; `usage_ledger` is never written, so the overview does not read it.
 
 Prices come from one shared constants file (plan $39, pack $7.99, Google's share 15%), so the estimates move with any
 future price change. Once RevenueCat event prices are being recorded (6.4), the revenue line uses them where present.

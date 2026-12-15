@@ -4,7 +4,7 @@ These came out of the 2.0 build reviews. None of them blocks Internal testing. F
 
 ## Before public launch
 
-- **Raw recordings with no avatar.** Uploads that finish but are never used, and the raw files of avatars that were never approved or that failed, are never cleaned up. Add a sweep that deletes the R2 objects nobody refers to. The 7-day cleanup only covers live avatars.
+- **Raw recordings with no avatar.** Now a console action, not a code task: the owner console's Privacy page lists recordings that no avatar uses, and you review them and press Delete (nothing is deleted automatically). Make it a habit to check that list before launch and once a month after.
 - **Late renewal after a cancellation.** If a NORMAL RENEWAL webhook arrives after a newer CANCELLATION, `is_trial` stays 1. Fix: on any NORMAL RENEWAL with a later purchase time, convert the trial while `is_trial = 1` (`apps/api/src/services/billing.ts`).
 - **Daycare-path family call context.** `apps/api/src/routes/sessions.ts:215` builds the call context from the stored daycare `org_id`. So when a parent who runs their child's daycare calls through that path, the avatar is told it's talking with "their teacher" and not the parent. Use the same home setting that I8 already uses for the opening speech.
 - **"Make a new avatar" starts on "Mom".** `apps/mobile/src/features/avatar/AvatarSetup.tsx:64` pre-selects "Mom" as the title. On a remake, start from the current avatar's title instead.
