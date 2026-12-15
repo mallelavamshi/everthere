@@ -242,7 +242,8 @@ export async function deleteRawFiles(env: Pick<Env, 'DB' | 'MEDIA'>, keys: strin
   const { results: inUse } = await env.DB
     .prepare(
       `SELECT k.value AS key FROM json_each(?) k
-       WHERE EXISTS (SELECT 1 FROM avatar a WHERE a.id IS NOT ? AND k.value IN (a.photo_key, a.source_video_key, a.source_voice_key))`,
+       WHERE EXISTS (SELECT 1 FROM avatar a WHERE a.id IS NOT ? AND k.value IN (a.photo_key, a.source_video_key, a.source_voice_key))
+          OR EXISTS (SELECT 1 FROM demo_avatar d WHERE d.removed_at IS NULL AND d.photo_key = k.value)`,
     )
     .bind(JSON.stringify(keys), exceptAvatarId)
     .all<{ key: string }>();

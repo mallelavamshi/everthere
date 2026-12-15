@@ -135,6 +135,14 @@ describe('cron 0 8 * * *', () => {
     expect(resetDemoWorld).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, '1'])('finds cleanup candidates every day, with or without the demo (DEMO_ENABLED %j)', async (flag) => {
+    const before = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM cron_run WHERE name = 'findCleanupCandidates'`).first<{ n: number }>())!.n;
+    await runCron(DAILY_8, { ...env, DEMO_ENABLED: flag } as Env, deps({ resetDemoWorld: vi.fn(async () => {}) }));
+    const after = await env.DB.prepare(`SELECT COUNT(*) AS n, MAX(ok) AS ok FROM cron_run WHERE name = 'findCleanupCandidates'`).first<{ n: number; ok: number }>();
+    expect(after!.n).toBe(before + 1);
+    expect(after!.ok).toBe(1);
+  });
+
   it('runs resetDemoWorld only', async () => {
     const { id } = await seedCronWorld('c8');
     const resetDemoWorld = vi.fn(async () => {});

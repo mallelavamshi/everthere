@@ -59,6 +59,13 @@ async function requireFamily(c: D, id: string): Promise<{ created_at: number; su
 const PARENTS_SQL = `SELECT u.id, u.name, u.email, u.suspended_at FROM family_member fm JOIN user u ON u.id = fm.user_id
   WHERE fm.family_id = ? ORDER BY u.created_at, u.id`;
 
+/** What staff type to confirm an action on a whole family: the first parent's email. */
+export async function familyConfirmEmail(env: Pick<Env, 'DB'>, familyId: string): Promise<string> {
+  const first = await env.DB.prepare(PARENTS_SQL + ' LIMIT 1').bind(familyId).first<{ email: string }>();
+  if (!first?.email.trim()) throw apiError('INVALID', 'This family has no parent email to confirm with');
+  return first.email;
+}
+
 /** Parents and live nannies: everyone whose sign-in a family suspension ends. */
 async function familyUserIds(env: Pick<Env, 'DB'>, familyId: string): Promise<string[]> {
   const { results } = await env.DB
@@ -282,9 +289,7 @@ export function familyRoutes(opts: { clerkAdmin?: ClerkAdmin } = {}) {
     const id = c.req.param('id');
     const body = ConfirmedReasonBody.parse(await readJson(c));
     await requireFamily(c, id);
-    const first = await c.env.DB.prepare(PARENTS_SQL + ' LIMIT 1').bind(id).first<{ email: string }>();
-    if (!first?.email.trim()) throw apiError('INVALID', 'This family has no parent email to confirm with');
-    requireConfirm(body.confirm, first.email);
+    requireConfirm(body.confirm, await familyConfirmEmail(c.env, id));
     const now = Date.now();
     const users = await familyUserIds(c.env, id);
     await auditedBatch(

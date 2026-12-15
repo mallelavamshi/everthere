@@ -8,6 +8,7 @@ import { finalizeSession } from './services/finalize';
 import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
 import { notifier, type PushSender } from './services/notify';
+import { findCleanupCandidates } from './services/cleanup';
 import { pruneOps, runCron as recordCronRun } from './services/ops';
 
 export const CRON_SWEEP = '*/2 * * * *';
@@ -111,8 +112,9 @@ async function isolated(env: Env, name: string, fn: () => Promise<number | void>
 export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Promise<void> {
   if (cron === CRON_DAILY) {
     // The demo world exists only where DEMO_ENABLED is "1" (the hackathon stack sets it in wrangler.toml); production never resets it.
-    if (env.DEMO_ENABLED !== '1') return;
-    await isolated(env, 'resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
+    if (env.DEMO_ENABLED === '1') await isolated(env, 'resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
+    // Finds files nobody uses and lists them for the owner; it never deletes anything.
+    await isolated(env, 'findCleanupCandidates', async () => (await findCleanupCandidates(env, Date.now())).found);
     return;
   }
   if (cron !== CRON_SWEEP) {

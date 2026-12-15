@@ -3,6 +3,8 @@ import type { Env } from '../env';
 import type { ClerkAdmin } from '../auth/clerkAdmin';
 import type { NapsterClient } from '../napster/client';
 import type { PushSender } from '../services/notify';
+import type { NapsterSessionDeleter } from '../napster/sessions';
+import type { AuthUserDeleter } from '../services/erase';
 import { apiError, onError, onNotFound } from '../http';
 import { recordOps } from '../services/ops';
 import { accessJwks, verifyAccessJwt } from './accessJwt';
@@ -17,6 +19,7 @@ import { auditRoutes } from './routes/audit';
 import { switchRoutes } from './routes/switches';
 import { billingRoutes } from './routes/billing';
 import { avatarQueueRoutes, callRoutes } from './routes/calls';
+import { privacyRoutes } from './routes/privacy';
 import type { OwnerAppEnv } from './roles';
 
 export { requireRole } from './roles';
@@ -28,6 +31,9 @@ export type OwnerAppOptions = {
   clerkAdmin?: ClerkAdmin;
   napster?: NapsterClient;
   push?: PushSender;
+  /** Account erasure (a deletion request carried out): same steps as a person deleting their own account. */
+  napsterDeleteSession?: NapsterSessionDeleter;
+  deleteAuthUser?: AuthUserDeleter;
 };
 
 const defaultVerify = async (token: string, env: Env): Promise<{ email: string }> => {
@@ -79,6 +85,15 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   app.route('/', avatarQueueRoutes({ napster: opts.napster }));
   app.route('/', callRoutes());
   app.route('/', switchRoutes({ napster: opts.napster }));
+  app.route(
+    '/',
+    privacyRoutes({
+      clerkAdmin: opts.clerkAdmin,
+      napster: opts.napster,
+      napsterDeleteSession: opts.napsterDeleteSession,
+      deleteAuthUser: opts.deleteAuthUser,
+    }),
+  );
   app.route('/', auditRoutes);
   return app;
 }
