@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ApiError, NETWORK_MESSAGE } from '../api';
 
 export type ConfirmDialogProps = {
@@ -8,11 +8,15 @@ export type ConfirmDialogProps = {
   /** The word or name the owner must type (case-insensitive). */
   confirmText?: string;
   danger?: boolean;
+  /** Extra inputs shown above the reason (e.g. a number of minutes). */
+  children?: ReactNode;
+  /** False while those extra inputs aren't valid yet. */
+  canSubmit?: boolean;
   onConfirm: (v: { reason: string; confirm?: string }) => Promise<void>;
   onClose: () => void;
 };
 
-export function ConfirmDialog({ open, title, description, confirmText, danger, onConfirm, onClose }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, description, confirmText, danger, children, canSubmit = true, onConfirm, onClose }: ConfirmDialogProps) {
   const [reason, setReason] = useState('');
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,6 +78,7 @@ export function ConfirmDialog({ open, title, description, confirmText, danger, o
       <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}>
         <h2 id={`${id}-t`}>{title}</h2>
         <p>{description}</p>
+        {children}
         <label htmlFor={`${id}-r`}>Why are you doing this?</label>
         <textarea ref={reasonRef} id={`${id}-r`} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
         {confirmText !== undefined ? (
@@ -85,7 +90,7 @@ export function ConfirmDialog({ open, title, description, confirmText, danger, o
         {error ? <p role="alert" className="error">{error}</p> : null}
         <div className="dialog-actions">
           <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="button" className={danger ? 'danger' : 'primary'} disabled={!reasonOk || !typedOk || busy} onClick={submit}>
+          <button type="button" className={danger ? 'danger' : 'primary'} disabled={!reasonOk || !typedOk || !canSubmit || busy} onClick={submit}>
             Confirm
           </button>
         </div>

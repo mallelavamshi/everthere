@@ -15,7 +15,8 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+/** Sends the request and returns the response, or throws an ApiError for a network failure, an ended session or an error reply. */
+async function send(path: string, init: { method?: string; body?: unknown }): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(path.startsWith('/owner-api') ? path : `/owner-api${path}`, {
@@ -44,8 +45,20 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     }
     throw new ApiError(code, message, res.status);
   }
+  return res;
+}
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await send(path, init);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** A POST whose answer is a file (e.g. a data export): the bytes, and the file name the server suggested, if any. */
+export async function apiDownload(path: string, body: unknown): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await send(path, { method: 'POST', body });
+  const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '');
+  return { blob: await res.blob(), filename: m?.[1] ?? null };
 }
 
 export type Me = { email: string; role: StaffRole };
