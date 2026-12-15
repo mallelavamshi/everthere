@@ -80,3 +80,15 @@ mark { background: #fdf0d5; padding: 0 2px; }
 .section label[for^="banner"] { display: block; font-weight: 600; margin-top: 12px; }
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
 .banner-info { background: #e4eefb; border: 1px solid #b6cdee; border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
+a.button { display: inline-block; font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; text-decoration: none; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 16px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.form { max-width: 520px; }
+.field { margin-bottom: 12px; }
+.field label { display: block; font-weight: 600; margin-bottom: 4px; }
+.field input:not([type="checkbox"]), .field textarea, .reject-box textarea, .setting input:not([type="checkbox"]) { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; width: 100%; max-width: 520px; }
+.setting-edit input:not([type="checkbox"]) { width: auto; }
+.reject-box { margin-top: 16px; max-width: 520px; }
+.reject-box label { display: block; font-weight: 600; margin-bottom: 4px; }
+.plain-list { list-style: none; margin: 0; padding: 0; }

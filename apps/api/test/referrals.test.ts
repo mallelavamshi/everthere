@@ -379,6 +379,7 @@ describe('money routes', () => {
       expect(body.referrals).toEqual([{ familyId: 'mnf', status: 'payable', realCalls: 3, paidMonths: 2, amountCents: 1500 }]);
       expect(body.unassigned).toHaveLength(1);
       expect(body.statements).toEqual([]);
+      expect(body.settings).toEqual({ commissionDefaultCents: 1500, realCallsRequired: 3, paidMonthsRequired: 2, demoMinutesDefault: 200 });
     }
     expect((await call('GET', '/owner/daycares/nope/money', BOSS)).status).toBe(404);
     // Support can't create or pay.
@@ -415,5 +416,31 @@ describe('money routes', () => {
     expect(again.status).toBe(400);
     expect(((await again.json()) as Json).error.code).toBe('INVALID');
     expect(await q('SELECT 1 FROM audit_log WHERE action = ? AND target_id = ?', 'statement.paid', st.id)).toHaveLength(1);
+  });
+
+  it('the overview lists what each daycare is owed and its unpaid statements, without demo daycares', async () => {
+    await world('ov');
+    await qualify('ov');
+    await evaluateReferral(env, 'ovf', NOW);
+    const made = (await (await call('POST', '/owner/daycares/ovo/statements', BOSS, { reason: REASON })).json()) as Json;
+    await world('ow');
+    await qualify('ow');
+    await evaluateReferral(env, 'owf', NOW);
+    // A daycare whose only people are demo users is left out.
+    await world('od', { org: { name: 'Demo place' } });
+    await qualify('od');
+    await evaluateReferral(env, 'odf', NOW);
+    await seedRows(env, { org_member: [{ org_id: 'odo', user_id: 'odt', role: 'admin' }] });
+    await env.DB.prepare('UPDATE user SET is_demo = 1 WHERE id = ?').bind('odt').run();
+    for (const who of [BOSS, SAM]) {
+      const body = (await (await call('GET', '/owner/money', who)).json()) as Json;
+      const rows = body.daycares as Json[];
+      expect(rows.find((r) => r.orgId === 'odo')).toBeUndefined();
+      expect(rows.find((r) => r.orgId === 'owo')).toMatchObject({ owedCents: 1500, unpaidStatements: [] });
+      expect(rows.find((r) => r.orgId === 'ovo')).toMatchObject({ name: 'Daycare', owedCents: 1500, unpaidStatements: [{ id: made.id, totalCents: 1500 }] });
+    }
+    await call('POST', `/owner/statements/${made.id}/paid`, BOSS, { reason: REASON, reference: 'PayPal', confirm: '15.00' });
+    const after = (await (await call('GET', '/owner/money', BOSS)).json()) as Json;
+    expect((after.daycares as Json[]).find((r) => r.orgId === 'ovo')).toBeUndefined();
   });
 });

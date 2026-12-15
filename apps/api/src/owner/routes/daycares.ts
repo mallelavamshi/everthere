@@ -84,12 +84,14 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
     // Oldest first: the order they were registered in (a pending list is a queue).
     const { results } = await c.env.DB
       .prepare(
-        `SELECT id, name, status, state, director_name, created_by_owner FROM org ${status ? 'WHERE status = ?' : ''} ORDER BY rowid LIMIT ${LIST_LIMIT}`,
+        `SELECT id, name, status, state, director_name, created_by_owner, approved_at,
+           (SELECT COUNT(*) FROM daycare_referral r WHERE r.org_id = org.id) AS families
+         FROM org ${status ? 'WHERE status = ?' : ''} ORDER BY rowid LIMIT ${LIST_LIMIT}`,
       )
       .bind(...(status ? [status] : []))
-      .all<{ id: string; name: string; status: string; state: string | null; director_name: string | null; created_by_owner: number }>();
+      .all<{ id: string; name: string; status: string; state: string | null; director_name: string | null; created_by_owner: number; approved_at: number | null; families: number }>();
     return c.json({
-      daycares: results.map((o) => ({ id: o.id, name: o.name, status: o.status, state: o.state, directorName: o.director_name, createdByOwner: o.created_by_owner === 1 })),
+      daycares: results.map((o) => ({ id: o.id, name: o.name, status: o.status, state: o.state, directorName: o.director_name, createdByOwner: o.created_by_owner === 1, approvedAt: o.approved_at, families: o.families })),
     });
   });
 

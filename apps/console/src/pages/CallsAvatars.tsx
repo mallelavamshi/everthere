@@ -254,6 +254,7 @@ function History() {
             <option key={d.id} value={d.id}>{d.name}</option>
           ))}
         </select>
+        {org ? <Link to={`/daycares/${org}`}>Open this daycare</Link> : null}
         {family ? (
           <span className="chip">
             Family: {familyName || short(family)}

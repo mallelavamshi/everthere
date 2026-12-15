@@ -216,6 +216,7 @@ describe('owner lists and details', () => {
     const list = await json(await owner('GET', '/owner/daycares?status=pending', SAM));
     expect(list.daycares.map((d: Json) => d.id)).toContain(orgId);
     expect(list.daycares.every((d: Json) => d.status === 'pending')).toBe(true);
+    expect(list.daycares.find((d: Json) => d.id === orgId)).toMatchObject({ approvedAt: null, families: 1 });
     expect(await code(await owner('GET', '/owner/daycares?status=weird', SAM))).toBe('INVALID');
     const detail = await json(await owner('GET', `/owner/daycares/${orgId}`, SAM));
     expect(detail).toMatchObject({

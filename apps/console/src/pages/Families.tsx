@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { OwnerSearchResult } from '@everthere/shared';
 import { api } from '../api';
 import { QueryState } from '../ui/QueryState';
+import { daycareStatus } from '../ui/words';
 
 const MIN_CHARS = 2;
 const DEBOUNCE_MS = 300;
@@ -92,8 +93,8 @@ export function Families() {
               <ul className="result-list">
                 {r.daycares.map((d) => (
                   <li key={d.id}>
-                    {d.name}
-                    <div className="muted">{d.status}</div>
+                    <Link to={`/daycares/${d.id}`}>{d.name}</Link>
+                    <div className="muted">{daycareStatus(d.status)}</div>
                   </li>
                 ))}
               </ul>

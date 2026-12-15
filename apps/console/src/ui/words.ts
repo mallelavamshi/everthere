@@ -33,6 +33,31 @@ export const flagCategory = lookup({
   other: 'Other concern',
 });
 export const daycareStatus = lookup({ pending: 'Waiting for approval', approved: 'Approved', rejected: 'Turned down', suspended: 'Paused' });
+export const referralStatus = lookup({
+  waiting: 'Working toward it',
+  qualified: 'Working toward it',
+  payable: 'Earned, not paid yet',
+  paid: 'Paid',
+  clawed_back: 'Taken back after a refund',
+  void: 'Ended',
+  ineligible: 'Already a customer',
+});
+export const inviteStatus = lookup({ sent: 'Sent', opened: 'Opened, not joined yet', joined: 'Joined', cancelled: 'Cancelled', declined: 'Declined', expired: 'Expired' });
+export const directorInviteStatus = lookup({ sent: 'Sent, waiting for the director', used: 'Accepted', expired: 'Expired' });
+export const ledgerKind = lookup({ commission: 'Commission earned', clawback: 'Taken back after a refund' });
+export const statementStatus = lookup({ open: 'Not paid yet', paid: 'Paid' });
+
+/** A referral's progress, for example "2 of 3 calls, 1 of 2 paid months". */
+export function referralProgress(r: { realCalls: number; paidMonths: number }, need: { realCallsRequired: number; paidMonthsRequired: number }): string {
+  return `${r.realCalls} of ${need.realCallsRequired} calls, ${r.paidMonths} of ${need.paidMonthsRequired} paid months`;
+}
+
+/** "2026-01" as "January 2026". */
+export function monthLabel(key: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(key);
+  if (!m) return key;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
 
 export function productName(id: string | null | undefined): string {
   if (!id) return '—';

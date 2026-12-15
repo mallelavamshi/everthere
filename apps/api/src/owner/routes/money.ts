@@ -6,6 +6,7 @@ import { newId } from '../../lib/ids';
 import { monthKey } from '../../services/creditGuard';
 import { auditStmtIf } from '../audit';
 import { requireConfirm } from '../confirm';
+import { getSettings } from '../../services/platform';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
 const PaidBody = ReasonBody.extend({
@@ -23,11 +24,39 @@ export function moneyRoutes() {
   const ownerOnly = requireRole('owner');
   const readers = requireRole('owner', 'support');
 
+  // What each daycare is owed and which statements are still unpaid (demo daycares left out, as on the Overview).
+  r.get('/owner/money', readers, async (c) => {
+    const DB = c.env.DB;
+    const [orgs, owed, open] = await Promise.all([
+      DB.prepare(
+        `SELECT o.id, o.name FROM org o
+         WHERE NOT (EXISTS (SELECT 1 FROM org_member m WHERE m.org_id = o.id)
+           AND NOT EXISTS (SELECT 1 FROM org_member m JOIN user u ON u.id = m.user_id WHERE m.org_id = o.id AND u.is_demo = 0))
+         ORDER BY o.name, o.id`,
+      ).all<{ id: string; name: string }>(),
+      DB.prepare(
+        `SELECT org_id, SUM(amount_cents) AS cents FROM daycare_ledger
+         WHERE statement_id IS NULL OR statement_id NOT IN (SELECT id FROM daycare_statement WHERE status = 'paid') GROUP BY org_id`,
+      ).all<{ org_id: string; cents: number }>(),
+      DB.prepare(`SELECT id, org_id, period_month, total_cents FROM daycare_statement WHERE status = 'open' ORDER BY rowid`).all<{ id: string; org_id: string; period_month: string; total_cents: number }>(),
+    ]);
+    const owedBy = new Map(owed.results.map((x) => [x.org_id, x.cents]));
+    const daycares = orgs.results
+      .map((o) => ({
+        orgId: o.id,
+        name: o.name,
+        owedCents: owedBy.get(o.id) ?? 0,
+        unpaidStatements: open.results.filter((s) => s.org_id === o.id).map((s) => ({ id: s.id, periodMonth: s.period_month, totalCents: s.total_cents })),
+      }))
+      .filter((d) => d.owedCents !== 0 || d.unpaidStatements.length > 0);
+    return c.json({ daycares });
+  });
+
   r.get('/owner/daycares/:id/money', readers, async (c) => {
     const id = c.req.param('id');
     const DB = c.env.DB;
     if (!(await DB.prepare('SELECT 1 FROM org WHERE id = ?').bind(id).first())) throw apiError('NOT_FOUND', 'Not found');
-    const [referrals, unassigned, statements] = await Promise.all([
+    const [referrals, unassigned, statements, settings] = await Promise.all([
       DB.prepare('SELECT family_id, status, real_calls, paid_months, amount_cents FROM daycare_referral WHERE org_id = ? ORDER BY joined_at, family_id LIMIT 500')
         .bind(id)
         .all<{ family_id: string; status: string; real_calls: number; paid_months: number; amount_cents: number | null }>(),
@@ -40,8 +69,16 @@ export function moneyRoutes() {
       )
         .bind(id)
         .all<{ id: string; period_month: string; total_cents: number; status: string; paid_at: number | null; paid_reference: string | null; paid_by: string | null }>(),
+      getSettings(c.env),
     ]);
     return c.json({
+      // What the progress text and the "use the default" amount are measured against.
+      settings: {
+        commissionDefaultCents: settings.daycare_commission_default_cents,
+        realCallsRequired: settings.daycare_real_calls_required,
+        paidMonthsRequired: settings.daycare_paid_months_required,
+        demoMinutesDefault: settings.daycare_demo_minutes_monthly,
+      },
       referrals: referrals.results.map((x) => ({ familyId: x.family_id, status: x.status, realCalls: x.real_calls, paidMonths: x.paid_months, amountCents: x.amount_cents })),
       unassigned: unassigned.results.map((l) => ({ id: l.id, familyId: l.family_id, kind: l.kind, amountCents: l.amount_cents, createdAt: l.created_at })),
       statements: statements.results.map((s) => ({
