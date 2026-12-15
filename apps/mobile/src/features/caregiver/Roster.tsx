@@ -153,6 +153,7 @@ export function Roster() {
   };
 
   const onTap = (t: TileModel) => {
+    if (t.planEnded) return;
     if (t.status !== 'ready' || !t.childId || !t.readyAvatars.length) {
       toast.info(whyNot(t));
       return;

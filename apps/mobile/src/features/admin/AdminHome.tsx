@@ -7,6 +7,7 @@ import { haptics } from '../../lib/native';
 import { qk, useDashboard } from '../../lib/queries';
 import { Avatar, Badge, Button, Card, EmptyState, ErrorState, Illustration, Skeleton, toast, type CardTone } from '../../ui';
 import { AdminScreen } from './AdminScreen';
+import { DaycareStatusCard } from './DaycareStatus';
 import { CATEGORY_LABEL, SEVERITY, ago, plural } from './copy';
 import { UsageCard } from './UsageCard';
 import { useAdminOrg } from './useAdminOrg';
@@ -67,7 +68,9 @@ export function AdminHome() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { orgId, orgName, org } = useAdminOrg();
-  const dash = useDashboard(orgId);
+  const paused = org.data?.status === 'suspended';
+  // A paused daycare's staff have no access to its numbers, so they aren't asked for (wait to hear which it is).
+  const dash = useDashboard(paused || org.isPending ? undefined : orgId);
   const key = qk.dashboard(orgId ?? '');
 
   // Optimistic: the flag leaves the list at once; if the server says no it goes back where it was.
@@ -115,7 +118,9 @@ export function AdminHome() {
             </span>
           </button>
 
-          {dash.isPending ? (
+          <DaycareStatusCard org={org.data} />
+
+          {paused ? null : dash.isPending ? (
             <Skeleton shape="card" count={3} />
           ) : dash.isError || !d ? (
             <ErrorState onRetry={() => void dash.refetch()} retrying={dash.isFetching} />

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { MeResponse, RosterTile } from '@everthere/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toaster, toast } from '../src/ui';
+import { toastStore } from '../src/ui/toast';
 import { Roster } from '../src/features/caregiver/Roster';
 import { callLengthLabel, CheckIn } from '../src/features/caregiver/CheckIn';
 import { CaregiverSession } from '../src/features/caregiver/CaregiverSession';
@@ -143,6 +144,29 @@ describe('Roster tiles', () => {
     expect(await screen.findByText("Waiting for Isla's family to join", undefined, { timeout: 8000 })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: /Noah/ })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('demo child shows Demo', async () => {
+    stub(roomsOf(ROOMS[0]), rosterOf(tile({ name: 'Dotty', demo: true }), MIA));
+    mount(teacherMe());
+    const dotty = await screen.findByRole('button', { name: /Dotty/ }, { timeout: 8000 });
+    expect(within(dotty).getByText('Demo')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: /Mia/ })).queryByText('Demo')).toBeNull();
+  });
+
+  it('planEnded child shows the plan-ended text and no call button', { timeout: 20_000 }, async () => {
+    stub(roomsOf(ROOMS[0]), rosterOf(tile({ name: 'Ada', planEnded: true })));
+    const user = userEvent.setup();
+    mount(teacherMe());
+    const ada = await screen.findByRole('button', { name: /Ada/ }, { timeout: 8000 });
+    expect(within(ada).getByText('Plan ended, calls paused')).toBeInTheDocument();
+    expect(ada).toHaveAttribute('aria-disabled', 'true');
+    expect(ada).toHaveAccessibleDescription('Plan ended, calls paused');
+    // The ready badge is gone, and tapping does nothing: no sheet, no toast.
+    expect(within(ada).queryByText(/Mommy/)).toBeNull();
+    await user.click(ada);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toastStore.getSnapshot()).toEqual([]);
   });
 
   it('shows the status badge with the parent titles', async () => {

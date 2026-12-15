@@ -505,6 +505,90 @@ describe('DaycareStart', () => {
   });
 });
 
+describe('DaycareStart registration details', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  beforeEach(async () => {
+    setTokenGetter(null);
+    await clearDevice();
+    fetchMock = vi.fn(async (url: string) => (url.endsWith('/api/orgs') ? json({ id: 'org-1' }, 201) : json({})));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+  const orgPosts = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/orgs'));
+
+  async function fill(user: ReturnType<typeof userEvent.setup>, extra: { website?: string; phone?: string } = {}) {
+    await user.type(screen.getByLabelText(/daycare name/i), 'Little Acorns');
+    await user.type(screen.getByLabelText('Licence number'), 'TX-12345');
+    await user.selectOptions(screen.getByLabelText('State'), 'TX');
+    await user.type(screen.getByLabelText('Phone'), extra.phone ?? '(512) 555-0100');
+    if (extra.website) await user.type(screen.getByLabelText(/website/i), extra.website);
+    await user.type(screen.getByLabelText(/director/i), 'Dana Director');
+  }
+
+  it('registration sends licence and state', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await fill(user, { website: 'sunnyacorns.com' });
+    expect(screen.getByRole('option', { name: 'Texas' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'District of Columbia' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByRole('heading', { name: /create your first classroom/i })).toBeInTheDocument();
+    expect(JSON.parse(orgPosts()[0]![1].body)).toMatchObject({
+      name: 'Little Acorns',
+      licenceNumber: 'TX-12345',
+      state: 'TX',
+      phone: '(512) 555-0100',
+      website: 'https://sunnyacorns.com',
+      directorName: 'Dana Director',
+    });
+  });
+
+  it('asks for the missing details in plain words and sends nothing', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await user.type(screen.getByLabelText(/daycare name/i), 'Little Acorns');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByText('Please add your licence number.')).toBeInTheDocument();
+    expect(screen.getByText('Please choose your state.')).toBeInTheDocument();
+    expect(screen.getByText('Please add a phone number.')).toBeInTheDocument();
+    expect(screen.getByText("Please add the director's name.")).toBeInTheDocument();
+    expect(orgPosts()).toHaveLength(0);
+  });
+
+  it('checks the phone number and the website', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await fill(user, { phone: '555-01', website: 'not a site' });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByText('Please check the phone number.')).toBeInTheDocument();
+    expect(screen.getByText('That website address doesn’t look right.')).toBeInTheDocument();
+    expect(orgPosts()).toHaveLength(0);
+  });
+
+  it('on the hackathon stack the details are optional and left out when empty', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '1');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await user.type(screen.getByLabelText(/daycare name/i), 'Little Acorns');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByRole('heading', { name: /create your first classroom/i })).toBeInTheDocument();
+    const body = JSON.parse(orgPosts()[0]![1].body);
+    expect(body).not.toHaveProperty('licenceNumber');
+    expect(body).not.toHaveProperty('state');
+    expect(body).not.toHaveProperty('website');
+  });
+});
+
 describe('fix round 1', () => {
   it('auth_incomplete maps to generic copy, distinct from a wrong code', () => {
     const a = friendlyClerkError({ code: 'auth_incomplete' });

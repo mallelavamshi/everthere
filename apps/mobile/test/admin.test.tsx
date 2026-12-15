@@ -199,6 +199,35 @@ describe('AdminHome', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('/flags/f1/ack'))).toBe(true);
   });
 
+  it('pending daycare sees the waiting card and no invite button', async () => {
+    org = { ...baseOrg, status: 'pending' } as typeof baseOrg;
+    const user = userEvent.setup();
+    mount();
+    expect(await screen.findByText("Waiting for approval. We'll let you know.")).toBeInTheDocument();
+    // Setting up rooms and staff carries on as normal.
+    expect(await screen.findByRole('group', { name: '12 avatars ready' })).toBeInTheDocument();
+    await user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: 'Enrollments' }));
+    expect(await screen.findByText("Waiting for approval. We'll let you know.")).toBeInTheDocument();
+    await screen.findByRole('listitem', { name: 'Leo' });
+    expect(screen.queryByRole('button', { name: /Enroll a child/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Share invite|Create a new invite/ })).toBeNull();
+  });
+
+  it('rejected shows the reason', async () => {
+    org = { ...baseOrg, status: 'rejected', rejectedReason: "The licence number didn't match." } as typeof baseOrg;
+    mount();
+    expect(await screen.findByText("We couldn't approve this daycare: The licence number didn't match.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enroll a child/ })).toBeNull();
+  });
+
+  it('a paused daycare shows a plain card instead of the dashboard', async () => {
+    org = { ...baseOrg, status: 'suspended' } as typeof baseOrg;
+    mount();
+    expect(await screen.findByText('This daycare is paused. Contact support.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Open flags' })).toBeNull();
+    expect(calls.some((c) => c.url.includes('/dashboard'))).toBe(false);
+  });
+
   it('opens the classroom tablet view', async () => {
     const user = userEvent.setup();
     mount();

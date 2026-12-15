@@ -3,6 +3,7 @@ import { LIMITS, type EnrollmentView, type RosterTile } from '@everthere/shared'
 import { useEnrollments, useOrgClassrooms, useRoster } from '../../lib/queries';
 import { Avatar, Badge, Button, EmptyState, ErrorState, Skeleton, type BadgeTone } from '../../ui';
 import { AdminScreen } from './AdminScreen';
+import { canInviteFamilies, DaycareStatusCard } from './DaycareStatus';
 import { EnrollSheet, type EnrollSheetProps } from './EnrollSheet';
 import { useAdminOrg } from './useAdminOrg';
 
@@ -25,7 +26,8 @@ type Opening = { key: number } & Pick<EnrollSheetProps, 'prefill' | 'existing'>;
 
 /** Enrollments tab: every child with a status chip, re-share for live invites, and "Enroll a child". */
 export function Enrollments() {
-  const { orgId, orgName } = useAdminOrg();
+  const { orgId, orgName, org } = useAdminOrg();
+  const canInvite = canInviteFamilies(org.data?.status);
   const enrollments = useEnrollments(orgId);
   const rooms = useOrgClassrooms(orgId);
   const roster = useRoster(orgId);
@@ -47,13 +49,14 @@ export function Enrollments() {
       tab="enrollments"
       title="Enrollments"
       actions={
-        orgId ? (
+        orgId && canInvite ? (
           <Button size="sm" variant="sun" onClick={() => show()}>
             Enroll a child
           </Button>
         ) : null
       }
     >
+      {canInvite ? null : <DaycareStatusCard org={org.data} />}
       {enrollments.isPending ? (
         <Skeleton shape="card" count={4} />
       ) : enrollments.isError ? (
@@ -63,7 +66,7 @@ export function Enrollments() {
           asset="empty.noChildren"
           title="No children enrolled yet"
           body="Add a child and send their family a code. Their avatar shows up here once it is ready."
-          action={{ label: 'Enroll a child', onClick: () => show() }}
+          action={canInvite ? { label: 'Enroll a child', onClick: () => show() } : undefined}
         />
       ) : (
         <ul className="grid grid-cols-1 gap-2 min-[900px]:grid-cols-2">
@@ -83,7 +86,7 @@ export function Enrollments() {
                     {waiting && !live ? <span className="text-[12px] text-mutedText">Invite expired</span> : null}
                   </div>
                 </div>
-                {waiting ? (
+                {waiting && canInvite ? (
                   live ? (
                     <Button
                       size="sm"
