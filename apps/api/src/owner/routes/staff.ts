@@ -3,8 +3,7 @@ import { AddStaffBody, ChangeStaffRoleBody, RemoveStaffBody } from '@everthere/s
 import { apiError, readJson } from '../../http';
 import { auditedBatch } from '../audit';
 import { staffTargetId } from '../staff';
-import type { OwnerAppEnv } from '../app';
-import { requireRole } from '../app';
+import { requireRole, type OwnerAppEnv } from '../roles';
 
 type StaffRow = { email: string; role: 'owner' | 'support'; added_by: string; added_at: number };
 

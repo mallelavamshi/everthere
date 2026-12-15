@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../env';
 import type { ClerkAdmin } from '../auth/clerkAdmin';
 import type { NapsterClient } from '../napster/client';
@@ -10,9 +9,10 @@ import { accessJwks, verifyAccessJwt } from './accessJwt';
 import type { Staff } from './audit';
 import { resolveStaff } from './staff';
 import { staffRoutes } from './routes/staff';
+import type { OwnerAppEnv } from './roles';
 
-export type OwnerVars = { staff: Staff };
-export type OwnerAppEnv = { Bindings: Env; Variables: OwnerVars };
+export { requireRole } from './roles';
+export type { OwnerAppEnv, OwnerVars } from './roles';
 
 export type OwnerAppOptions = {
   /** Replaces the whole Access token check (tests). */
@@ -40,13 +40,6 @@ async function logAccessRefusal(env: Env, reason: string, route: string): Promis
   }
 }
 
-export function requireRole(...roles: Staff['role'][]): MiddlewareHandler<OwnerAppEnv> {
-  return async (c, next) => {
-    if (!roles.includes(c.get('staff').role)) throw apiError('FORBIDDEN', 'Not allowed for your role');
-    await next();
-  };
-}
-
 export function createOwnerApp(opts: OwnerAppOptions = {}) {
   const verify = opts.verify ?? defaultVerify;
   const app = new Hono<OwnerAppEnv>();
@@ -55,7 +48,7 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
 
   app.use('/owner/*', async (c, next) => {
     const token = c.req.header('Cf-Access-Jwt-Assertion');
-    if (!token && c.env.OWNER_DEV_EMAIL) {
+    if (!token && c.env.OWNER_DEV_EMAIL && !c.env.ACCESS_TEAM_DOMAIN) {
       c.set('staff', { email: c.env.OWNER_DEV_EMAIL.trim().toLowerCase(), role: 'owner' });
       return next();
     }

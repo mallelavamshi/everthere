@@ -76,6 +76,16 @@ describe('owner sign-in', () => {
     expect(await res.json()).toEqual({ email: 'dev@x.com', role: 'owner' });
   });
 
+  it('a configured Access team disables the dev bypass', async () => {
+    const res = await ownerApp().request('/owner/me', {}, withEnv({ OWNER_DEV_EMAIL: 'dev@x.com', ACCESS_TEAM_DOMAIN: TEST_TEAM }));
+    expect(res.status).toBe(401);
+  });
+
+  it('a token is always verified, never bypassed by the dev email', async () => {
+    const res = await call('/owner/me', 'not.a.jwt', {}, withEnv({ OWNER_DEV_EMAIL: 'dev@x.com' }));
+    expect(res.status).toBe(401);
+  });
+
   it('the default check fails closed when the Access settings are empty', async () => {
     const res = await createOwnerApp().request(
       '/owner/me',
