@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
-import { AvatarCreateBody, AvatarPatchBody, customVoice } from '@everthere/shared';
+import { AvatarCreateBody, AvatarPatchBody } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
 import { recordOps } from '../services/ops';
 import { forbidDemo } from '../auth/demo';
 import { forbidNanny } from '../auth/access';
 import { newId } from '../lib/ids';
-import { testClientId, twinClientId } from '../lib/clientIds';
+import { testClientId } from '../lib/clientIds';
 import { TEST_CALL_OPENING } from '../services/sessions';
 import { isOwnedKey } from '../lib/mediaKeys';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
@@ -16,15 +16,13 @@ import { billingEnabled, hasActivePlan, TEST_CALL_MAX_MS, TEST_CALLS_PER_AVATAR 
 import {
   advanceAvatar,
   approveAvatar,
-  companionDescription,
+  newCompanion,
   deleteRawFiles,
   firstNameOf,
-  lastNameOf,
   loadAvatar,
-  pictureUrl,
   releaseCreation,
   reserveCreation,
-  twinSourceUrl,
+  startAvatarBuild,
   type AvatarNapster,
   type AvatarRow,
 } from '../services/avatars';
@@ -59,48 +57,6 @@ async function ownedAvatar(env: Env, id: string, userId: string): Promise<Avatar
 
 function assertPhotoKey(key: string, userId: string): void {
   if (!isOwnedKey(key, 'avatar', userId)) throw apiError('INVALID', 'photoKey is not valid for this user');
-}
-
-/**
- * Napster refusals the parent can fix by trying again, with plain copy. Everything else is our problem: a generic
- * INTERNAL. Codes as Napster documents them for companion and digital-twin creation.
- */
-const RETRYABLE_CREATE_ERRORS: Record<string, string> = {
-  VideoTooShort: 'We need at least 90 seconds of you talking. Please record again.',
-  VideoMissingAudio: "We couldn't hear you in the video. Please record again somewhere quiet.",
-  VideoUnsupportedFormat: "That video didn't work on our side. Please record it again in the app.",
-  VideoValidationFailed: "We couldn't use that video. Please record again, facing the camera near a window.",
-  ImageValidationNoFaceDetected: "We couldn't see your face clearly. Try again near a window.",
-  ImageValidationMultipleFaceDetected: 'We could see more than one face. Please try again with only you in the picture.',
-};
-/** Account-level problems at Napster (twins not enabled, consent not on file): ops must fix them, not the parent. */
-const OPS_CREATE_ERRORS = new Set(['CompanionV2NotEnabled', 'DigitalTwinConsentRequired']);
-
-function createError(e: unknown, what: string): Error {
-  if (e instanceof NapsterError) {
-    const retry = RETRYABLE_CREATE_ERRORS[e.code];
-    if (retry) return apiError('INVALID', retry);
-    if (OPS_CREATE_ERRORS.has(e.code)) {
-      console.error(`OPS: Napster refused ${what} with ${e.code}: the Napster account needs digital twins enabled / consent on file`, e);
-      return apiError('INTERNAL', "We couldn't start your avatar right now. Please try again later.");
-    }
-  }
-  console.error(`${what} failed`, e);
-  return apiError('INTERNAL', 'Could not create the avatar right now');
-}
-
-async function newCompanion(napster: AvatarNapster, env: Env, photoKey: string, firstName: string, parentTitle: string): Promise<string> {
-  try {
-    const { id } = await napster.createCompanion({
-      description: companionDescription(firstName, parentTitle),
-      firstName,
-      pictureUrl: await pictureUrl(env, photoKey),
-      version: 'v1',
-    });
-    return id;
-  } catch (e) {
-    throw createError(e, 'createCompanion');
-  }
 }
 
 /**
@@ -161,68 +117,16 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
     if (b.kind === 'photo_voice') await assertFinishedUpload(c.env, b.voiceKey, 'avatar-voice', userId, 'voiceKey');
     await assertPlanIfRequired(c.env, userId);
 
-    const napster = client(c.env);
-    const id = newId();
-    const firstName = firstNameOf(c.var.me.name);
     // Only creations Napster accepts count toward the monthly limit.
     await reserveCreation(c.env, userId);
-    let companionId: string;
-    let voiceId: string;
+    let created: AvatarRow;
     try {
-      if (b.kind === 'photo_stock') {
-        companionId = await newCompanion(napster, c.env, b.photoKey, firstName, b.parentTitle);
-        voiceId = b.voiceId;
-      } else {
-        const twin = {
-          firstName,
-          lastName: lastNameOf(c.var.me.name) || lastNameOf(b.consentName) || firstName,
-          description: companionDescription(firstName, b.parentTitle),
-          gender: b.gender,
-          ethnicity: b.ethnicity,
-          externalClientId: await twinClientId(id),
-          tags: { avatarId: id },
-        };
-        try {
-          ({ id: companionId } = await napster.createDigitalTwin(
-            b.kind === 'video'
-              ? { ...twin, version: 'v2', videoUrl: await twinSourceUrl(c.env, b.videoKey) }
-              : { ...twin, version: 'v1', pictureUrl: await twinSourceUrl(c.env, b.photoKey), voiceUrl: await twinSourceUrl(c.env, b.voiceKey) },
-          ));
-        } catch (e) {
-          throw createError(e, `createDigitalTwin (${b.kind})`);
-        }
-        // The twin speaks with its own cloned voice: the agent gets no stock voiceId (the `custom:` case).
-        voiceId = customVoice(companionId);
-      }
+      created = await startAvatarBuild(c.env, client(c.env), { userId, userName: c.var.me.name, body: b });
     } catch (e) {
       await releaseCreation(c.env, userId);
       throw e;
     }
-    const now = Date.now();
-    await c.env.DB
-      .prepare(
-        `INSERT INTO avatar (id, user_id, napster_companion_id, voice_id, photo_key, status, consent_name, consent_at, parent_title, created_at,
-           kind, source_video_key, source_voice_key, gender, ethnicity)
-         VALUES (?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        id,
-        userId,
-        companionId,
-        voiceId,
-        b.photoKey ?? null,
-        b.consentName,
-        now,
-        b.parentTitle,
-        now,
-        b.kind,
-        b.kind === 'video' ? b.videoKey : null,
-        b.kind === 'photo_voice' ? b.voiceKey : null,
-        b.kind === 'photo_stock' ? null : b.gender,
-        b.kind === 'photo_stock' ? null : b.ethnicity,
-      )
-      .run();
-    return c.json(await view(c.env, (await loadAvatar(c.env, id))!));
+    return c.json(await view(c.env, created));
   });
 
   r.get('/avatars/mine', async (c) => {

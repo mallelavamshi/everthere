@@ -1,8 +1,11 @@
-import { buildAgentInstructions, isCustomVoice, type AvatarKind } from '@everthere/shared';
+import { buildAgentInstructions, customVoice, isCustomVoice, type AvatarCreateBody, type AvatarKind } from '@everthere/shared';
 import type { Env } from '../env';
-import type { NapsterClient, ProviderSettings } from '../napster/client';
+import { NapsterError, type NapsterClient, type ProviderSettings } from '../napster/client';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from '../routes/media';
 import { apiError } from '../http';
+import { twinClientId } from '../lib/clientIds';
+import { newId } from '../lib/ids';
+import { recordOps } from './ops';
 import { AVATAR_READY_BODY, PUSH_TITLE, type Notify } from './notify';
 
 /** The slice of the Napster client the avatar flows use (injectable for tests). */
@@ -379,7 +382,7 @@ export async function finishDeferredRetirements(env: Env, napster: AvatarNapster
   const { results } = await env.DB
     .prepare(
       `SELECT o.*, (SELECT n.id FROM avatar n WHERE n.user_id = o.user_id AND n.status = 'approved' ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1) AS successor_id
-       FROM avatar o WHERE o.status = 'retired' AND NOT ${LIVE_SESSION_ON('o.id')} ORDER BY o.created_at LIMIT ${limit}`,
+       FROM avatar o WHERE o.status = 'retired' AND o.disabled_reason IS NOT '${OWNER_RETIRED_REASON}' AND NOT ${LIVE_SESSION_ON('o.id')} ORDER BY o.created_at LIMIT ${limit}`,
     )
     .all<AvatarRow & { successor_id: string | null }>();
   let done = 0;
@@ -412,4 +415,201 @@ export async function deleteDueRawFiles(env: Env, now: number, limit = 20): Prom
       .run();
   }
   return results.length;
+}
+
+// ---- starting a build (parent creation and owner retry) ------------------------------------------------------------
+
+/**
+ * Napster refusals the parent can fix by trying again, with plain copy. Everything else is our problem: a generic
+ * INTERNAL. Codes as Napster documents them for companion and digital-twin creation.
+ */
+const RETRYABLE_CREATE_ERRORS: Record<string, string> = {
+  VideoTooShort: 'We need at least 90 seconds of you talking. Please record again.',
+  VideoMissingAudio: "We couldn't hear you in the video. Please record again somewhere quiet.",
+  VideoUnsupportedFormat: "That video didn't work on our side. Please record it again in the app.",
+  VideoValidationFailed: "We couldn't use that video. Please record again, facing the camera near a window.",
+  ImageValidationNoFaceDetected: "We couldn't see your face clearly. Try again near a window.",
+  ImageValidationMultipleFaceDetected: 'We could see more than one face. Please try again with only you in the picture.',
+};
+/** Account-level problems at Napster (twins not enabled, consent not on file): ops must fix them, not the parent. */
+const OPS_CREATE_ERRORS = new Set(['CompanionV2NotEnabled', 'DigitalTwinConsentRequired']);
+
+function createError(e: unknown, what: string): Error {
+  if (e instanceof NapsterError) {
+    const retry = RETRYABLE_CREATE_ERRORS[e.code];
+    if (retry) return apiError('INVALID', retry);
+    if (OPS_CREATE_ERRORS.has(e.code)) {
+      console.error(`OPS: Napster refused ${what} with ${e.code}: the Napster account needs digital twins enabled / consent on file`, e);
+      return apiError('INTERNAL', "We couldn't start your avatar right now. Please try again later.");
+    }
+  }
+  console.error(`${what} failed`, e);
+  return apiError('INTERNAL', 'Could not create the avatar right now');
+}
+
+export async function newCompanion(napster: AvatarNapster, env: Env, photoKey: string, firstName: string, parentTitle: string): Promise<string> {
+  try {
+    const { id } = await napster.createCompanion({
+      description: companionDescription(firstName, parentTitle),
+      firstName,
+      pictureUrl: await pictureUrl(env, photoKey),
+      version: 'v1',
+    });
+    return id;
+  } catch (e) {
+    throw createError(e, 'createCompanion');
+  }
+}
+
+export type AvatarBuildInput = {
+  userId: string;
+  /** The parent's full name (the companion's first name and the twin's last name come from it). */
+  userName: string;
+  body: AvatarCreateBody;
+  /** The failed avatar this build replaces (owner Retry). */
+  retryOf?: string;
+  /** Written in the same batch as the new row, given its id (the owner audit row). */
+  extra?: (avatarId: string) => D1PreparedStatement[];
+};
+
+/**
+ * Starts a Napster build (companion, or a digital twin) and inserts the `creating` avatar row. The caller owns the
+ * monthly creation limit (`reserveCreation` / `releaseCreation`): a parent's own build counts, an owner Retry does not.
+ */
+export async function startAvatarBuild(env: Env, napster: AvatarNapster, input: AvatarBuildInput): Promise<AvatarRow> {
+  const { userId, body: b } = input;
+  const id = newId();
+  const firstName = firstNameOf(input.userName);
+  let companionId: string;
+  let voiceId: string;
+  if (b.kind === 'photo_stock') {
+    companionId = await newCompanion(napster, env, b.photoKey, firstName, b.parentTitle);
+    voiceId = b.voiceId;
+  } else {
+    const twin = {
+      firstName,
+      lastName: lastNameOf(input.userName) || lastNameOf(b.consentName) || firstName,
+      description: companionDescription(firstName, b.parentTitle),
+      gender: b.gender,
+      ethnicity: b.ethnicity,
+      externalClientId: await twinClientId(id),
+      tags: { avatarId: id },
+    };
+    try {
+      ({ id: companionId } = await napster.createDigitalTwin(
+        b.kind === 'video'
+          ? { ...twin, version: 'v2', videoUrl: await twinSourceUrl(env, b.videoKey) }
+          : { ...twin, version: 'v1', pictureUrl: await twinSourceUrl(env, b.photoKey), voiceUrl: await twinSourceUrl(env, b.voiceKey) },
+      ));
+    } catch (e) {
+      throw createError(e, `createDigitalTwin (${b.kind})`);
+    }
+    // The twin speaks with its own cloned voice: the agent gets no stock voiceId (the `custom:` case).
+    voiceId = customVoice(companionId);
+  }
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB
+      .prepare(
+        `INSERT INTO avatar (id, user_id, napster_companion_id, voice_id, photo_key, status, consent_name, consent_at, parent_title, created_at,
+           kind, source_video_key, source_voice_key, gender, ethnicity, retry_of)
+         VALUES (?, ?, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        userId,
+        companionId,
+        voiceId,
+        b.photoKey ?? null,
+        b.consentName,
+        now,
+        b.parentTitle,
+        now,
+        b.kind,
+        b.kind === 'video' ? b.videoKey : null,
+        b.kind === 'photo_voice' ? b.voiceKey : null,
+        b.kind === 'photo_stock' ? null : b.gender,
+        b.kind === 'photo_stock' ? null : b.ethnicity,
+        input.retryOf ?? null,
+      ),
+    ...(input.extra?.(id) ?? []),
+  ]);
+  return (await loadAvatar(env, id))!;
+}
+
+// ---- owner: retry and retire (owner console) ------------------------------------------------------------------------
+
+export const RECORDINGS_GONE = 'The recordings are gone. The parent needs to make a new avatar.';
+
+/**
+ * The creation input a retry would send, rebuilt from what the failed avatar kept (its raw recordings and photo), or
+ * null when something it needs is gone (raw recordings are deleted after approval).
+ */
+export function retryBody(a: AvatarRow, userName: string): AvatarCreateBody | null {
+  const consent = { consentName: a.consent_name?.trim() || userName.trim() || 'Parent', consentAccepted: true as const, parentTitle: a.parent_title };
+  if (a.kind === 'photo_stock') {
+    return a.photo_key && a.voice_id && !isCustomVoice(a.voice_id)
+      ? { kind: 'photo_stock', photoKey: a.photo_key, voiceId: a.voice_id as Extract<AvatarCreateBody, { kind: 'photo_stock' }>['voiceId'], ...consent }
+      : null;
+  }
+  const looks = a.gender && a.ethnicity ? { gender: a.gender as Extract<AvatarCreateBody, { kind: 'video' }>['gender'], ethnicity: a.ethnicity } : null;
+  if (!looks) return null;
+  if (a.kind === 'video') {
+    return a.source_video_key ? { kind: 'video', videoKey: a.source_video_key, ...(a.photo_key ? { photoKey: a.photo_key } : {}), ...looks, ...consent } : null;
+  }
+  return a.photo_key && a.source_voice_key ? { kind: 'photo_voice', photoKey: a.photo_key, voiceKey: a.source_voice_key, ...looks, ...consent } : null;
+}
+
+/** Whether a retry can be started from this avatar's stored recordings and photo. */
+export const canRetryAvatar = (a: AvatarRow): boolean => a.status === 'failed' && retryBody(a, '') != null;
+
+/**
+ * Owner Retry: starts a fresh Napster build from the failed avatar's stored recordings or photo, as a new `creating`
+ * row linked by `retry_of`. The failed row stays for history. It does not touch the parent's monthly creation limit.
+ */
+export async function retryAvatar(env: Env, napster: AvatarNapster, failed: AvatarRow, _now: number, extra?: (avatarId: string) => D1PreparedStatement[]): Promise<AvatarRow> {
+  const owner = await env.DB.prepare('SELECT name FROM user WHERE id = ?').bind(failed.user_id).first<{ name: string }>();
+  const userName = owner?.name ?? '';
+  const body = retryBody(failed, userName);
+  if (!body) throw apiError('INVALID', RECORDINGS_GONE);
+  return startAvatarBuild(env, napster, { userId: failed.user_id, userName, body, retryOf: failed.id, extra });
+}
+
+/** Marks an avatar the owner retired: cron's replaced-avatar cleanup must never delete these rows (call history stays). */
+export const OWNER_RETIRED_REASON = 'retired by owner';
+
+/** An avatar from the demo library: a live demo_avatar row points at it (by avatar id or Napster agent). */
+export async function isLibraryAvatar(env: Pick<Env, 'DB'>, a: Pick<AvatarRow, 'id' | 'napster_agent_id'>): Promise<boolean> {
+  const r = await env.DB
+    .prepare(`SELECT 1 AS x FROM demo_avatar WHERE removed_at IS NULL AND (source_avatar_id = ?1 OR (?2 IS NOT NULL AND napster_agent_id = ?2)) LIMIT 1`)
+    .bind(a.id, a.napster_agent_id)
+    .first();
+  return r != null;
+}
+
+/**
+ * Owner Retire: deletes the Napster agent and companion (each failure is kept in ops, never thrown), then marks the
+ * row `retired` and disabled in one batch with `extra` (the owner audit row). Call history stays on the row. A demo
+ * library avatar is refused.
+ */
+export async function retireAvatarNow(env: Env, napster: AvatarNapster, avatar: AvatarRow, now: number, extra: D1PreparedStatement[] = []): Promise<void> {
+  if (await isLibraryAvatar(env, avatar)) throw apiError('INVALID', 'This avatar is part of the demo library. Remove it from the library first.');
+  if (avatar.napster_agent_id) {
+    await napster.deleteAgent(avatar.napster_agent_id).catch((e) => {
+      console.error('retire: deleteAgent failed', avatar.id, avatar.napster_agent_id, e);
+      return recordOps(env, { source: 'napster', kind: 'deleteAgent_failed', detail: `avatar ${avatar.id} agent ${avatar.napster_agent_id}` }, now);
+    });
+  }
+  if (avatar.napster_companion_id) {
+    await napster.deleteCompanion(avatar.napster_companion_id).catch((e) => {
+      console.error('retire: deleteCompanion failed', avatar.id, avatar.napster_companion_id, e);
+      return recordOps(env, { source: 'napster', kind: 'deleteCompanion_failed', detail: `avatar ${avatar.id} companion ${avatar.napster_companion_id}` }, now);
+    });
+  }
+  await env.DB.batch([
+    env.DB
+      .prepare(`UPDATE avatar SET status = 'retired', disabled_at = COALESCE(disabled_at, ?), disabled_reason = ? WHERE id = ?`)
+      .bind(now, OWNER_RETIRED_REASON, avatar.id),
+    ...extra,
+  ]);
 }

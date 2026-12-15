@@ -119,3 +119,71 @@ export type SafetyItem = {
   childFirstName: string | null;
 };
 export type SafetyItemView = SafetyItem & { context: { speaker: string; text: string }[] };
+
+// ---- billing, avatar queue and calls (owner console) ----------------------------------------------------------------
+
+/** Add this many minutes to a family (owner only). */
+export const GrantMinutesBody = z.object({ minutes: z.number().int().min(1).max(1000), reason: Reason });
+/**
+ * Comp a plan for N days. `confirm` is the days typed back; a typed "30" counts as 30 (the console sends what was typed).
+ */
+export const CompBody = z.object({
+  days: z.number().int().min(1).max(365),
+  reason: Reason,
+  confirm: z.union([z.number(), z.string().max(20)]).optional(),
+});
+
+export type BillingEventView = {
+  at: number;
+  /** Plain words, e.g. "Renewed" or "Refunded by Google". */
+  label: string;
+  priceUsd: number | null;
+  outcome: string | null;
+  storeOrderId?: string;
+};
+export type BillingGrantView = { id: string; startsAt: number; endsAt: number; reason: string; createdBy: string; createdAt: number; revokedAt: number | null; active: boolean };
+export type BillingPackView = { id: string; minutes: number; purchasedAt: number; source: 'bought' | 'grant' | 'goodwill'; storeOrderId?: string };
+export type FamilyBillingView = {
+  plan: { usage: UsageView; effectiveStatus: PlanStatus; productId: string | null; periodEnd: number | null; isTrial: boolean };
+  grants: BillingGrantView[];
+  packs: BillingPackView[];
+  events: BillingEventView[];
+};
+/** An ignored webhook event: a problem staff should see. */
+export type BillingErrorView = { at: number; eventId: string; familyId: string | null; label: string; reason: string };
+
+export type AvatarQueueItem = {
+  id: string;
+  familyId: string | null;
+  kind: string;
+  status: string;
+  ageMs: number;
+  napsterCompanionId: string | null;
+  napsterAgentId: string | null;
+  canRetry: boolean;
+};
+
+export type LiveCallView = {
+  id: string;
+  startedAt: number;
+  caregiverName: string;
+  childFirstName: string | null;
+  avatarId: string;
+  orgName: string | null;
+  capMs: number;
+};
+export type CallHistoryItem = {
+  id: string;
+  startedAt: number;
+  durationS: number | null;
+  costUsd: number | null;
+  /** child, test, or demo (a child of a daycare demo family). */
+  kind: 'child' | 'test' | 'demo';
+  endedReason: string | null;
+  hasSummary: boolean;
+  flagCount: number;
+  familyId: string | null;
+  orgId: string | null;
+  avatarId: string;
+};
+export type CallHistoryView = { items: CallHistoryItem[]; nextCursor: string | null; totals: { calls: number; minutes: number; costUsd: number } };
