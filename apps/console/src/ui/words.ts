@@ -73,6 +73,28 @@ const AUDIT: Record<string, string> = {
   'deletion_request.carry_out': 'Data deleted',
   'deletion_request.carry_out_started': 'Data deletion started',
   'deletion_request.refuse': 'Deletion request turned down',
+  'daycare.approve': 'Daycare approved',
+  'daycare.reject': 'Daycare turned down',
+  'daycare.suspend': 'Daycare paused',
+  'daycare.unsuspend': 'Daycare unpaused',
+  'daycare.create': 'Daycare added',
+  'daycare.terms': 'Daycare terms changed',
+  'daycare.demo_setup': 'Daycare demo set up',
+  'daycare.demo_topup': 'Daycare demo minutes added',
+  'daycare.director_invite': 'Director invited',
+  'demo_avatar.add': 'Demo avatar added',
+  'demo_avatar.remove': 'Demo avatar removed',
+  'statement.create': 'Statement created',
+  'statement.paid': 'Statement marked paid',
+  'switch.cap': 'Monthly spending cap changed',
+  'switch.calls_paused': 'Calls paused or resumed',
+  'switch.banner': 'Banner changed',
+  'switch.maintenance': 'Maintenance mode changed',
+  'settings.update': 'Program setting changed',
+  'staff.add': 'Staff member added',
+  'staff.role': 'Staff role changed',
+  'staff.remove': 'Staff member removed',
+  'cleanup.delete': 'Old recordings deleted',
 };
 const ALERT: Record<string, string> = {
   summary: 'Call summary sent to parents',
@@ -93,6 +115,21 @@ const BILLING: Record<string, string> = {
   SUBSCRIPTION_PAUSED: 'Plan paused',
   TRANSFER: 'Moved to another account',
 };
+
+/** An audit action in words. */
+export const auditAction = (code: string | null | undefined): string => (code ? (AUDIT[code] ?? humanize(code)) : '—');
+/** Every audit action we know, as [code, words], for a filter list. */
+export const AUDIT_ACTION_OPTIONS: [string, string][] = Object.entries(AUDIT).sort((a, b) => a[1].localeCompare(b[1]));
+/** What an audit row was about, in a word. */
+export const auditTarget = lookup({
+  platform: 'Platform', session: 'Call', statement: 'Statement', family: 'Family', flag: 'Report', deletion_request: 'Deletion request',
+  org: 'Daycare', grant: 'Free time', avatar: 'Avatar', user: 'Person', staff: 'Staff member', cleanup: 'Recording cleanup', demo_avatar: 'Demo avatar',
+});
+export const AUDIT_TARGET_OPTIONS: [string, string][] = ['family', 'user', 'org', 'avatar', 'session', 'flag', 'grant', 'statement', 'deletion_request', 'staff', 'platform', 'cleanup', 'demo_avatar'].map((t) => [t, auditTarget(t)]);
+export const deletionChannel = lookup({ in_app: 'In the app', email: 'By email', other: 'Another way' });
+export const deletionStatus = lookup({ open: 'Waiting', done: 'Done', refused: 'Turned down' });
+export const cleanupReason = lookup({ 'upload never used': 'Upload never used', 'avatar failed': 'Avatar failed', 'avatar never approved': 'Avatar never approved' });
+export const staffRole = lookup({ owner: 'Owner', support: 'Support' });
 
 /** One timeline line: what happened, in a sentence. */
 export function timelineLabel(source: 'alert' | 'billing' | 'audit', kind: string): string {

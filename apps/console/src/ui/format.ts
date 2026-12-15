@@ -32,3 +32,23 @@ export function relativeTime(ms: number, now: number = Date.now()): string {
   }
   return 'just now';
 }
+
+/**
+ * Dollars typed by a person ("15", "15.5", "17.505") to whole cents, rounding half up.
+ * Returns null for anything that isn't a plain non-negative number.
+ */
+export function dollarsToCents(text: string): number | null {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(text.trim());
+  if (!m) return null;
+  const frac = (m[2] ?? '').padEnd(3, '0');
+  const cents = Number(m[1]) * 100 + Number(frac.slice(0, 2)) + (Number(frac[2]) >= 5 ? 1 : 0);
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+/** A file size as "2 KB". */
+export function fileSize(bytes: number | null): string {
+  if (bytes === null) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

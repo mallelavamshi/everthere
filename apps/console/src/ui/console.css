@@ -72,3 +72,11 @@ mark { background: #fdf0d5; padding: 0 2px; }
 @media (max-width: 700px) { .drawer { width: 100vw; } }
 .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 2px 4px 2px 10px; }
 .chip button { border: none; background: none; padding: 0 6px; }
+.setting { margin-bottom: 16px; }
+.setting label, .filters label { display: block; font-weight: 600; margin-bottom: 4px; }
+.setting-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.setting-edit input, .setting-edit select, .filters input, .filters select, #banner-text, #banner-level, #banner-ends { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+#banner-text { width: 100%; max-width: 520px; display: block; }
+.section label[for^="banner"] { display: block; font-weight: 600; margin-top: 12px; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
+.banner-info { background: #e4eefb; border: 1px solid #b6cdee; border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
