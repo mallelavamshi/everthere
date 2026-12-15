@@ -111,7 +111,9 @@ describe('daycare side', () => {
     const other = await seedOrg('fi3b');
     const post = (user: string, body: unknown) => api('POST', `/api/orgs/${o.org}/family-invites`, user, body);
     expect(await code(await post(other.admin, { email: 'a@b.co', childName: 'Mia', classroomId: o.cl }))).toBe('FORBIDDEN');
-    expect(await code(await post(o.admin, { email: 'a@b.co', childName: 'Mia', classroomId: other.cl }))).toBe('INVALID');
+    const wrongRoom = await post(o.admin, { email: 'a@b.co', childName: 'Mia', classroomId: other.cl });
+    expect(await code(wrongRoom.clone())).toBe('INVALID');
+    expect((await json(wrongRoom)).error.message).toBe("That classroom isn't part of this daycare.");
     expect(await code(await post(o.admin, { email: 'nope', childName: 'Mia', classroomId: o.cl }))).toBe('INVALID');
     expect(await code(await api('GET', `/api/orgs/${o.org}/family-invites`, other.admin))).toBe('FORBIDDEN');
   });
@@ -258,6 +260,28 @@ describe('parent accepts', () => {
     // A paid plan is.
     await env.DB.prepare('UPDATE family_subscription SET is_trial = 0 WHERE family_id = ?').bind(out.familyId).run();
     expect((await joined()).paying).toBe(true);
+  });
+
+  it('paying is true for a current comp, false for an ended plan, and other daycares are not listed', async () => {
+    const o = await seedOrg('fa1c');
+    const other = await seedOrg('fa1d');
+    const join = async (key: string, mail: string) => {
+      const { token } = await invite(o, mail, key);
+      await users(`fa1c${key}`);
+      verified[`fa1c${key}`] = mail;
+      return (await json(await accept(`fa1c${key}`, { token }))).familyId as string;
+    };
+    const comp = await join('Comp', 'comp@x.co');
+    const ended = await join('Ended', 'ended@x.co');
+    await invite(other, 'else@x.co', 'Elsewhere');
+    await seedRows(env, {
+      plan_grant: [{ id: 'fa1cg', family_id: comp, starts_at: NOW - 1000, ends_at: NOW + 86_400_000, reason: 'test comp', created_by: 'owner', created_at: NOW }],
+      family_subscription: [{ family_id: ended, status: 'expired', is_trial: 0, updated_at: NOW }],
+    });
+    const list = (await json(await api('GET', `/api/orgs/${o.org}/family-invites`, o.admin))) as unknown as Json[];
+    expect(list.find((i) => i.childName === 'Comp')!.paying).toBe(true);
+    expect(list.find((i) => i.childName === 'Ended')!.paying).toBe(false);
+    expect(list.map((i) => i.childName).sort()).toEqual(['Comp', 'Ended']);
   });
 
   it('unverified matching email is refused', async () => {

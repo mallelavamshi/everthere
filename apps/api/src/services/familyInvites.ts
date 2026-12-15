@@ -155,7 +155,7 @@ async function createAndSend(
 
 async function assertClassroomOf(env: E, orgId: string, classroomId: string): Promise<void> {
   const cl = await env.DB.prepare('SELECT org_id FROM classroom WHERE id = ?').bind(classroomId).first<{ org_id: string }>();
-  if (!cl || cl.org_id !== orgId) throw apiError('INVALID', 'classroomId is not a classroom of this organization');
+  if (!cl || cl.org_id !== orgId) throw apiError('INVALID', "That classroom isn't part of this daycare.");
 }
 
 export async function createFamilyInvite(
@@ -180,14 +180,17 @@ export async function listFamilyInvites(env: Env, userId: string, orgId: string,
     .bind(orgId)
     .all<InviteRow>();
   // A joined family is "paying" on a paid plan that isn't a trial (or a current comp): the same rule as the roster.
-  const { results: payingRows } = await env.DB
-    .prepare(
-      `SELECT gc.fid AS fid FROM ${familyClassSql('?1', '?2')} gc
-       WHERE gc.cls = 'paying' AND gc.fid IN (SELECT family_id FROM family_invite WHERE org_id = ?2 AND status = 'joined' AND family_id IS NOT NULL)`,
-    )
-    .bind(now, orgId)
-    .all<{ fid: string }>();
-  const paying = new Set(payingRows.map((p) => p.fid));
+  const paying = new Set<string>();
+  if (results.some((r) => r.status === 'joined' && r.family_id != null)) {
+    const { results: payingRows } = await env.DB
+      .prepare(
+        `SELECT gc.fid AS fid FROM ${familyClassSql('?1', '?2')} gc
+         WHERE gc.cls = 'paying' AND gc.fid IN (SELECT family_id FROM family_invite WHERE org_id = ?2 AND status = 'joined' AND family_id IS NOT NULL)`,
+      )
+      .bind(now, orgId)
+      .all<{ fid: string }>();
+    for (const p of payingRows) paying.add(p.fid);
+  }
   return results.map((r) => ({ ...view(r, now), ...(r.status === 'joined' ? { paying: r.family_id != null && paying.has(r.family_id) } : {}) }));
 }
 

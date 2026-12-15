@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { FamilyInviteView, MeResponse } from '@everthere/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminRoutes } from '../src/features/admin/AdminRoutes';
-import { FamilyInvites } from '../src/features/admin/FamilyInvites';
+import { FamilyInvites, statusChip } from '../src/features/admin/FamilyInvites';
 import { InviteFamilySheet } from '../src/features/admin/InviteFamilySheet';
 import { SessionProvider } from '../src/shell/SessionContext';
 import { Toaster } from '../src/ui';
@@ -26,12 +26,14 @@ type Call = { method: string; path: string; body?: any };
 let calls: Call[] = [];
 let invites: FamilyInviteView[] = [];
 let inviteMode: 'email' | 'code' | undefined;
+let orgStatus = 'approved';
 let failWith: { code: string; message: string; status: number } | null = null;
 
 beforeEach(() => {
   calls = [];
   invites = [];
   inviteMode = undefined;
+  orgStatus = 'approved';
   failWith = null;
   vi.stubGlobal(
     'fetch',
@@ -48,7 +50,7 @@ beforeEach(() => {
       if (path === '/orgs/o1/classrooms') return json({ classrooms: ROOMS });
       if (path === '/orgs/o1/enrollments') return json({ enrollments: [] });
       if (path === '/orgs/o1/roster') return json({ tiles: [] });
-      if (path === '/orgs/o1') return json({ id: 'o1', name: 'Little Acorns', address: null, timezone: 'America/New_York', logoKey: null, logoUrl: null, status: 'approved', rejectedReason: null, role: 'admin', ...(inviteMode ? { inviteMode } : {}) });
+      if (path === '/orgs/o1') return json({ id: 'o1', name: 'Little Acorns', address: null, timezone: 'America/New_York', logoKey: null, logoUrl: null, status: orgStatus, rejectedReason: null, role: 'admin', ...(inviteMode ? { inviteMode } : {}) });
       return json({});
     }),
   );
@@ -109,6 +111,25 @@ describe('InviteFamilySheet', () => {
     expect(screen.queryByLabelText('Parent’s email')).toBeNull();
   });
 
+  it.each([
+    ['email: Invalid email', 'INVALID', 'Check the email address and try again.'],
+    ['classroomId: Required', 'INVALID', "That classroom isn't available any more. Pick another one."],
+    ['Invalid JSON body', 'INVALID', 'Something went wrong. Please try again.'],
+    ['childName: String must contain at least 1 character(s)', 'INVALID', 'Something went wrong. Please try again.'],
+  ])('never shows technical text: "%s"', async (message, code, shown) => {
+    failWith = { code, message, status: 400 };
+    const user = userEvent.setup();
+    wrap(<InviteFamilySheet open onClose={() => {}} orgId="o1" classrooms={ROOMS} />);
+    await user.type(screen.getByLabelText('Parent’s email'), 'p@x.co');
+    await user.type(screen.getByLabelText('Child’s name'), 'Mia');
+    await user.click(screen.getByRole('radio', { name: 'Owls' }));
+    await user.click(screen.getByRole('button', { name: 'Send invite' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(new RegExp(`^${shown.replace(/[.?]/g, '\\$&')}$`));
+    // Editing a field clears the message.
+    await user.type(screen.getByLabelText('Child’s name'), 'x');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('shows the server message when the daily limit is reached', async () => {
     failWith = { code: 'RATE_LIMITED', message: "You've sent a lot of invites today. Please try again tomorrow.", status: 429 };
     const user = userEvent.setup();
@@ -139,6 +160,7 @@ describe('FamilyInvites', () => {
     expect(within(await row('d')).getByText('Paying')).toBeInTheDocument();
     expect(within(await row('e')).getByText('Expired')).toBeInTheDocument();
     expect(within(await row('f')).getByText("They said it wasn't for them")).toBeInTheDocument();
+    expect(statusChip({ status: 'cancelled' }).text).not.toBe('Expired');
     // Joined and declined invites have no actions; open and expired ones do.
     expect(within(await row('c')).queryByRole('button')).toBeNull();
     expect(within(await row('f')).queryByRole('button')).toBeNull();
@@ -205,6 +227,22 @@ describe('Enrollments sheet choice', () => {
     await user.click(await screen.findByRole('button', { name: 'Enroll a child' }));
     expect(await screen.findByRole('button', { name: 'Create invite' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Parent’s email')).toBeNull();
+  });
+
+  it('hides "Invite a family" until the daycare is approved', async () => {
+    inviteMode = 'email';
+    orgStatus = 'pending';
+    mountAdmin();
+    await screen.findByText(/Waiting for approval/);
+    expect(screen.queryByRole('button', { name: 'Invite a family' })).toBeNull();
+  });
+
+  it('the daycare\'s own inviteMode "code" beats a production build', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    inviteMode = 'code';
+    mountAdmin();
+    expect((await screen.findAllByRole('button', { name: 'Enroll a child' })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Invite a family' })).toBeNull();
   });
 
   it('a daycare that invites by email gets the email form and the invites list', async () => {

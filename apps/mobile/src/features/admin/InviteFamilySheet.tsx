@@ -12,10 +12,25 @@ import { Emblem } from './Emblem';
 export const cleanEmail = (s: string) => s.trim().toLowerCase();
 export const looksLikeEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail(s)) && cleanEmail(s).length <= 254;
 
-/** The server's own words for limits and refusals (they are plain English); our wording for everything else. */
-const SERVER_WORDS: ReadonlySet<string> = new Set(['RATE_LIMITED', 'INVALID', 'INTERNAL']);
-export const inviteError = (e: unknown): string =>
-  e instanceof ApiError ? (SERVER_WORDS.has(e.code) && e.message ? e.message : friendlyMessage(e.code)) : friendlyMessage('INTERNAL');
+/** Server text that is for developers: a `field:` prefix, a camelCase name, or a body-parsing complaint. */
+const technical = (m: string) => /^\s*[\w.]+\s*:/.test(m) || /[a-z][A-Z]/.test(m) || /json|zod|undefined|null|\{|\}/i.test(m);
+
+/**
+ * What the daycare reads when something goes wrong. The server's own wording (daily cap, resend limit, "can't be sent
+ * again") is plain English and shown as-is; anything technical becomes a plain sentence about email or the classroom.
+ */
+export const inviteError = (e: unknown): string => {
+  if (!(e instanceof ApiError)) return friendlyMessage('INTERNAL');
+  const m = (e.message ?? '').trim();
+  const server = new Set(['RATE_LIMITED', 'INVALID', 'INTERNAL']).has(e.code);
+  if (server && m && !technical(m)) return m;
+  if (e.code === 'INVALID') {
+    if (/email/i.test(m)) return 'Check the email address and try again.';
+    if (/classroom/i.test(m)) return "That classroom isn't available any more. Pick another one.";
+  }
+  if (e.code === 'RATE_LIMITED' || e.code === 'INVALID' || e.code === 'INTERNAL') return 'Something went wrong. Please try again.';
+  return friendlyMessage(e.code);
+};
 
 export interface InviteFamilySheetProps {
   open: boolean;
@@ -95,8 +110,14 @@ export function InviteFamilySheet({ open, onClose, orgId, classrooms }: InviteFa
             void send();
           }}
         >
-          <Field label="Parent’s email" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
-          <Field label="Child’s name" value={childName} maxLength={60} autoCapitalize="words" enterKeyHint="done" onChange={(e) => setChildName(e.target.value)} />
+          <Field label="Parent’s email" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" value={email} maxLength={254} onChange={(e) => {
+              setEmail(e.target.value);
+              setError(null);
+            }} />
+          <Field label="Child’s name" value={childName} maxLength={60} autoCapitalize="words" enterKeyHint="done" onChange={(e) => {
+              setChildName(e.target.value);
+              setError(null);
+            }} />
           <div className="flex flex-col gap-2">
             <p className="text-[14px] font-semibold">Classroom</p>
             <div role="radiogroup" aria-label="Classroom" className="grid grid-cols-2 gap-2">
@@ -111,6 +132,7 @@ export function InviteFamilySheet({ open, onClose, orgId, classrooms }: InviteFa
                     aria-label={c.name}
                     onClick={() => {
                       setClassroomId(c.id);
+                      setError(null);
                       haptics.light();
                     }}
                     className={clsx('flex min-h-[56px] items-center gap-2 rounded-seg border-2 px-3 text-left', on ? 'border-ink bg-sun shadow-chunky' : 'border-line bg-white')}

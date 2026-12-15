@@ -7,6 +7,7 @@ import { canInviteFamilies, DaycareStatusCard } from './DaycareStatus';
 import { EnrollSheet, type EnrollSheetProps } from './EnrollSheet';
 import { FamilyInvites } from './FamilyInvites';
 import { InviteFamilySheet } from './InviteFamilySheet';
+import { registrationRequired } from '../onboarding/registration';
 import { useAdminOrg } from './useAdminOrg';
 
 type Stage = RosterTile['status'];
@@ -25,7 +26,7 @@ export const stageOf = (e: EnrollmentView, tiles: Map<string, RosterTile>): Stag
 export const inviteLive = (e: EnrollmentView, now = Date.now()) => e.status === 'invited' && e.createdAt + LIMITS.inviteTtlMs > now;
 
 /** The daycare says how it invites ('email' on production, 'code' on the hackathon build); the build flag is the fallback. */
-export const invitesByEmail = (mode: 'email' | 'code' | undefined) => (mode ? mode === 'email' : import.meta.env.VITE_DEMO_ENABLED === '0');
+export const invitesByEmail = (mode: 'email' | 'code' | undefined) => (mode ? mode === 'email' : registrationRequired());
 
 type Opening = { key: number } & Pick<EnrollSheetProps, 'prefill' | 'existing'>;
 
@@ -75,6 +76,8 @@ export function Enrollments() {
           action={canInvite ? { label: 'Enroll a child', onClick: () => show() } : undefined}
         />
       ) : (
+        <>
+        {byEmail ? <h2 className="mb-2 text-[17px] font-semibold">Children with you</h2> : null}
         <ul className="grid grid-cols-1 gap-2 min-[900px]:grid-cols-2">
           {list.map((e) => {
             const stage = stageOf(e, tiles);
@@ -117,10 +120,12 @@ export function Enrollments() {
             );
           })}
         </ul>
+        </>
       )}
 
       {orgId && byEmail ? (
         <>
+          <h2 className="mb-2 mt-5 text-[17px] font-semibold">Invites</h2>
           <FamilyInvites orgId={orgId} classrooms={rooms.data ?? []} canManage={canInvite} />
           {sheet ? <InviteFamilySheet key={sheet.key} open={open} onClose={() => setOpen(false)} orgId={orgId} classrooms={rooms.data ?? []} /> : null}
         </>

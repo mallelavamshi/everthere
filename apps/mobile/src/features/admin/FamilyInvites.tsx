@@ -17,8 +17,10 @@ export const statusChip = (i: Pick<FamilyInviteView, 'status' | 'paying'>): { te
       return i.paying ? { text: 'Paying', tone: 'mint' } : { text: 'Joined, plan not started', tone: 'sun' };
     case 'declined':
       return { text: "They said it wasn't for them", tone: 'neutral' };
-    default:
+    case 'expired':
       return { text: 'Expired', tone: 'flag' };
+    default:
+      return { text: 'Closed', tone: 'neutral' };
   }
 };
 
@@ -156,7 +158,10 @@ export function FamilyInvites({ orgId, classrooms, canManage = true }: { orgId: 
           <p className="text-[15px]">
             {shown ? `We'll stop the old invite for ${shown.invite.childName} and send a new one.` : ''}
           </p>
-          <Field label="Correct email" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
+          <Field label="Correct email" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" value={email} maxLength={254} onChange={(e) => {
+              setEmail(e.target.value);
+              setError(null);
+            }} />
           {error ? (
             <p role="alert" className="rounded-card bg-flag p-3 text-[14px]">
               {error}
