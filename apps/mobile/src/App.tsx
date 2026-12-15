@@ -9,6 +9,7 @@ import { ClerkAuthOpsProvider } from './features/onboarding/clerkOps';
 import { AppRoutes } from './router';
 import { ErrorBoundary } from './shell/ErrorBoundary';
 import { OfflineBanner } from './shell/OfflineBanner';
+import { PlatformShell } from './features/platform/Banner';
 
 /** Native wiring that needs the router: hardware back, keyboard, app resume -> query focus. */
 function NativeBridge() {
@@ -33,7 +34,9 @@ export function App() {
             <BrowserRouter>
               <NativeBridge />
               <ClerkAuthOpsProvider>
-                <AppRoutes />
+                <PlatformShell>
+                  <AppRoutes />
+                </PlatformShell>
               </ClerkAuthOpsProvider>
             </BrowserRouter>
             <OfflineBanner />

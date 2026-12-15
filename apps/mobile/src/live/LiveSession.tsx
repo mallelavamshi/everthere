@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion as fm } from 'framer-motion';
 import clsx from 'clsx';
 import type { Reason } from '@everthere/shared';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import { markAvatarUnavailable } from '../lib/platformState';
 import { haptics, useStatusBar } from '../lib/native';
 import { gradients } from '../theme/tokens';
 import { Button, Spinner, toast } from '../ui';
@@ -83,12 +84,18 @@ export function LiveSession(props: LiveSessionProps) {
   useStatusBar('sunset');
 
   const startRef = useRef<() => Promise<StartResult>>(() => Promise.reject(new Error('unset')));
-  startRef.current =
+  const begin =
     props.start ??
     (() =>
       mode === 'child'
         ? (api('/sessions', { method: 'POST', json: { childId, avatarId, reason } }) as Promise<StartResult>)
         : (api(`/avatars/${encodeURIComponent(avatarId)}/test-session`, { method: 'POST' }) as Promise<StartResult>));
+  startRef.current = () =>
+    begin().catch((e: unknown) => {
+      // The avatar was switched off: the roster shows it as "Not available right now" until it next refreshes.
+      if (e instanceof ApiError && e.code === 'AVATAR_DISABLED') markAvatarUnavailable(avatarId);
+      throw e;
+    });
 
   const s = useNapsterSession({ start: () => startRef.current(), sdk: props.sdk, request: props.request, limits: props.limits, micCheck: props.micCheck, childName });
   const { state, ctx } = s;

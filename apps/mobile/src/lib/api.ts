@@ -1,5 +1,6 @@
 import type { ApiErrorBody, ApiErrorCode } from '@everthere/shared';
 import { networkStatus } from './native';
+import { markSuspended } from './platformState';
 import { getActingToken } from './storage';
 
 export const API_TIMEOUT_MS = 15_000;
@@ -134,7 +135,12 @@ export async function api<T = unknown>(path: string, init: ApiInit = {}): Promis
     res = await once(path, init, await fetchToken({ skipCache: true }));
   }
   networkStatus.reportSuccess();
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) {
+    const err = await toError(res);
+    // A paused account: the whole app gives way to the paused screen.
+    if (err.code === 'ACCOUNT_SUSPENDED') markSuspended();
+    throw err;
+  }
   if (res.status === 204) return undefined as T;
   try {
     return (await res.json()) as T;

@@ -10,6 +10,8 @@ interface ImportMetaEnv {
   readonly VITE_BILLING_ENABLED?: string;
   /** The store SDK's public Android key. Never committed. */
   readonly VITE_REVENUECAT_ANDROID_KEY?: string;
+  /** Where a paused account is told to write. Optional: unset, the paused screen just says "contact support". */
+  readonly VITE_SUPPORT_EMAIL?: string;
   /** '1' registers for push (needs android/app/google-services.json in the build). Unset: no push, no Firebase calls. */
   readonly VITE_PUSH_ENABLED?: string;
 }

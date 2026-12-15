@@ -1,4 +1,5 @@
 import type { AssetKey } from '../assets/manifest';
+import { friendlyMessage } from '../lib/api';
 import type { AppPlatform } from '../lib/platform';
 
 export interface ErrorViewInput {
@@ -69,6 +70,21 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
         body: who.message?.trim() || `${child === 'This little one' ? 'Your little one' : child} has had all the calls set for today.`,
         retry: false,
       };
+    // The owner's switches (calls paused, family or avatar off, daily cap, daycare not approved, demo minutes).
+    case 'CALLS_PAUSED':
+      return { asset: 'empty.resting', title: 'Calls are resting for now', body: friendlyMessage(code), retry: true };
+    case 'FAMILY_CALLS_PAUSED':
+      return { asset: 'empty.resting', title: 'Calls are paused', body: friendlyMessage(code), retry: false };
+    case 'AVATAR_DISABLED':
+      return { asset: 'empty.resting', title: 'This avatar is resting', body: friendlyMessage(code), retry: false };
+    case 'FAMILY_DAILY_CAP':
+      return { asset: 'empty.resting', title: "That's all the call time for today", body: friendlyMessage(code), retry: false };
+    case 'DAYCARE_NOT_APPROVED':
+      return { asset: 'empty.resting', title: "Calls can't start yet", body: friendlyMessage(code), retry: false };
+    case 'DEMO_MINUTES_USED':
+      return { asset: 'empty.resting', title: 'Demo minutes are used up', body: who.message?.trim() || friendlyMessage(code), retry: false };
+    case 'ACCOUNT_SUSPENDED':
+      return { asset: 'empty.resting', title: 'This account is paused', body: friendlyMessage(code), retry: false };
     case 'NETWORK':
       return {
         asset: 'empty.offline',

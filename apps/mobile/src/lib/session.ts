@@ -2,12 +2,14 @@ import type { QueryClient } from '@tanstack/react-query';
 import { clearCall } from '../features/caregiver/pendingCall';
 import { setTokenGetter } from './api';
 import { clearStashedCode } from './pendingCode';
+import { clearSuspended } from './platformState';
 import { unregisterPush } from './push';
 import { clearSessionStorage } from './storage';
 
 /** Drop everything tied to the previous person: acting token, role preference, token getter and query cache. */
 export async function clearLocalSession(qc: QueryClient): Promise<void> {
   setTokenGetter(null);
+  clearSuspended();
   await clearSessionStorage();
   qc.clear();
 }

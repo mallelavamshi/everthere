@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -13,7 +13,8 @@ import { Avatar, EmptyState, ErrorState, Illustration, Screen, Skeleton, toast }
 import { useProfileTrigger } from '../../ui/profileContext';
 import { usePullToRefresh } from '../sessions/usePullToRefresh';
 import { AvatarPicker } from './AvatarPicker';
-import { ChildTile, whyNot, type TileModel } from './ChildTile';
+import { ChildTile, isAvatarOff, whyNot, type TileModel } from './ChildTile';
+import { clearUnavailableAvatars, useUnavailableAvatars } from '../../lib/platformState';
 import { rememberCall } from './pendingCall';
 import { ReasonSheet } from './ReasonSheet';
 import { SwitchTeacher } from './SwitchTeacher';
@@ -125,6 +126,16 @@ export function Roster() {
   };
   const pull = usePullToRefresh(refresh);
 
+  // An avatar a call start refused stays marked "Not available right now" until the roster next refreshes.
+  const refused = useUnavailableAvatars();
+  const seenUpdate = useRef(active.dataUpdatedAt);
+  useEffect(() => {
+    if (active.dataUpdatedAt !== seenUpdate.current) {
+      seenUpdate.current = active.dataUpdatedAt;
+      clearUnavailableAvatars();
+    }
+  }, [active.dataUpdatedAt]);
+
   const afterSwitch = async () => {
     setSwitchOpen(false);
     setChosenRoom(undefined);
@@ -144,6 +155,10 @@ export function Roster() {
   const onTap = (t: TileModel) => {
     if (t.status !== 'ready' || !t.childId || !t.readyAvatars.length) {
       toast.info(whyNot(t));
+      return;
+    }
+    if (t.readyAvatars.every((a) => isAvatarOff(a, refused))) {
+      toast.info("This avatar isn't available right now.");
       return;
     }
     // One avatar goes straight to the reasons; two ask which parent first.
