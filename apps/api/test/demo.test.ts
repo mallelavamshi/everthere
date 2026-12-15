@@ -210,7 +210,7 @@ describe('credit guard admin', () => {
     expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 12.5 });
     const put = await s.request('/api/admin/credit-guard', admin('PUT', { capUsd: 90 }));
     expect(put.status).toBe(200);
-    expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 12.5 });
+    expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 12.5, period: 'lifetime' });
     expect((await one<{ cap_usd: number }>('SELECT cap_usd FROM credit_guard WHERE id = 1'))!.cap_usd).toBe(90);
     for (const capUsd of [0, 150]) expect((await s.request('/api/admin/credit-guard', admin('PUT', { capUsd }))).status).toBe(200);
   });

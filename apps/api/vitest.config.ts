@@ -18,6 +18,7 @@ const HERMETIC_TEST_VARS = {
   OWNER_DEV_EMAIL: '',
   ACCESS_TEAM_DOMAIN: '',
   ACCESS_AUD: '',
+  CREDIT_GUARD_PERIOD: '',
 };
 
 export default defineConfig(async () => {

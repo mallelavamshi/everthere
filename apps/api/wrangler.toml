@@ -74,6 +74,8 @@ DEMO_ENABLED = "0"
 BILLING_ENABLED = "1"
 # The first child needs the parent's consent. Never at the top level: the published hackathon app never asks.
 REQUIRE_PARENT_CONSENT = "1"
+# The spending cap resets on the 1st (UTC) and past months are kept. Never at the top level: the hackathon cap is lifetime.
+CREDIT_GUARD_PERIOD = "monthly"
 # Production Napster resources are created later; empty means "not attached".
 NAPSTER_FAQ_COLLECTION_ID = ""
 NAPSTER_KNOWLEDGE_BASE_ID = ""

@@ -1,9 +1,10 @@
 import { Hono, type MiddlewareHandler } from 'hono';
-import { CreditGuardBody, DemoFixture, LIMITS } from '@everthere/shared';
+import { CreditGuardBody, DemoFixture } from '@everthere/shared';
 import type { AppEnv } from '../env';
 import { apiError, readJson } from '../http';
 import { timingSafeEqualHex } from '../lib/crypto';
 import { seedDemoWorld } from '../services/demo';
+import { guardPeriod, readGuard } from '../services/creditGuard';
 
 /**
  * Admin routes authenticate with the X-Admin-Token header ONLY (Clerk is skipped for /api/admin/, see
@@ -18,8 +19,8 @@ export const requireAdminToken: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 async function guardView(env: AppEnv['Bindings']) {
-  const row = await env.DB.prepare('SELECT cap_usd, spent_usd FROM credit_guard WHERE id = 1').first<{ cap_usd: number; spent_usd: number }>();
-  return { capUsd: row?.cap_usd ?? LIMITS.creditCapUsd, spentUsd: row?.spent_usd ?? 0 };
+  const { capUsd, spentUsd } = await readGuard(env);
+  return { capUsd, spentUsd, period: guardPeriod(env) };
 }
 
 export const adminRoutes = new Hono<AppEnv>();

@@ -120,6 +120,7 @@ export async function finalizeSession(env: Env, sessionId: string, deps: Finaliz
       )
       .bind(cost, JSON.stringify(normalizeTranscript(ns.items)), Math.max(0, Math.round(((s.ended_at ?? now) - s.started_at) / 1000)), ns.status, s.id),
   ];
+  await creditGuard.rollMonthIfNeeded(env, now);
   const record = creditGuard.recordIfChangedStmt(env, cost);
   if (record) stmts.push(record);
   await env.DB.batch(stmts);

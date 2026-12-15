@@ -27,6 +27,8 @@ export interface Env {
   /** Cloudflare Access team domain and application audience for the owner console; empty: every owner request is refused. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  /** 'monthly': the spending cap resets on the 1st (UTC) and past months are kept; anything else: lifetime (hackathon). */
+  CREDIT_GUARD_PERIOD?: string;
   /** Comma-separated staff emails that are always owners. */
   OWNER_EMAILS?: string;
   /** Local dev only: signs requests without an Access token in as this owner. Never set in production. */
