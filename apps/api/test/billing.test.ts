@@ -82,23 +82,23 @@ describe('windowStart', () => {
 });
 
 describe('allowance and assertCanCall', () => {
-  it('150 min per window on a yearly plan resets each month', async () => {
+  it('200 min per window on a yearly plan resets each month', async () => {
     const f = await family('by1');
     const a = utc(2026, 1, 10, 8);
     await sub(f, { sub_started_at: a, period_end: utc(2027, 1, 10, 8), product_id: 'everthere_family:yearly' });
     await usage(f, PLAN_SECONDS, utc(2026, 2, 10, 8)); // February's window is full
     const now = utc(2026, 3, 20);
     expect(await allowance(env, f, now)).toEqual({
-      status: 'active', includedSeconds: 9000, packSeconds: 0, usedSeconds: 0,
+      status: 'active', includedSeconds: 12000, packSeconds: 0, usedSeconds: 0,
       windowStart: utc(2026, 3, 10, 8), windowEnd: utc(2026, 4, 10, 8),
     });
     expect(await codeOf(assertCanCall(ON, f, now))).toBeNull();
-    await usage(f, 8999, utc(2026, 3, 10, 8));
+    await usage(f, 11999, utc(2026, 3, 10, 8));
     expect(await codeOf(assertCanCall(ON, f, now))).toBeNull();
     await usage(f, 1, utc(2026, 3, 10, 8));
-    expect((await allowance(env, f, now)).usedSeconds).toBe(9000);
+    expect((await allowance(env, f, now)).usedSeconds).toBe(12000);
     expect(await codeOf(assertCanCall(ON, f, now))).toBe('OUT_OF_MINUTES');
-    // April: fresh 150.
+    // April: fresh 200.
     expect(await codeOf(assertCanCall(ON, f, utc(2026, 4, 10, 8)))).toBeNull();
   });
 
@@ -129,7 +129,7 @@ describe('allowance and assertCanCall', () => {
     const cancelled = await family('by3c');
     await sub(cancelled, { status: 'cancelled', sub_started_at: now - 20 * DAY, period_end: now + 10 * DAY });
     const ca = await allowance(env, cancelled, now);
-    expect(ca).toMatchObject({ status: 'cancelled', includedSeconds: 9000 });
+    expect(ca).toMatchObject({ status: 'cancelled', includedSeconds: 12000 });
     expect(await codeOf(assertCanCall(ON, cancelled, now))).toBeNull();
     expect(await hasActivePlan(env, cancelled, now)).toBe(true);
     expect((await allowance(env, cancelled, now + 10 * DAY)).status).toBe('expired');
@@ -150,7 +150,7 @@ describe('allowance and assertCanCall', () => {
 
     const grace = await family('by3f');
     await sub(grace, { status: 'grace', sub_started_at: now - 20 * DAY, period_end: now + 3 * DAY });
-    expect(await allowance(env, grace, now)).toMatchObject({ status: 'grace', includedSeconds: 9000 });
+    expect(await allowance(env, grace, now)).toMatchObject({ status: 'grace', includedSeconds: 12000 });
   });
 
   it('OUT_OF_MINUTES when used >= included; a pack adds 3600 seconds used only after included', async () => {
@@ -161,9 +161,9 @@ describe('allowance and assertCanCall', () => {
     await usage(f, 5000, a);
     await pack(f, 'by4-t1', a + DAY);
     // Included minutes are used first: the pack is untouched.
-    expect(await allowance(env, f, now)).toMatchObject({ usedSeconds: 5000, includedSeconds: 9000, packSeconds: PACK_SECONDS });
-    await usage(f, 4000, a);
-    expect(await codeOf(assertCanCall(ON, f, now))).toBeNull(); // 9000 used, the pack still has 3600
+    expect(await allowance(env, f, now)).toMatchObject({ usedSeconds: 5000, includedSeconds: 12000, packSeconds: PACK_SECONDS });
+    await usage(f, 7000, a);
+    expect(await codeOf(assertCanCall(ON, f, now))).toBeNull(); // 12000 used, the pack still has 3600
     await usage(f, 3599, a);
     expect((await allowance(env, f, now)).packSeconds).toBe(1);
     expect(await codeOf(assertCanCall(ON, f, now))).toBeNull();
@@ -177,8 +177,8 @@ describe('allowance and assertCanCall', () => {
     const a = utc(2026, 1, 5);
     await sub(f, { sub_started_at: a, period_end: utc(2027, 1, 5) });
     await pack(f, 'by5-t1', a);
-    await usage(f, 9000, utc(2026, 2, 5));
-    await usage(f, 600, utc(2026, 2, 5)); // 10 minutes past the 150 in February
+    await usage(f, 12000, utc(2026, 2, 5));
+    await usage(f, 600, utc(2026, 2, 5)); // 10 minutes past the 200 in February
     await usage(f, 20_000, utc(2025, 12, 1), 0); // before the plan: no allowance, no packs used
     const now = utc(2026, 3, 6);
     expect(await allowance(env, f, now)).toMatchObject({ usedSeconds: 0, packSeconds: 3000 });
@@ -236,7 +236,7 @@ describe('allowance and assertCanCall', () => {
     await usage(f, 1200, t0, TRIAL_SECONDS); // 20 minutes of the pack during the trial
     const now = t1 + DAY;
     expect(await allowance(env, f, now)).toMatchObject({
-      status: 'active', includedSeconds: 9000, usedSeconds: 0, packSeconds: 2400, windowStart: t1,
+      status: 'active', includedSeconds: 12000, usedSeconds: 0, packSeconds: 2400, windowStart: t1,
     });
   });
 
@@ -254,7 +254,7 @@ describe('usage ledger from finalize', () => {
   const deps = () => ({ napster: fakeNapster(), meta: fakeMeta() });
   const entries = (familyId: string) => all('SELECT * FROM usage_entry WHERE family_id = ?', familyId);
 
-  it('usage_entry is written once per finalized family call and not for daycare calls', async () => {
+  it('usage_entry is written once per finalized call, daycare teacher calls included', async () => {
     const home = await world('ub1', { s: { org_id: null, caregiver_user_id: 'ub1P2', ended_at: NOW - MIN } });
     await finalizeSession(env as Env, home.id('s'), deps());
     await finalizeSession(env as Env, home.id('s'), deps());
@@ -263,9 +263,10 @@ describe('usage ledger from finalize', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ session_id: home.id('s'), seconds: 240 });
 
-    const daycare = await world('ub2', { s: { ended_at: NOW - MIN } }); // a teacher's call (org_id set)
+    // A teacher's call (org_id set) uses the family's minutes too: a daycare has no minutes of its own.
+    const daycare = await world('ub2', { s: { ended_at: NOW - MIN } });
     await finalizeSession(env as Env, daycare.id('s'), deps());
-    expect(await entries(daycare.id('F'))).toHaveLength(0);
+    expect(await entries(daycare.id('F'))).toHaveLength(1);
   });
 
   it('a parent of the child calling through a daycare path is still a family call: counted (final review I8)', async () => {
@@ -288,18 +289,18 @@ describe('usage ledger from finalize', () => {
     const f = w.id('F');
     const a = NOW - 10 * DAY;
     await sub(f, { sub_started_at: a, period_end: NOW + 20 * DAY });
-    await usage(f, 7000, a);
+    await usage(f, 9400, a);
     await seedRows(env, {
       comfort_session: [{
         id: w.id('s2'), napster_session_id: w.id('conn2'), child_id: w.id('C'), avatar_id: w.id('av'), caregiver_user_id: w.id('P'),
         org_id: null, reason: 'missing_parent', started_at: NOW - 4 * MIN, ended_at: NOW - 2 * MIN, status: 'closed', kind: 'child',
       }],
     });
-    await finalizeSession(env as Env, w.id('s'), deps()); // 7000 + 240 = 7240 >= 7200
+    await finalizeSession(env as Env, w.id('s'), deps()); // 9400 + 240 = 9640 >= 9600
     const usageAlerts = () => all("SELECT * FROM alert WHERE kind = 'usage' AND user_id IN (?, ?) ORDER BY user_id", w.id('P'), w.id('P2'));
     const first = await usageAlerts();
     expect(first).toHaveLength(2);
-    expect(first[0]).toMatchObject({ body: '120 of 150 minutes used this month.' });
+    expect(first[0]).toMatchObject({ body: '160 of 200 minutes used this month.' });
     expect(first[0]!.title).toBeTruthy();
     await finalizeSession(env as Env, w.id('s2'), deps()); // still over 80%: no second alert
     expect(await usageAlerts()).toHaveLength(2);
@@ -315,7 +316,7 @@ describe('usage ledger from finalize', () => {
   it('a running call is not ended when minutes run out (capOverdue ignores minutes)', async () => {
     const w = await world('ub6', { s: { org_id: null, caregiver_user_id: 'ub6P', max_call_ms: 600_000 } });
     await sub(w.id('F'), { sub_started_at: NOW - 10 * DAY, period_end: NOW + 20 * DAY });
-    await usage(w.id('F'), 20_000, windowStart(NOW - 10 * DAY, NOW)); // far past the 150
+    await usage(w.id('F'), 20_000, windowStart(NOW - 10 * DAY, NOW)); // far past the 200
     const n = fakeNapster();
     await capOverdue(env as Env, n as never, NOW);
     const row = await env.DB.prepare('SELECT ended_at, status FROM comfort_session WHERE id = ?').bind(w.id('s')).first();
@@ -338,7 +339,7 @@ describe('GET /api/families/:id/usage', () => {
     const res = await get('gu1P', f);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, number>;
-    expect(body).toMatchObject({ status: 'active', includedSeconds: 9000, packSeconds: 0, usedSeconds: 600, windowStart: a, renewsAt: end });
+    expect(body).toMatchObject({ status: 'active', includedSeconds: 12000, packSeconds: 0, usedSeconds: 600, windowStart: a, renewsAt: end });
     expect(body.windowEnd).toBeGreaterThan(Date.now());
     expect((await get('gu1X', f)).status).toBe(404);
   });
@@ -443,7 +444,7 @@ describe('POST /api/webhooks/revenuecat', () => {
     expect(await subRow(f)).toMatchObject({ status: 'active', is_trial: 0, sub_started_at: p1, period_end: p2 });
     await post(ev(f, { type: 'RENEWAL', purchased_at_ms: p2, expiration_at_ms: p2 + 30 * DAY }));
     expect(await subRow(f)).toMatchObject({ sub_started_at: p1, period_end: p2 + 30 * DAY });
-    expect(await allowance(env, f, p1 + DAY)).toMatchObject({ status: 'active', includedSeconds: 9000, windowStart: p1 });
+    expect(await allowance(env, f, p1 + DAY)).toMatchObject({ status: 'active', includedSeconds: 12000, windowStart: p1 });
   });
 
   it('a late trial INITIAL_PURCHASE after the conversion keeps the paid anchor', async () => {

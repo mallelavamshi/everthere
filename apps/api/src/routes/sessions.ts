@@ -102,15 +102,16 @@ export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSende
     const dailyLimit = await creditGuard.dailyLimitFor(env, actor);
     const setup = await loadSessionSetup(env, b.childId, b.avatarId, now);
     if (!setup?.agentId) throw apiError('INVALID', 'Avatar is not ready yet');
-    // The org is recorded on the row (for display and the tablet's scope), but it never decides the rules or billing on
-    // its own: a parent calling their own child is a family call even through a daycare path (an org the parent runs,
-    // or a classroom tablet they act on). Only real teacher and shared-tablet calls by non-parents are the daycare's.
+    // The org is recorded on the row (for display and the tablet's scope), but it never decides the rules on its own:
+    // a parent calling their own child is a family call even through a daycare path (an org the parent runs, or a
+    // classroom tablet they act on). Only real teacher and shared-tablet calls by non-parents follow the daycare's.
     const orgId = actingOrg ?? (await daycareOrgOf(env, actor, b.childId));
     const familyCall = orgId == null || (await isParentOf(env, actor, b.childId));
     // Parent rules apply to family calls only (parents, nannies); a daycare teacher's calls are the daycare's own.
     const maxCallMs = familyCall ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
-    // Family calls need the family's plan and minutes (BILLING_ENABLED only); daycare calls are never gated or counted.
-    if (familyCall) {
+    // Every child call needs the family's plan and uses its minutes (BILLING_ENABLED only), daycare teacher calls
+    // included: a daycare has no minutes of its own.
+    {
       const familyId = await familyOfChild(env, b.childId);
       if (familyId) {
         try {

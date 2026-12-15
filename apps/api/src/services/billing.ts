@@ -1,4 +1,3 @@
-import { FAMILY_CALL_SQL } from '../lib/familyCall';
 import type { PlanStatus, UsageView } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
@@ -9,8 +8,8 @@ type E = Pick<Env, 'DB'>;
 
 const DAY_MS = 86_400_000;
 
-/** 150 minutes a month on both plans (design 7.5). */
-export const PLAN_SECONDS = 150 * 60;
+/** 200 minutes a month on the plan ($39/month, owner decision 2026-12-14; was 150 in design 7.5). */
+export const PLAN_SECONDS = 200 * 60;
 /** 30 minutes for the whole trial. */
 export const TRIAL_SECONDS = 30 * 60;
 /** The one-time Play product that adds a minute pack. */
@@ -121,7 +120,7 @@ type PlanWindow = { start: number; end: number; included: number; trial: boolean
  * Windows (design 7.5 and ruling 3):
  * - A trial (is_trial = 1, also while cancelled or in grace) has ONE window for the whole trial,
  *   [sub_started_at, period_end), with 30 minutes in total.
- * - A paid plan has monthly windows from sub_started_at, with 150 minutes each, on monthly and yearly plans alike.
+ * - A paid plan has monthly windows from sub_started_at, with 200 minutes each, on monthly and yearly plans alike.
  *   When a trial converts, the webhook re-anchors sub_started_at once, to the first paid period's purchase time, so
  *   the paid windows run monthly from the conversion (see applySubscriptionEventStmt).
  */
@@ -203,7 +202,7 @@ export type UsageAllowance = Omit<UsageView, 'renewsAt'>;
 
 /**
  * The family's minutes now.
- * - includedSeconds: 9000 while active, in grace or cancelled-but-paid; 1800 on a trial (also a cancelled trial);
+ * - includedSeconds: 12000 while active, in grace or cancelled-but-paid; 1800 on a trial (also a cancelled trial);
  *   otherwise 0.
  * - usedSeconds: everything counted in the current window (it can pass includedSeconds when packs were used, or when
  *   a running call went on after the minutes ran out: running calls are never cut off).
@@ -259,16 +258,15 @@ export async function familyOfChild(env: E, childId: string): Promise<string | n
 // ---- the usage ledger -------------------------------------------------------------------------------------------
 
 /**
- * Counts a finalized family call (kind 'child', no org or started by a parent of the child: a real daycare call is
- * never counted) once, in the window that
- * held its start, with that window's included seconds. Idempotent (session_id is the key). Usage is recorded even with
+ * Counts a finalized child call (kind 'child'; daycare teacher calls too, since a daycare has no minutes of its own)
+ * once, in the window that held its start, with that window's included seconds. Idempotent (session_id is the key). Usage is recorded even with
  * billing off; erasing an account never deletes it. Returns whether this call added the entry.
  */
 export async function recordUsage(env: E, sessionId: string, now = Date.now(), notify?: Notify): Promise<boolean> {
   const s = await env.DB
     .prepare(
       `SELECT s.started_at, s.duration_s, c.family_id FROM comfort_session s JOIN child c ON c.id = s.child_id
-       WHERE s.id = ? AND s.kind = 'child' AND ${FAMILY_CALL_SQL}`,
+       WHERE s.id = ? AND s.kind = 'child'`,
     )
     .bind(sessionId)
     .first<{ started_at: number; duration_s: number | null; family_id: string }>();
