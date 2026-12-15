@@ -4,6 +4,7 @@ import { todayNoteExpiry, type DemoFixtureInput } from '@everthere/shared';
 import { createApp } from '../src/index';
 import type { Env } from '../src/env';
 import { resetDemoWorld } from '../src/services/demo';
+import { assertCallAllowed } from '../src/services/gates';
 import { setPin, verifyPin } from '../src/auth/acting';
 import { clerkSignInToken } from '../src/auth/demo';
 import { rateLimitIpKey } from '../src/routes/demo';
@@ -286,6 +287,14 @@ describe('PUT /api/admin/seed', () => {
     // The owner's avatar view shows the custom voice id as is (the app labels it "Your own voice").
     const mine = (await (await s.request('/api/avatars/mine', { headers: authAs(U.david) })).json()) as { voiceId: string; consentName: string }[];
     expect(mine[0]).toMatchObject({ voiceId: 'custom:5edcdc24-1ebc-487c-b631-4ac6275aebf1', consentName: expect.stringContaining('self') });
+  });
+
+  it('seeds the demo daycare approved, so a demo teacher call is not refused as DAYCARE_NOT_APPROVED', async () => {
+    const s = setup();
+    const f = fixture();
+    await seed(s, f);
+    expect(await one('SELECT status, approved_at FROM org WHERE id = ?', ORG)).toEqual({ status: 'approved', approved_at: f.seededAt });
+    await expect(assertCallAllowed(env, { childId: MIA, avatarId: AV_S, orgId: ORG, familyCall: false, kind: 'child', now: NOW })).resolves.toBeUndefined();
   });
 
   it('rejects a voice that is neither a stock voice nor custom:<id>', async () => {

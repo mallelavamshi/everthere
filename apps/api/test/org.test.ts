@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeApp, authAs, seedRows } from './helpers';
+import { makeApp, makeAppFor, authAs, seedRows } from './helpers';
 import { signActingToken } from '../src/auth/acting';
 import { caregiverChildIds } from '../src/auth/access';
 import { orgDayStart, orgMonthStart } from '../src/lib/orgTime';
@@ -82,6 +82,29 @@ describe('orgs', () => {
     expect((await call('PATCH', `/api/orgs/${orgId}`, 'ogV', { logoKey: good })).status).toBe(200);
     expect(await errCode(await call('PATCH', `/api/orgs/${orgId}`, 'ogV', { logoKey: `logo/other/${'a'.repeat(21)}.png` }))).toBe('INVALID');
     expect(await errCode(await call('PATCH', `/api/orgs/${orgId}`, 'ogV', { logoKey: `logo/${orgId}/${'a'.repeat(21)}xpng` }))).toBe('INVALID');
+  });
+});
+
+describe('self-signup status', () => {
+  it('hackathon self-signup is approved', async () => {
+    await users('ogS1');
+    const id = await newOrg('ogS1');
+    const [r] = await q<{ status: string; approved_at: number | null }>('SELECT status, approved_at FROM org WHERE id = ?', id);
+    expect(r!.status).toBe('approved');
+    expect(r!.approved_at).not.toBeNull();
+  });
+
+  it('production self-signup starts pending', async () => {
+    await users('ogS2');
+    const res = await makeAppFor({ ...env, DEMO_ENABLED: '0' }, '/api/orgs', {
+      method: 'POST',
+      headers: { ...authAs('ogS2'), 'content-type': 'application/json' },
+      body: JSON.stringify(ORG),
+    });
+    expect(res.status).toBe(201);
+    const { id } = await json<{ id: string }>(res);
+    const [r] = await q<{ status: string; approved_at: number | null }>('SELECT status, approved_at FROM org WHERE id = ?', id);
+    expect(r).toEqual({ status: 'pending', approved_at: null });
   });
 });
 

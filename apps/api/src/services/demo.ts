@@ -242,7 +242,7 @@ async function applyFixture(env: E, f: DemoFixture, now: number, opts: { seed: b
   // ---- upsert phase ----
   const tz = new Map(f.children.map((c) => [c.id, c.timezone]));
   for (const o of f.orgs) {
-    stmts.push(upsert(env, 'org', { id: o.id, name: o.name, logo_key: o.logoKey, address: o.address, timezone: o.timezone }, ['id']));
+    stmts.push(upsert(env, 'org', { id: o.id, name: o.name, logo_key: o.logoKey, address: o.address, timezone: o.timezone, status: 'approved', approved_at: f.seededAt }, ['id']));
   }
   for (const m of f.orgMembers) stmts.push(upsert(env, 'org_member', { org_id: m.orgId, user_id: m.userId, role: m.role }, ['org_id', 'user_id']));
   for (const x of f.families) stmts.push(upsert(env, 'family', { id: x.id, created_at: f.seededAt }, ['id'], 'nothing'));

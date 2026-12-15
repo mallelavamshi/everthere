@@ -43,10 +43,13 @@ orgRoutes.post('/orgs', forbidNanny, async (c) => {
   const id = newId();
   // No logo on create: logo keys are logo/<orgId>/..., so the logo is uploaded and set with PATCH afterwards.
   const row: OrgRow = { id, name: body.name, address: body.address, timezone: body.timezone, logo_key: null };
+  // The hackathon stack approves a new daycare at once; production starts it pending (the owner console approves it).
+  const now = Date.now();
+  const approved = c.env.DEMO_ENABLED !== '0';
   await c.env.DB.batch([
     c.env.DB
-      .prepare('INSERT INTO org (id, name, logo_key, address, timezone) VALUES (?, ?, ?, ?, ?)')
-      .bind(row.id, row.name, row.logo_key, row.address, row.timezone),
+      .prepare('INSERT INTO org (id, name, logo_key, address, timezone, status, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(row.id, row.name, row.logo_key, row.address, row.timezone, approved ? 'approved' : 'pending', approved ? now : null),
     c.env.DB.prepare(`INSERT INTO org_member (org_id, user_id, role) VALUES (?, ?, 'admin')`).bind(id, c.var.userId),
   ]);
   return c.json({ ...(await orgView(c.env, row)), role: 'admin' as const }, 201);

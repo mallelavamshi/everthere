@@ -33,6 +33,8 @@ export default defineConfig(async () => {
     ],
     test: {
       setupFiles: ['./test/apply-migrations.ts'],
+      // CPU-heavy pbkdf2 and upload tests exceed the 5 s default when files run in parallel.
+      testTimeout: 20000,
     },
   };
 });
