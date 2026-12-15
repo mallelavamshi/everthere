@@ -10,7 +10,7 @@ type HealthView = {
   recent: { id: string; at: number; source: string; kind: string; statusCode: number | null; route: string | null; detail: string | null }[];
   cron: { name: string; lastRunAt: number; ok: boolean }[];
   push: { day: string; sent: number; failed: number }[];
-  creditGuard: { capUsd: number; spentUsd: number; period: 'lifetime' | 'monthly'; warn: boolean };
+  creditGuard: { capUsd: number; spentUsd: number; period: 'lifetime' | 'monthly'; warn: boolean; warnShare: number };
 };
 
 const SOURCE_NAMES: Record<string, string> = {
@@ -20,7 +20,7 @@ const SOURCE_NAMES: Record<string, string> = {
   fcm: 'Push notifications',
   revenuecat: 'Payments (Google Play)',
   email: 'Email',
-  cron: 'Nightly jobs',
+  cron: 'Background jobs',
   access: 'Staff sign-in',
 };
 const CRON_NAMES: Record<string, string> = {
@@ -61,7 +61,7 @@ export function Health() {
           <h2>Services</h2>
           <ul className="health-list">
             {Object.entries(v.sources).map(([k, c]) => (
-              <li key={k}>
+              <li key={k} aria-label={`${sourceName(k)}: ${WORDS[c]}`}>
                 <span className={`dot ${c}`} aria-hidden="true" /> {sourceName(k)}: <strong>{WORDS[c]}</strong>
               </li>
             ))}
@@ -73,7 +73,7 @@ export function Health() {
           <div role="progressbar" aria-label="Spent against the cap" aria-valuemin={0} aria-valuemax={100} aria-valuenow={capShare} className={`bar${cap.warn ? ' warn' : ''}`}>
             <div style={{ width: `${capShare}%` }} />
           </div>
-          {cap.warn ? <p role="status" className="bad">Warning: spending has passed 80% of the cap. Calls stop when it is reached.</p> : null}
+          {cap.warn ? <p role="status" className="bad">Spending has passed {Math.round(cap.warnShare * 100)}% of the cap. Calls stop when it is reached.</p> : null}
           <h2>Recent errors</h2>
           <Table
             rows={v.recent.slice(0, 20)}
@@ -82,10 +82,10 @@ export function Health() {
             columns={[
               { header: 'When', cell: (r) => relativeTime(r.at, now) },
               { header: 'Area', cell: (r) => sourceName(r.source) },
-              { header: 'What happened', cell: (r) => [humanise(r.kind), r.route, r.detail].filter(Boolean).join(' · ') },
+              { header: 'What happened', cell: (r) => [humanise(r.kind), r.statusCode, r.route, r.detail].filter(Boolean).join(' · ') },
             ]}
           />
-          <h2>Nightly jobs</h2>
+          <h2>Background jobs</h2>
           <Table
             rows={v.cron}
             empty="No jobs have run yet."

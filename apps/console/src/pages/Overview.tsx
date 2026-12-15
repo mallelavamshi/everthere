@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { OVERVIEW_DAYS, type OverviewView } from '@everthere/shared';
 import { api } from '../api';
@@ -19,7 +19,7 @@ function useDays(): [number, (d: number) => void] {
 
 export function Overview() {
   const [days, setDays] = useDays();
-  const query = useQuery({ queryKey: ['overview', days], queryFn: () => api<OverviewView>(`/owner-api/owner/overview?days=${days}`) });
+  const query = useQuery({ queryKey: ['overview', days], placeholderData: keepPreviousData, queryFn: () => api<OverviewView>(`/owner-api/owner/overview?days=${days}`) });
   const v = query.data;
   return (
     <>
@@ -75,7 +75,7 @@ export function Overview() {
           <h2>Cost per day</h2>
           <Chart title="Cost per day" points={v.callsByDay.map((p) => ({ label: p.day, value: p.costUsd }))} />
           <h2>Money in against cost, per day</h2>
-          <Chart title="Money in minus cost, per day" points={v.callsByDay.map((p) => ({ label: p.day, value: p.revenueUsd - p.costUsd }))} />
+          <Chart title="Money in minus cost, per day" points={v.callsByDay.map((p) => ({ label: p.day, value: Math.round((p.revenueUsd - p.costUsd) * 100) / 100 }))} />
         </>
       ) : null}
     </>

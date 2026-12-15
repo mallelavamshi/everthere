@@ -95,7 +95,7 @@ describe('GET /owner/health', () => {
       recent: unknown[];
       cron: { name: string; lastRunAt: number; ok: boolean }[];
       push: { day: string; sent: number; failed: number }[];
-      creditGuard: { capUsd: number; spentUsd: number; period: string; warn: boolean };
+      creditGuard: { capUsd: number; spentUsd: number; period: string; warn: boolean; warnShare: number };
     };
   };
 
@@ -113,7 +113,7 @@ describe('GET /owner/health', () => {
     const h = await get();
     expect(h.sources).toMatchObject({ napster: 'red', clerk: 'amber', email: 'green', fcm: 'green', api: 'green' });
     expect(h.recent).toHaveLength(3);
-    expect(h.creditGuard).toMatchObject({ period: 'lifetime', warn: false });
+    expect(h.creditGuard).toMatchObject({ period: 'lifetime', warn: false, warnShare: 0.8 });
   });
 
   it('lists the latest cron run per job and daily push totals', async () => {

@@ -29,6 +29,9 @@ export async function readGuard(env: E): Promise<GuardRow> {
   return { capUsd: row?.cap_usd ?? LIMITS.creditCapUsd, spentUsd: row?.spent_usd ?? 0, periodStart: row?.period_start ?? null };
 }
 
+/** The share of the cap at which the owner is warned. */
+export const WARN_SHARE = 0.8;
+
 export const guardPeriod = (env: E): 'lifetime' | 'monthly' => (env.CREDIT_GUARD_PERIOD === 'monthly' ? 'monthly' : 'lifetime');
 
 /** UTC month of `ms` as 'YYYY-MM'. */
@@ -85,10 +88,10 @@ export async function guardHistory(env: E): Promise<{ month: string; spentUsd: n
 export async function guardStatus(
   env: E,
   now = Date.now(),
-): Promise<{ capUsd: number; spentUsd: number; period: 'lifetime' | 'monthly'; warn: boolean }> {
+): Promise<{ capUsd: number; spentUsd: number; period: 'lifetime' | 'monthly'; warn: boolean; warnShare: number }> {
   await rollMonthIfNeeded(env, now);
   const { capUsd, spentUsd } = await readGuard(env);
-  const warn = spentUsd >= 0.8 * capUsd;
+  const warn = spentUsd >= WARN_SHARE * capUsd;
   if (warn) {
     try {
       // One statement: the NOT EXISTS check and the insert cannot interleave with another request's.
@@ -104,7 +107,7 @@ export async function guardStatus(
       console.error('creditGuard: could not record cap warning', err instanceof Error ? err.message : 'error');
     }
   }
-  return { capUsd, spentUsd, period: guardPeriod(env), warn };
+  return { capUsd, spentUsd, period: guardPeriod(env), warn, warnShare: WARN_SHARE };
 }
 
 export async function dailyCount(env: E, userId: string, now = Date.now()): Promise<number> {

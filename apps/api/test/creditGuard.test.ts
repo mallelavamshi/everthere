@@ -201,7 +201,7 @@ describe('creditGuard monthly period', () => {
     const warns = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM ops_event WHERE kind = 'cap_warning'").first<{ n: number }>())!.n;
     await setStart(Date.UTC(2027, 0, 1));
     await setSpent(79, 100);
-    expect(await creditGuard.guardStatus(monthly, JAN)).toEqual({ capUsd: 100, spentUsd: 79, period: 'monthly', warn: false });
+    expect(await creditGuard.guardStatus(monthly, JAN)).toEqual({ capUsd: 100, spentUsd: 79, period: 'monthly', warn: false, warnShare: 0.8 });
     expect(await warns()).toBe(0);
     await setSpent(80, 100);
     expect((await creditGuard.guardStatus(monthly, JAN)).warn).toBe(true);
