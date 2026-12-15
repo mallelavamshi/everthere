@@ -195,6 +195,8 @@ describe('overview', () => {
         { id: 'l1', org_id: 'o2', family_id: 'p1', kind: 'commission', amount_cents: 1500, created_at: NOW - 40 * DAY, statement_id: 'st1' },
         { id: 'l2', org_id: 'o2', family_id: 'p1', kind: 'commission', amount_cents: 1500, created_at: NOW - DAY },
         { id: 'l3', org_id: 'o2', family_id: 'p1', kind: 'clawback', amount_cents: -500, created_at: NOW - DAY },
+        // A demo-only daycare's lines are not money owed.
+        { id: 'l4', org_id: 'od', family_id: 'p1', kind: 'commission', amount_cents: 700, created_at: NOW - DAY },
       ] },
       { deletion_request: [
         { id: 'r1', received_at: NOW - 40 * DAY, channel: 'email', status: 'open', due_at: NOW - 10 * DAY },

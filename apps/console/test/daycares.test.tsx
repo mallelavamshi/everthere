@@ -22,7 +22,7 @@ const detail = (over: Record<string, unknown> = {}) => ({
 });
 const moneyView = (over: Record<string, unknown> = {}) => ({
   settings,
-  referrals: [{ familyId: 'fam12345-aaaa', status: 'waiting', realCalls: 2, paidMonths: 1, amountCents: null }],
+  referrals: [{ familyId: 'fam12345-aaaa', familyLabel: "Mia's family", status: 'waiting', realCalls: 2, paidMonths: 1, amountCents: null }],
   unassigned: [], statements: [], ...over,
 });
 
@@ -72,7 +72,8 @@ describe('Daycares list', () => {
       path: '/daycares',
       list: {
         pending: [row('a', 'First registered'), row('b', 'Second registered')],
-        approved: [row('c', 'Approved early', { status: 'approved', approvedAt: 1_700_000_000_000, families: 3 }), row('d', 'Approved late', { status: 'approved', approvedAt: 1_800_000_000_000 })],
+        // The server sends the newest first when asked for order=newest.
+        approved: [row('d', 'Approved late', { status: 'approved', approvedAt: 1_800_000_000_000 }), row('c', 'Approved early', { status: 'approved', approvedAt: 1_700_000_000_000, families: 3 })],
       },
     });
     await screen.findByText('First registered');
@@ -81,7 +82,8 @@ describe('Daycares list', () => {
     await user.click(screen.getByRole('button', { name: 'Approved' }));
     await screen.findByText('Approved late');
     expect(screen.getAllByRole('link').map((l) => l.textContent).filter((t) => /^Approved/.test(t ?? ''))).toEqual(['Approved late', 'Approved early']);
-    expect(calls.map((c) => c.url)).toContain('/owner-api/owner/daycares?status=approved');
+    expect(calls.map((c) => c.url)).toContain('/owner-api/owner/daycares?status=approved&order=newest');
+    expect(calls.map((c) => c.url)).toContain('/owner-api/owner/daycares?status=pending');
   });
 });
 
@@ -127,15 +129,15 @@ describe('Daycare page', () => {
 
   it('referral progress reads "2 of 3 calls, 1 of 2 paid months"', async () => {
     setup({ money: moneyView({ referrals: [
-      { familyId: 'fam12345-aaaa', status: 'waiting', realCalls: 2, paidMonths: 1, amountCents: null },
-      { familyId: 'fam67890-bbbb', status: 'payable', realCalls: 3, paidMonths: 2, amountCents: 1500 },
-      { familyId: 'fam11111-cccc', status: 'ineligible', realCalls: 0, paidMonths: 0, amountCents: null },
+      { familyId: 'fam12345-aaaa', familyLabel: "Mia's family", status: 'waiting', realCalls: 2, paidMonths: 1, amountCents: null },
+      { familyId: 'fam67890-bbbb', familyLabel: 'Family', status: 'payable', realCalls: 3, paidMonths: 2, amountCents: 1500 },
+      { familyId: 'fam11111-cccc', familyLabel: 'Family', status: 'ineligible', realCalls: 0, paidMonths: 0, amountCents: null },
     ] }) });
     expect(await screen.findByText('2 of 3 calls, 1 of 2 paid months')).toBeInTheDocument();
     expect(screen.getByText('Working toward it')).toBeInTheDocument();
     expect(screen.getByText('Earned, not paid yet')).toBeInTheDocument();
     expect(screen.getByText('Already a customer')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Family fam12345' })).toHaveAttribute('href', '/families/fam12345-aaaa');
+    expect(screen.getByRole('link', { name: "Mia's family" })).toHaveAttribute('href', '/families/fam12345-aaaa');
   });
 
   it('terms save commission in cents, or the default as null', async () => {
@@ -168,6 +170,12 @@ describe('Daycare page', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(writes(`/${ID}/demo-topup`)).toHaveLength(1));
     expect(writes(`/${ID}/demo-topup`)[0]!.body).toEqual({ minutes: 45, reason: 'Sales call tomorrow' });
+  });
+
+  it('offers the demo set-up only for an approved daycare', async () => {
+    setup({ det: detail({ status: 'suspended', demo: { familyId: null, hasAvatar: false, enabled: true, minutesUsed: 0, minutesIncluded: 0, minutesMonthly: null, topupSeconds: 0 } }) });
+    await screen.findByText(/has not been set up yet|set up when the daycare is approved/);
+    expect(screen.queryByRole('button', { name: 'Set up the demo again' })).toBeNull();
   });
 
   it('retries the demo set-up when there is no demo yet', async () => {

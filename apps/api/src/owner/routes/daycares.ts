@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { OrgBody, ReasonBody } from '@everthere/shared';
+import { OrgBody, ReasonBody, type OwnerDaycareDetail, type OwnerDaycareRow } from '@everthere/shared';
 import type { Env } from '../../env';
 import { apiError, readJson } from '../../http';
 import { notifyUsers, type PushSender } from '../../services/notify';
@@ -81,18 +81,19 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
   r.get('/owner/daycares', readers, async (c) => {
     const status = c.req.query('status');
     if (status !== undefined && !(STATUSES as readonly string[]).includes(status)) throw apiError('INVALID', 'Unknown status');
-    // Oldest first: the order they were registered in (a pending list is a queue).
+    // Oldest first by default: the order they were registered in (a pending list is a queue). order=newest turns it round.
+    const order = c.req.query('order');
+    if (order !== undefined && order !== 'newest') throw apiError('INVALID', 'Unknown order');
     const { results } = await c.env.DB
       .prepare(
         `SELECT id, name, status, state, director_name, created_by_owner, approved_at,
            (SELECT COUNT(*) FROM daycare_referral r WHERE r.org_id = org.id) AS families
-         FROM org ${status ? 'WHERE status = ?' : ''} ORDER BY rowid LIMIT ${LIST_LIMIT}`,
+         FROM org ${status ? 'WHERE status = ?' : ''} ORDER BY rowid ${order === 'newest' ? 'DESC' : ''} LIMIT ${LIST_LIMIT}`,
       )
       .bind(...(status ? [status] : []))
       .all<{ id: string; name: string; status: string; state: string | null; director_name: string | null; created_by_owner: number; approved_at: number | null; families: number }>();
-    return c.json({
-      daycares: results.map((o) => ({ id: o.id, name: o.name, status: o.status, state: o.state, directorName: o.director_name, createdByOwner: o.created_by_owner === 1, approvedAt: o.approved_at, families: o.families })),
-    });
+    const daycares: OwnerDaycareRow[] = results.map((o) => ({ id: o.id, name: o.name, status: o.status, state: o.state, directorName: o.director_name, createdByOwner: o.created_by_owner === 1, approvedAt: o.approved_at, families: o.families }));
+    return c.json({ daycares });
   });
 
   r.get('/owner/daycares/:id', readers, async (c) => {
@@ -141,7 +142,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       ]);
       Object.assign(demo, { hasAvatar: avatar !== null, minutesUsed: Math.floor(allow.used / 60), minutesIncluded: Math.floor(allow.included / 60) });
     }
-    return c.json({
+    const view: OwnerDaycareDetail = {
       id: org.id,
       name: org.name,
       address: org.address,
@@ -165,7 +166,8 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       referrals: Object.fromEntries(referrals.results.map((x) => [x.status, x.n])),
       demo,
       ledgerTotalCents: ledger?.total ?? 0,
-    });
+    };
+    return c.json(view);
   });
 
   r.post('/owner/daycares', ownerOnly, async (c) => {

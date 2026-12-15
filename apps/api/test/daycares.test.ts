@@ -218,6 +218,11 @@ describe('owner lists and details', () => {
     expect(list.daycares.every((d: Json) => d.status === 'pending')).toBe(true);
     expect(list.daycares.find((d: Json) => d.id === orgId)).toMatchObject({ approvedAt: null, families: 1 });
     expect(await code(await owner('GET', '/owner/daycares?status=weird', SAM))).toBe('INVALID');
+    expect(await code(await owner('GET', '/owner/daycares?order=sideways', SAM))).toBe('INVALID');
+    const oldest = (await json(await owner('GET', '/owner/daycares', SAM))).daycares.map((d: Json) => d.id);
+    const newest = (await json(await owner('GET', '/owner/daycares?order=newest', SAM))).daycares.map((d: Json) => d.id);
+    expect(oldest.length).toBeGreaterThan(1);
+    expect(newest).toEqual([...oldest].reverse());
     const detail = await json(await owner('GET', `/owner/daycares/${orgId}`, SAM));
     expect(detail).toMatchObject({
       name: 'Listed Kids',

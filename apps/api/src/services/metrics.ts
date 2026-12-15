@@ -12,6 +12,10 @@ const share = (n: number, d: number): number | null => (d > 0 ? n / d : null);
 const dayKey = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const DAY_SQL = (col: string): string => `strftime('%Y-%m-%d', ${col} / 1000, 'unixepoch')`;
 
+/** A daycare that is not demo-only: it has no members yet, or at least one real (non-demo) member. Alias the org table `o`. */
+export const REAL_ORG_SQL = `NOT (EXISTS (SELECT 1 FROM org_member m WHERE m.org_id = o.id)
+         AND NOT EXISTS (SELECT 1 FROM org_member m JOIN user u ON u.id = m.user_id WHERE m.org_id = o.id AND u.is_demo = 0))`;
+
 /**
  * The families the owner numbers count, with each one's effective plan status at ?1 (a time in ms). The CASE below is
  * `effectiveStatus` in billing.ts written in SQL; metrics.test.ts checks the two agree for every kind of row. Left
@@ -132,8 +136,7 @@ export async function overview(env: E, opts: { days: OverviewDays; now: number }
     ),
     one<{ pending: number; approved: number }>(
       `SELECT COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(status = 'approved'), 0) AS approved FROM org o
-       WHERE NOT (EXISTS (SELECT 1 FROM org_member m WHERE m.org_id = o.id)
-         AND NOT EXISTS (SELECT 1 FROM org_member m JOIN user u ON u.id = m.user_id WHERE m.org_id = o.id AND u.is_demo = 0))`,
+       WHERE ${REAL_ORG_SQL}`,
     ),
     // A family a daycare brought counts once it pays (or has paid); a family still waiting does not.
     one<{ n: number }>(
@@ -144,7 +147,8 @@ export async function overview(env: E, opts: { days: OverviewDays; now: number }
     // Commission owed: ledger lines (clawbacks are negative) not on a statement that has been paid.
     one<{ cents: number }>(
       `SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM daycare_ledger
-       WHERE statement_id IS NULL OR statement_id NOT IN (SELECT id FROM daycare_statement WHERE status = 'paid')`,
+       WHERE (statement_id IS NULL OR statement_id NOT IN (SELECT id FROM daycare_statement WHERE status = 'paid'))
+         AND org_id IN (SELECT o.id FROM org o WHERE ${REAL_ORG_SQL})`,
     ),
     one<{ n: number }>(`SELECT COUNT(*) AS n FROM deletion_request WHERE status = 'open' AND due_at IS NOT NULL AND due_at < ?`, now),
     guardStatus(env as Env, now),

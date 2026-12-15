@@ -15,7 +15,7 @@ const det = {
   rejectedReason: null, createdByOwner: true, approvedAt: 1_700_000_000_000, approvedBy: 'boss@x.com', commissionCents: null, staff: [], classrooms: [], invites: [], directorInvite: 'used', referrals: {}, ledgerTotalCents: 0,
   demo: { familyId: 'df', hasAvatar: true, enabled: true, minutesUsed: 0, minutesIncluded: 200, minutesMonthly: null, topupSeconds: 0 },
 };
-const statement = (over: Record<string, unknown> = {}) => ({ id: 'st1', periodMonth: '2026-01', totalCents: 1500, status: 'open', paidAt: null, paidReference: null, paidBy: null, ...over });
+const statement = (over: Record<string, unknown> = {}) => ({ id: 'st1', periodMonth: '2026-01', totalCents: 1500, status: 'open', paidAt: null, paidReference: null, paidBy: null, lines: [], ...over });
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 function setup(opts: { path: string; role?: 'owner' | 'support'; money?: Record<string, unknown>; overview?: unknown; route?: (c: Call) => Response | undefined }) {
@@ -62,6 +62,21 @@ describe('Money page', () => {
     expect(screen.getByText(/W-9/)).toBeInTheDocument();
   });
 
+  it('a credit never reduces what other daycares are owed', async () => {
+    setup({
+      path: '/money',
+      overview: { daycares: [
+        { orgId: ID, name: 'Sunny Kids', owedCents: 4500, unpaidStatements: [] },
+        { orgId: 'o2', name: 'Happy Days', owedCents: -1500, unpaidStatements: [] },
+      ] },
+    });
+    await screen.findByRole('link', { name: 'Happy Days' });
+    const owed = screen.getByText('Owed to daycares').parentElement!;
+    expect(within(owed).getByText('$45.00')).toBeInTheDocument();
+    expect(within(screen.getByText('Daycares waiting to be paid').parentElement!).getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('Credit $15.00 — comes off the next statement')).toBeInTheDocument();
+  });
+
   it('says so when nothing is owed', async () => {
     setup({ path: '/money' });
     expect(await screen.findByText('No daycare is owed anything right now.')).toBeInTheDocument();
@@ -70,7 +85,6 @@ describe('Money page', () => {
 
 describe('Statements on the daycare page', () => {
   it('create statement is off with no lines, and sends a reason when there are some', async () => {
-    const user = userEvent.setup();
     const none = setup({ path: `/daycares/${ID}` });
     expect(await screen.findByRole('button', { name: 'Create statement' })).toBeDisabled();
     expect(none.writes('/statements')).toHaveLength(0);
@@ -78,7 +92,7 @@ describe('Statements on the daycare page', () => {
 
   it('creates a statement from the waiting lines', async () => {
     const user = userEvent.setup();
-    const { writes } = setup({ path: `/daycares/${ID}`, money: { unassigned: [{ id: 'l1', familyId: 'fam1', kind: 'commission', amountCents: 1500, createdAt: 1_700_000_000_000 }, { id: 'l2', familyId: 'fam2', kind: 'clawback', amountCents: -500, createdAt: 1_700_000_000_000 }] } });
+    const { writes } = setup({ path: `/daycares/${ID}`, money: { unassigned: [{ id: 'l1', familyId: 'fam1', kind: 'commission', amountCents: 1500, createdAt: 1_700_000_000_000 }, { id: 'l2', familyId: 'fam2', kind: 'clawback', amountCents: -500, createdAt: 1_700_000_000_000 }] }, route: (c) => (c.url.endsWith('/statements') && c.method === 'POST' ? new Response(JSON.stringify({ id: 'st9', lines: 2, totalCents: 1000 }), { status: 201, headers: { 'content-type': 'application/json' } }) : undefined) });
     expect(await screen.findByText('Commission earned')).toBeInTheDocument();
     expect(screen.getByText('Taken back after a refund')).toBeInTheDocument();
     expect(screen.getByText(/Waiting to go on a statement: \$10\.00/)).toBeInTheDocument();
@@ -88,6 +102,7 @@ describe('Statements on the daycare page', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(writes('/statements')).toHaveLength(1));
     expect(writes('/statements')[0]!.body).toEqual({ reason: 'Monthly run' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Statement created for $10.00.');
   });
 
   it('mark paid needs the amount typed', async () => {
@@ -108,7 +123,29 @@ describe('Statements on the daycare page', () => {
     expect(writes('/statements/st1/paid')[0]!.body).toEqual({ reason: 'Paid by PayPal', reference: 'PayPal 2026-01-05', confirm: '15.00' });
   });
 
-  it('a zero statement says no money changes hands, and a changed total is shown', async () => {
+  it('shows the server message when the waiting lines add up to a credit', async () => {
+    const user = userEvent.setup();
+    setup({
+      path: `/daycares/${ID}`,
+      money: { unassigned: [{ id: 'l1', familyId: 'f', familyLabel: 'Family', kind: 'clawback', amountCents: -1500, createdAt: 1 }] },
+      route: (c) => (c.url.endsWith('/statements') && c.method === 'POST' ? new Response(JSON.stringify({ error: { code: 'INVALID', message: 'These lines add up to a credit. It stays until new commission outweighs it.' } }), { status: 400, headers: { 'content-type': 'application/json' } }) : undefined),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Create statement' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Why are you doing this?'), 'Monthly run');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('These lines add up to a credit.');
+  });
+
+  it('a statement with a negative total has no Mark paid, and its lines can be opened', async () => {
+    setup({ path: `/daycares/${ID}`, money: { statements: [statement({ totalCents: -500, lines: [{ id: 'l9', familyId: 'f', familyLabel: "Mia's family", kind: 'clawback', amountCents: -500, createdAt: 1 }] })] } });
+    expect(await screen.findByText('A credit: nothing to pay')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark paid' })).toBeNull();
+    expect(screen.getByText('1 line')).toBeInTheDocument();
+    expect(screen.getByText(/Mia's family: Taken back after a refund, -\$5\.00/)).toBeInTheDocument();
+  });
+
+  it('a zero statement says no money changes hands, and a changed total closes the dialog with the message', async () => {
     const user = userEvent.setup();
     setup({
       path: `/daycares/${ID}`,
@@ -122,7 +159,8 @@ describe('Statements on the daycare page', () => {
     await user.type(within(dialog).getByLabelText('Why are you doing this?'), 'Nothing to pay');
     await user.type(within(dialog).getByLabelText('Type 0.00 to confirm'), '0.00');
     await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The total changed. Reload and confirm the new total.');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('status')).toHaveTextContent('The total changed. Reload and confirm the new total.');
   });
 
   it('paid statements show the date and reference, and the tax note is there', async () => {

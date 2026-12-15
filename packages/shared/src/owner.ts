@@ -187,3 +187,78 @@ export type CallHistoryItem = {
   avatarId: string;
 };
 export type CallHistoryView = { items: CallHistoryItem[]; nextCursor: string | null; totals: { calls: number; minutes: number; costUsd: number } };
+
+// ---- daycares and money -------------------------------------------------------------------------------------------
+
+export const DAYCARE_STATUSES = ['pending', 'approved', 'rejected', 'suspended'] as const;
+
+export type OwnerDaycareRow = {
+  id: string;
+  name: string;
+  status: string;
+  state: string | null;
+  directorName: string | null;
+  createdByOwner: boolean;
+  approvedAt: number | null;
+  families: number;
+};
+
+export type OwnerDaycareDetail = {
+  id: string;
+  name: string;
+  address: string | null;
+  timezone: string;
+  status: string;
+  licenceNumber: string | null;
+  state: string | null;
+  phone: string | null;
+  website: string | null;
+  directorName: string | null;
+  directorEmail: string | null;
+  rejectedReason: string | null;
+  createdByOwner: boolean;
+  approvedAt: number | null;
+  approvedBy: string | null;
+  commissionCents: number | null;
+  staff: { userId: string; role: string; name: string; email: string }[];
+  classrooms: { id: string; name: string; children: number }[];
+  invites: { id: string; childName: string; status: string; sentAt: number; expiresAt: number }[];
+  directorInvite: 'sent' | 'used' | 'expired' | null;
+  referrals: Record<string, number>;
+  demo: {
+    familyId: string | null;
+    hasAvatar: boolean;
+    enabled: boolean;
+    minutesUsed: number;
+    minutesIncluded: number;
+    minutesMonthly: number | null;
+    topupSeconds: number;
+  };
+  ledgerTotalCents: number;
+};
+
+export type OwnerLedgerLine = { id: string; familyId: string | null; familyLabel: string; kind: string; amountCents: number; createdAt: number };
+
+export type OwnerDaycareMoney = {
+  settings: { commissionDefaultCents: number; realCallsRequired: number; paidMonthsRequired: number; demoMinutesDefault: number };
+  referrals: { familyId: string; familyLabel: string; status: string; realCalls: number; paidMonths: number; amountCents: number | null }[];
+  unassigned: OwnerLedgerLine[];
+  statements: {
+    id: string;
+    periodMonth: string;
+    totalCents: number;
+    status: string;
+    paidAt: number | null;
+    paidReference: string | null;
+    paidBy: string | null;
+    lines: OwnerLedgerLine[];
+  }[];
+};
+
+/** One daycare on the Money overview: owedCents is negative when clawbacks outweigh commission (a credit). */
+export type OwnerMoneyRow = {
+  orgId: string;
+  name: string;
+  owedCents: number;
+  unpaidStatements: { id: string; periodMonth: string; totalCents: number }[];
+};

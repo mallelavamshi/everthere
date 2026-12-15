@@ -193,16 +193,15 @@ describe('commission evaluation', () => {
       { kind: 'commission', amount_cents: 1500, statement_id: st.id },
       { kind: 'clawback', amount_cents: -1500, statement_id: null },
     ]);
-    // The clawback goes on the next statement, which can be marked paid with its negative total.
+    // The clawback waits for new commission to outweigh it: a statement of just the credit is refused.
     await rc('ra', 'RENEWAL', NOW + 3000);
     await rc('ra', 'RENEWAL', NOW + 3500);
     await evaluateReferral(env, 'raf', NOW + 4000);
     expect((await referral('ra')).status).toBe('clawed_back');
-    const next = (await (await call('POST', '/owner/daycares/rao/statements', BOSS, { reason: REASON })).json()) as Json;
-    expect(next.totalCents).toBe(-1500);
-    const bad = await call('POST', `/owner/statements/${next.id}/paid`, BOSS, { reason: REASON, reference: 'Offset', confirm: '15.00' });
-    expect(((await bad.json()) as Json).error.code).toBe('CONFIRM_REQUIRED');
-    expect((await call('POST', `/owner/statements/${next.id}/paid`, BOSS, { reason: REASON, reference: 'Offset', confirm: '-15.00' })).status).toBe(200);
+    const next = await call('POST', '/owner/daycares/rao/statements', BOSS, { reason: REASON });
+    expect(next.status).toBe(400);
+    expect(((await next.json()) as Json).error.message).toMatch(/add up to a credit/);
+    expect((await lines('ra')).at(-1)).toEqual({ kind: 'clawback', amount_cents: -1500, statement_id: null });
   });
 
   it('the open-referral pass evaluates waiting and payable ones, and the daily cron runs it', async () => {
@@ -376,14 +375,37 @@ describe('money routes', () => {
     await evaluateReferral(env, 'mnf', NOW);
     for (const who of [BOSS, SAM]) {
       const body = (await (await call('GET', '/owner/daycares/mno/money', who)).json()) as Json;
-      expect(body.referrals).toEqual([{ familyId: 'mnf', status: 'payable', realCalls: 3, paidMonths: 2, amountCents: 1500 }]);
-      expect(body.unassigned).toHaveLength(1);
+      expect(body.referrals).toEqual([{ familyId: 'mnf', familyLabel: "Kit's family", status: 'payable', realCalls: 3, paidMonths: 2, amountCents: 1500 }]);
+      expect(body.unassigned).toMatchObject([{ familyId: 'mnf', familyLabel: "Kit's family", kind: 'commission', amountCents: 1500 }]);
       expect(body.statements).toEqual([]);
       expect(body.settings).toEqual({ commissionDefaultCents: 1500, realCallsRequired: 3, paidMonthsRequired: 2, demoMinutesDefault: 200 });
     }
     expect((await call('GET', '/owner/daycares/nope/money', BOSS)).status).toBe(404);
     // Support can't create or pay.
     expect((await call('POST', '/owner/daycares/mno/statements', SAM, { reason: REASON })).status).toBe(403);
+  });
+
+  it('a statement lists its lines, and a credit is never turned into a statement or marked paid', async () => {
+    await world('cq');
+    await seedRows(env, { daycare_ledger: [{ id: 'cq1', org_id: 'cqo', family_id: 'cqf', kind: 'clawback', amount_cents: -500, created_at: 1 }] });
+    const refused = await call('POST', '/owner/daycares/cqo/statements', BOSS, { reason: REASON });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as Json).error).toMatchObject({ code: 'INVALID', message: 'These lines add up to a credit. It stays until new commission outweighs it.' });
+    expect(await q('SELECT 1 FROM daycare_statement WHERE org_id = ?', 'cqo')).toEqual([]);
+    expect(await q('SELECT statement_id FROM daycare_ledger WHERE id = ?', 'cq1')).toEqual([{ statement_id: null }]);
+    // Exactly zero is allowed.
+    await seedRows(env, { daycare_ledger: [{ id: 'cq2', org_id: 'cqo', family_id: 'cqf', kind: 'commission', amount_cents: 500, created_at: 2 }] });
+    const made = (await (await call('POST', '/owner/daycares/cqo/statements', BOSS, { reason: REASON })).json()) as Json;
+    expect(made).toMatchObject({ lines: 2, totalCents: 0 });
+    const money = (await (await call('GET', '/owner/daycares/cqo/money', SAM)).json()) as Json;
+    expect(money.unassigned).toEqual([]);
+    expect(money.statements[0].lines.map((l: Json) => [l.kind, l.amountCents, l.familyLabel])).toEqual([['clawback', -500, "Kit's family"], ['commission', 500, "Kit's family"]]);
+    // A statement already stored with a negative total can't be marked paid.
+    await seedRows(env, { daycare_statement: [{ id: 'cqneg', org_id: 'cqo', period_month: '2026-02', total_cents: -500, status: 'open' }] });
+    const paid = await call('POST', '/owner/statements/cqneg/paid', BOSS, { reason: REASON, reference: 'PayPal', confirm: '-5.00' });
+    expect(paid.status).toBe(400);
+    expect(((await paid.json()) as Json).error).toMatchObject({ code: 'INVALID', message: "This statement is a credit, so there's nothing to pay." });
+    expect(await q('SELECT status FROM daycare_statement WHERE id = ?', 'cqneg')).toEqual([{ status: 'open' }]);
   });
 
   it('statement with no lines is refused', async () => {

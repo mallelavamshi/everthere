@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from 'react-router-dom';
+import type { OwnerDaycareDetail } from '@everthere/shared';
 import { api, useMe } from '../api';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
@@ -12,28 +13,7 @@ import { DaycareMoney, type DaycareMoneyView, type MoneySettings } from './Dayca
 
 type Ask = ReturnType<typeof useConfirmedAction>['ask'];
 
-type Detail = {
-  id: string;
-  name: string;
-  address: string | null;
-  timezone: string;
-  status: string;
-  licenceNumber: string | null;
-  state: string | null;
-  phone: string | null;
-  website: string | null;
-  directorName: string | null;
-  directorEmail: string | null;
-  rejectedReason: string | null;
-  createdByOwner: boolean;
-  approvedAt: number | null;
-  commissionCents: number | null;
-  staff: { userId: string; role: string; name: string; email: string }[];
-  classrooms: { id: string; name: string; children: number }[];
-  invites: { id: string; childName: string; status: string; sentAt: number; expiresAt: number }[];
-  directorInvite: 'sent' | 'used' | 'expired' | null;
-  demo: { familyId: string | null; hasAvatar: boolean; enabled: boolean; minutesUsed: number; minutesIncluded: number; minutesMonthly: number | null; topupSeconds: number };
-};
+type Detail = OwnerDaycareDetail;
 
 const ROLE: Record<string, string> = { admin: 'Director or admin', teacher: 'Teacher' };
 
@@ -57,7 +37,7 @@ function Details({ d }: { d: Detail }) {
         {row('Website', d.website)}
         {row('Director', d.directorName)}
         {row('Director email', d.directorEmail)}
-        {row('How it joined', d.createdByOwner ? 'Added by you' : 'Registered in the app by the director')}
+        {row('How it joined', d.createdByOwner ? 'Added by you' : 'Registered in the app')}
         {row('Approved on', d.approvedAt ? shortDate(d.approvedAt) : null)}
         {d.status === 'rejected' ? row('What the daycare was told', d.rejectedReason) : null}
       </dl>
@@ -143,7 +123,7 @@ function Actions({ d, ask }: { d: Detail; ask: Ask }) {
       {d.status === 'pending' ? (
         <div className="reject-box">
           <label htmlFor="public-reason">What the daycare will see</label>
-          <textarea id="public-reason" rows={2} value={publicReason} onChange={(e) => setPublicReason(e.target.value)} />
+          <textarea id="public-reason" rows={2} maxLength={500} value={publicReason} onChange={(e) => setPublicReason(e.target.value)} />
           <p className="muted">Write it in plain words, at least 5 characters. The daycare reads this exactly as typed.</p>
           <button
             type="button"
@@ -238,7 +218,7 @@ function TermsReadOnly({ d, s }: { d: Detail; s: MoneySettings }) {
 function Demo({ d, owner, ask }: { d: Detail; owner: boolean; ask: Ask }) {
   const demo = d.demo;
   const post = (suffix: string, body: unknown) => api(`/owner-api/owner/daycares/${d.id}/${suffix}`, { method: 'POST', body });
-  const approved = d.status === 'approved' || d.status === 'suspended';
+  const approved = d.status === 'approved';
   return (
     <section className="section">
       <h2>Demo</h2>
@@ -375,7 +355,7 @@ export function DaycarePage() {
           {m ? (owner ? <Terms key={JSON.stringify([d.commissionCents, d.demo.enabled, d.demo.minutesMonthly])} d={d} s={m.settings} ask={ask} /> : <TermsReadOnly d={d} s={m.settings} />) : null}
           <Demo d={d} owner={owner} ask={ask} />
           <Invites d={d} owner={owner} ask={ask} />
-          {m ? <DaycareMoney orgId={d.id} data={m} owner={owner} ask={ask} refresh={refresh} /> : null}
+          {m ? <DaycareMoney orgId={d.id} data={m} owner={owner} ask={ask} /> : null}
         </>
       ) : null}
       {dialog}

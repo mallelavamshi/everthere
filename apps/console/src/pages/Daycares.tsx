@@ -1,21 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
+import type { OwnerDaycareRow } from '@everthere/shared';
 import { api, useMe } from '../api';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
 import { shortDate } from '../ui/format';
 import { daycareStatus } from '../ui/words';
 
-export type DaycareRow = {
-  id: string;
-  name: string;
-  status: string;
-  state: string | null;
-  directorName: string | null;
-  createdByOwner: boolean;
-  approvedAt: number | null;
-  families: number;
-};
+type DaycareRow = OwnerDaycareRow;
 
 const TABS = [
   ['pending', 'Waiting for approval'],
@@ -30,9 +22,9 @@ export function Daycares() {
   const raw = params.get('tab');
   const tab: Tab = TABS.some(([k]) => k === raw) ? (raw as Tab) : 'pending';
   const owner = useMe().data?.role === 'owner';
-  const query = useQuery({ queryKey: ['daycares', tab], queryFn: () => api<{ daycares: DaycareRow[] }>(`/owner-api/owner/daycares?status=${tab}`) });
-  // The server sends oldest first. A waiting list is a queue, so it stays that way; the others show the newest first.
-  const rows = query.data ? (tab === 'pending' ? query.data.daycares : [...query.data.daycares].reverse()) : [];
+  const query = useQuery({ queryKey: ['daycares', tab], queryFn: () => api<{ daycares: DaycareRow[] }>(`/owner-api/owner/daycares?status=${tab}${tab === 'pending' ? '' : '&order=newest'}`) });
+  // A waiting list is a queue, so the oldest comes first; the other tabs ask the server for the newest first.
+  const rows = query.data?.daycares ?? [];
 
   return (
     <>
