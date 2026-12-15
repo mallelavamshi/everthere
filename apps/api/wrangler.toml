@@ -77,3 +77,7 @@ REQUIRE_PARENT_CONSENT = "1"
 # Production Napster resources are created later; empty means "not attached".
 NAPSTER_FAQ_COLLECTION_ID = ""
 NAPSTER_KNOWLEDGE_BASE_ID = ""
+# Owner console sign-in (Cloudflare Access). Fill in at the production-deploy task; empty values refuse every request.
+ACCESS_TEAM_DOMAIN = "REPLACE_WITH_TEAM.cloudflareaccess.com"
+ACCESS_AUD = "REPLACE_WITH_AUD"
+OWNER_EMAILS = ""

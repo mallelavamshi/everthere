@@ -1,0 +1,150 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { env } from 'cloudflare:workers';
+import { createOwnerApp } from '../src/owner/app';
+import { verifyAccessJwt } from '../src/owner/accessJwt';
+import type { Env } from '../src/env';
+import { authAs, makeApp, seedRows } from './helpers';
+import { makeAccessKeys, TEST_AUD, TEST_TEAM, type AccessKeys } from './ownerHelpers';
+
+let keys: AccessKeys;
+beforeAll(async () => {
+  keys = await makeAccessKeys();
+});
+
+const opts = () => ({ teamDomain: TEST_TEAM, aud: TEST_AUD, now: Date.now(), jwks: async () => keys.jwks });
+const ownerApp = () => createOwnerApp({ verify: (t) => verifyAccessJwt(t, opts()) });
+const withEnv = (extra: Partial<Env>): Env => ({ ...env, ...extra });
+const call = async (path: string, token: string | null, init: RequestInit = {}, e: Env = withEnv({ OWNER_EMAILS: 'boss@x.com' })) => {
+  const headers = new Headers(init.headers);
+  if (token) headers.set('Cf-Access-Jwt-Assertion', token);
+  if (init.body) headers.set('content-type', 'application/json');
+  return ownerApp().request(path, { ...init, headers }, e);
+};
+const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+
+describe('owner sign-in', () => {
+  it('an OWNER_EMAILS address is an owner (case-insensitive)', async () => {
+    const res = await call('/owner/me', await keys.mint({ email: 'Boss@X.com' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ email: 'boss@x.com', role: 'owner' });
+  });
+
+  it('a support staff row is support; a removed row is 403', async () => {
+    await seedRows(env, {
+      owner_staff: [
+        { email: 'sam@x.com', role: 'support', added_by: 'boss@x.com', added_at: 1 },
+        { email: 'gone@x.com', role: 'support', added_by: 'boss@x.com', added_at: 1, removed_at: 2 },
+      ],
+    });
+    const ok = await call('/owner/me', await keys.mint({ email: 'sam@x.com' }));
+    expect(await ok.json()).toEqual({ email: 'sam@x.com', role: 'support' });
+    expect((await call('/owner/me', await keys.mint({ email: 'gone@x.com' }))).status).toBe(403);
+    expect((await call('/owner/me', await keys.mint({ email: 'stranger@x.com' }))).status).toBe(403);
+  });
+
+  it.each([
+    ['expired', { exp: Math.floor(Date.now() / 1000) - 600 }],
+    ['wrong aud', { aud: ['other'] }],
+    ['wrong iss', { iss: 'https://evil.cloudflareaccess.com' }],
+    ['not yet valid', { nbf: Math.floor(Date.now() / 1000) + 3600 }],
+  ])('%s token is 401', async (_n, claims) => {
+    const token = await keys.mint({ email: 'boss@x.com', ...claims });
+    expect((await call('/owner/me', token)).status).toBe(401);
+    await expect(verifyAccessJwt(token, opts())).rejects.toThrow();
+  });
+
+  it('an unknown kid, a tampered token and a token signed by another key are 401', async () => {
+    const unknownKid = await keys.mint({ email: 'boss@x.com' }, { kid: 'nope' });
+    expect((await call('/owner/me', unknownKid)).status).toBe(401);
+    const good = await keys.mint({ email: 'boss@x.com' });
+    const [h, , s] = good.split('.');
+    const forgedBody = btoa(JSON.stringify({ iss: `https://${TEST_TEAM}`, aud: [TEST_AUD], email: 'x@x.com', exp: 9999999999 })).replace(/=+$/, '');
+    expect((await call('/owner/me', `${h}.${forgedBody}.${s}`)).status).toBe(401);
+    const other = await makeAccessKeys('k1');
+    expect((await call('/owner/me', await other.mint({ email: 'boss@x.com' }))).status).toBe(401);
+  });
+
+  it('a parent bearer token is refused and the refusal is logged', async () => {
+    const before = await count("SELECT COUNT(*) AS n FROM ops_event WHERE source = 'access'");
+    const res = await ownerApp().request('/owner/me', { headers: authAs('u1') }, withEnv({ OWNER_DEV_EMAIL: '' }));
+    expect(res.status).toBe(401);
+    expect(await count("SELECT COUNT(*) AS n FROM ops_event WHERE source = 'access'")).toBe(before + 1);
+  });
+
+  it('the dev email works only when set and no token is sent', async () => {
+    const res = await ownerApp().request('/owner/me', {}, withEnv({ OWNER_DEV_EMAIL: 'Dev@X.com' }));
+    expect(await res.json()).toEqual({ email: 'dev@x.com', role: 'owner' });
+  });
+
+  it('the default check fails closed when the Access settings are empty', async () => {
+    const res = await createOwnerApp().request(
+      '/owner/me',
+      { headers: { 'Cf-Access-Jwt-Assertion': await keys.mint({ email: 'boss@x.com' }) } },
+      withEnv({ ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '', OWNER_DEV_EMAIL: '' }),
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it('the public app has no /owner routes', async () => {
+    const app = makeApp();
+    expect((await app.request('/owner/me')).status).toBe(404);
+    expect((await app.request('/api/owner/me')).status).toBe(401);
+  });
+});
+
+describe('staff routes', () => {
+  it('support cannot add staff', async () => {
+    await seedRows(env, { owner_staff: [{ email: 'sup@x.com', role: 'support', added_by: 'b', added_at: 1 }] });
+    const res = await call('/owner/staff', await keys.mint({ email: 'sup@x.com' }), {
+      method: 'POST',
+      body: JSON.stringify({ email: 'new@x.com', role: 'support', reason: 'Needs access' }),
+    });
+    expect(res.status).toBe(403);
+    expect((await call('/owner/staff', await keys.mint({ email: 'sup@x.com' }))).status).toBe(403);
+  });
+
+  it('adding staff writes an audit row with no email in details', async () => {
+    const token = await keys.mint({ email: 'boss@x.com' });
+    const res = await call('/owner/staff', token, {
+      method: 'POST',
+      body: JSON.stringify({ email: 'Helper@X.com', role: 'support', reason: 'New support hire' }),
+    });
+    expect(res.status).toBe(200);
+    const row = await env.DB.prepare('SELECT * FROM owner_staff WHERE email = ?').bind('helper@x.com').first<Record<string, unknown>>();
+    expect(row).toMatchObject({ role: 'support', added_by: 'boss@x.com', removed_at: null });
+    const audit = await env.DB
+      .prepare("SELECT * FROM audit_log WHERE action = 'staff.add' ORDER BY at DESC LIMIT 1")
+      .first<{ actor_email: string; target_id: string; details_json: string; reason: string }>();
+    expect(audit!.actor_email).toBe('boss@x.com');
+    expect(audit!.reason).toBe('New support hire');
+    expect(JSON.parse(audit!.details_json)).toEqual({ role: 'support' });
+    expect(audit!.details_json).not.toContain('@');
+    expect(audit!.target_id).not.toContain('@');
+    const list = (await (await call('/owner/staff', token)).json()) as { staff: { email: string }[] };
+    expect(list.staff.map((s) => s.email)).toContain('helper@x.com');
+  });
+
+  it('changes a role, removes a member, refuses removing yourself, and re-adds a removed member', async () => {
+    const token = await keys.mint({ email: 'boss@x.com' });
+    await seedRows(env, { owner_staff: [{ email: 'mid@x.com', role: 'support', added_by: 'b', added_at: 1 }] });
+    const patch = await call('/owner/staff/mid%40x.com', token, { method: 'PATCH', body: JSON.stringify({ role: 'owner', reason: 'Promoted' }) });
+    expect(patch.status).toBe(200);
+    expect((await env.DB.prepare('SELECT role FROM owner_staff WHERE email = ?').bind('mid@x.com').first<{ role: string }>())!.role).toBe('owner');
+    const del = await call('/owner/staff/mid%40x.com', token, { method: 'DELETE', body: JSON.stringify({ reason: 'Left the team' }) });
+    expect(del.status).toBe(200);
+    expect((await call('/owner/me', await keys.mint({ email: 'mid@x.com' }))).status).toBe(403);
+    const self = await call('/owner/staff/boss%40x.com', token, { method: 'DELETE', body: JSON.stringify({ reason: 'Remove myself' }) });
+    expect(self.status).toBe(400);
+    const missing = await call('/owner/staff/ghost%40x.com', token, { method: 'DELETE', body: JSON.stringify({ reason: 'Not there' }) });
+    expect(missing.status).toBe(404);
+    const readd = await call('/owner/staff', token, { method: 'POST', body: JSON.stringify({ email: 'mid@x.com', role: 'support', reason: 'Came back' }) });
+    expect(readd.status).toBe(200);
+    expect((await call('/owner/me', await keys.mint({ email: 'mid@x.com' }))).status).toBe(200);
+  });
+
+  it('rejects a bad email or role', async () => {
+    const token = await keys.mint({ email: 'boss@x.com' });
+    const bad = await call('/owner/staff', token, { method: 'POST', body: JSON.stringify({ email: 'nope', role: 'god', reason: 'Testing' }) });
+    expect(bad.status).toBe(400);
+  });
+});

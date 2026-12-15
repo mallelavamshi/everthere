@@ -132,6 +132,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   return app;
 }
 
+export { OwnerApi } from './owner/entrypoint';
+
 export const app = createApp();
 
 export default {

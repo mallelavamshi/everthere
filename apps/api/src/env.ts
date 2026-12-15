@@ -24,6 +24,13 @@ export interface Env {
   BILLING_ENABLED?: string;
   /** '1': the first child needs the parent's consent (production only); unset: off (the published hackathon app never asks). */
   REQUIRE_PARENT_CONSENT?: string;
+  /** Cloudflare Access team domain and application audience for the owner console; empty: every owner request is refused. */
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+  /** Comma-separated staff emails that are always owners. */
+  OWNER_EMAILS?: string;
+  /** Local dev only: signs requests without an Access token in as this owner. Never set in production. */
+  OWNER_DEV_EMAIL?: string;
   // secrets
   /** Authorization header RevenueCat sends to the webhook; validated where used. */
   REVENUECAT_WEBHOOK_AUTH?: string;
