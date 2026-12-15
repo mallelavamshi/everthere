@@ -6,3 +6,4 @@ export * from './prompt';
 export * from './time';
 export * from './api';
 export * from './owner';
+export * from './prices';

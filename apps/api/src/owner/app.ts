@@ -10,6 +10,7 @@ import type { Staff } from './audit';
 import { resolveStaff } from './staff';
 import { staffRoutes } from './routes/staff';
 import { healthRoutes } from './routes/health';
+import { overviewRoutes } from './routes/overview';
 import type { OwnerAppEnv } from './roles';
 
 export { requireRole } from './roles';
@@ -65,5 +66,6 @@ export function createOwnerApp(opts: OwnerAppOptions = {}) {
   app.get('/owner/me', (c) => c.json({ email: c.get('staff').email, role: c.get('staff').role }));
   app.route('/', staffRoutes);
   app.route('/', healthRoutes);
+  app.route('/', overviewRoutes);
   return app;
 }
