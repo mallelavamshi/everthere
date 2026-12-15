@@ -1,6 +1,9 @@
 import { Hono } from 'hono';
 import { InviteCodeBody, InviteCreateBody, InviteRedeemBody } from '@everthere/shared';
+import { z } from 'zod';
 import type { AppEnv, Env } from '../env';
+import { clerkVerifiedEmail, type VerifiedEmailFetcher } from '../auth/clerkAdmin';
+import { acceptDirectorInvite } from '../services/daycares';
 import { apiError } from '../http';
 import { forbidNanny, isParentOf } from '../auth/access';
 import { assertPinFormat, hashPin } from '../auth/acting';
@@ -55,6 +58,30 @@ async function limitInviteTries(env: Env, userId: string): Promise<void> {
   if (!(await hitRateLimit(env, `invite-try:${userId}`, INVITE_TRY_LIMIT, INVITE_TRY_WINDOW_MS))) {
     throw apiError('RATE_LIMITED', 'Too many tries. Please wait a minute and try again.');
   }
+}
+
+const DirectorAcceptBody = z.object({ token: z.string().trim().min(16).max(128) });
+
+/**
+ * A daycare director accepts the invite we emailed: their verified email must be the invited one, then they become an
+ * admin of the daycare. Shares the invite-try budget so a token can't be guessed by brute force.
+ */
+export function directorInviteRoutes(opts: { fetchVerifiedEmail?: VerifiedEmailFetcher } = {}) {
+  const r = new Hono<AppEnv>();
+  r.post('/invites/director/accept', forbidNanny, async (c) => {
+    const userId = c.var.userId;
+    await limitInviteTries(c.env, userId);
+    const { token } = DirectorAcceptBody.parse(await readJson(c));
+    let verified: string | null;
+    try {
+      verified = await (opts.fetchVerifiedEmail ?? clerkVerifiedEmail(c.env))(userId);
+    } catch {
+      throw apiError('INTERNAL', "We couldn't check your email just now. Please try again.");
+    }
+    const { orgId } = await acceptDirectorInvite(c.env, userId, token, verified, Date.now());
+    return c.json({ ok: true, orgId });
+  });
+  return r;
 }
 
 inviteRoutes.post('/invites/peek', forbidNanny, async (c) => {

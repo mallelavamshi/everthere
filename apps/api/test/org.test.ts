@@ -99,7 +99,8 @@ describe('self-signup status', () => {
     const res = await makeAppFor({ ...env, DEMO_ENABLED: '0' }, '/api/orgs', {
       method: 'POST',
       headers: { ...authAs('ogS2'), 'content-type': 'application/json' },
-      body: JSON.stringify(ORG),
+      // Production needs the registration details (see daycares.test.ts for the refusal).
+      body: JSON.stringify({ ...ORG, licenceNumber: 'L-1', state: 'TX', phone: '555-0100', directorName: 'Dee' }),
     });
     expect(res.status).toBe(201);
     const { id } = await json<{ id: string }>(res);

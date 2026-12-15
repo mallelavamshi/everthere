@@ -33,7 +33,13 @@ export interface Env {
   OWNER_EMAILS?: string;
   /** Local dev only: signs requests without an Access token in as this owner. Never set in production. */
   OWNER_DEV_EMAIL?: string;
+  /** Where owner emails come from, the support address families see, and the host of `/i/<token>` links. Empty: email is off. */
+  EMAIL_FROM?: string;
+  SUPPORT_EMAIL?: string;
+  APP_LINK_HOST?: string;
   // secrets
+  /** Resend API key for owner emails (director invites, approvals); validated where used. */
+  EMAIL_API_KEY?: string;
   /** Authorization header RevenueCat sends to the webhook; validated where used. */
   REVENUECAT_WEBHOOK_AUTH?: string;
   /** Firebase service account JSON for FCM push; validated where used. */

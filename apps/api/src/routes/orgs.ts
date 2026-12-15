@@ -8,11 +8,20 @@ import { readyAvatarsByChild, type ReadyAvatar } from '../lib/readyAvatars';
 import { newId } from '../lib/ids';
 import { orgDayStart, orgMonthStart } from '../lib/orgTime';
 import { forbidDemo, forbidDemoChange } from '../auth/demo';
+import { requireApproved } from '../services/daycares';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
 
 export const orgRoutes = new Hono<AppEnv>();
 
-type OrgRow = { id: string; name: string; address: string | null; timezone: string; logo_key: string | null };
+type OrgRow = {
+  id: string;
+  name: string;
+  address: string | null;
+  timezone: string;
+  logo_key: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'suspended';
+  rejected_reason: string | null;
+};
 const orgView = async (env: Env, r: OrgRow) => ({
   id: r.id,
   name: r.name,
@@ -21,6 +30,10 @@ const orgView = async (env: Env, r: OrgRow) => ({
   logoKey: r.logo_key,
   /** Signed, 1 hour: the app shows the logo with this and never builds a media URL itself. */
   logoUrl: r.logo_key ? await signMediaUrl(env, r.logo_key, MEDIA_URL_TTL_MS) : null,
+  status: r.status,
+  rejectedReason: r.rejected_reason,
+  /** Families join with an enrollment code on the hackathon stack and by emailed invite in production. */
+  inviteMode: env.DEMO_ENABLED === '0' ? ('email' as const) : ('code' as const),
 });
 
 const KEY_TAIL = /^[A-Za-z0-9_-]{21}\.(jpg|png|webp)$/;
@@ -31,7 +44,7 @@ function assertOwnLogoKey(key: string, orgId: string): void {
 }
 
 async function loadOrg(env: Env, orgId: string): Promise<OrgRow> {
-  const org = await env.DB.prepare('SELECT id, name, address, timezone, logo_key FROM org WHERE id = ?').bind(orgId).first<OrgRow>();
+  const org = await env.DB.prepare('SELECT id, name, address, timezone, logo_key, status, rejected_reason FROM org WHERE id = ?').bind(orgId).first<OrgRow>();
   if (!org) throw apiError('NOT_FOUND', 'Organization not found');
   return org;
 }
@@ -40,16 +53,45 @@ async function loadOrg(env: Env, orgId: string): Promise<OrgRow> {
 
 orgRoutes.post('/orgs', forbidNanny, async (c) => {
   const body = OrgBody.parse(await readJson(c));
+  // Production daycares are reviewed by the owner, so the registration details are required there.
+  const production = c.env.DEMO_ENABLED === '0';
+  if (production && !(body.licenceNumber && body.state && body.phone && body.directorName)) {
+    throw apiError('INVALID', 'Please fill in your licence number, state, phone number and the director\'s name.');
+  }
   const id = newId();
-  // No logo on create: logo keys are logo/<orgId>/..., so the logo is uploaded and set with PATCH afterwards.
-  const row: OrgRow = { id, name: body.name, address: body.address, timezone: body.timezone, logo_key: null };
   // The hackathon stack approves a new daycare at once; production starts it pending (the owner console approves it).
   const now = Date.now();
-  const approved = c.env.DEMO_ENABLED !== '0';
+  const approved = !production;
+  // No logo on create: logo keys are logo/<orgId>/..., so the logo is uploaded and set with PATCH afterwards.
+  const row: OrgRow = {
+    id,
+    name: body.name,
+    address: body.address,
+    timezone: body.timezone,
+    logo_key: null,
+    status: approved ? 'approved' : 'pending',
+    rejected_reason: null,
+  };
   await c.env.DB.batch([
     c.env.DB
-      .prepare('INSERT INTO org (id, name, logo_key, address, timezone, status, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(row.id, row.name, row.logo_key, row.address, row.timezone, approved ? 'approved' : 'pending', approved ? now : null),
+      .prepare(
+        `INSERT INTO org (id, name, logo_key, address, timezone, status, approved_at, licence_number, state, phone, website, director_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        row.id,
+        row.name,
+        row.logo_key,
+        row.address,
+        row.timezone,
+        row.status,
+        approved ? now : null,
+        body.licenceNumber ?? null,
+        body.state ?? null,
+        body.phone ?? null,
+        body.website || null,
+        body.directorName ?? null,
+      ),
     c.env.DB.prepare(`INSERT INTO org_member (org_id, user_id, role) VALUES (?, ?, 'admin')`).bind(id, c.var.userId),
   ]);
   return c.json({ ...(await orgView(c.env, row)), role: 'admin' as const }, 201);
@@ -194,6 +236,7 @@ orgRoutes.post('/orgs/:id/enrollments', async (c) => {
   const orgId = c.req.param('id');
   const userId = c.var.userId;
   await requireAdminOf(c.env, userId, orgId);
+  await requireApproved(c.env, orgId); // families can't be invited until the owner approves the daycare
   const body = EnrollmentBody.parse(await readJson(c));
   const cl = await c.env.DB.prepare('SELECT org_id FROM classroom WHERE id = ?').bind(body.classroomId).first<{ org_id: string }>();
   if (!cl || cl.org_id !== orgId) throw apiError('INVALID', 'classroomId is not a classroom of this organization');

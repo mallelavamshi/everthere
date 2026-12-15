@@ -214,6 +214,17 @@ export const OrgBody = z
     name: z.string().trim().min(1).max(80),
     address: z.string().trim().max(200),
     timezone: ianaZone,
+    // Registration details: optional on the hackathon stack; the route requires them when DEMO_ENABLED is '0'.
+    licenceNumber: z.string().trim().min(1).max(50).optional(),
+    state: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{2}$/, 'must be a 2-letter US state')
+      .optional(),
+    phone: z.string().trim().min(1).max(30).optional(),
+    website: z.string().trim().max(200).optional(),
+    directorName: z.string().trim().min(1).max(80).optional(),
   })
   .strict();
 

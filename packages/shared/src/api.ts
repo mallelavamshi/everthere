@@ -238,6 +238,12 @@ export interface OrgView {
   timezone: string;
   logoKey: string | null;
   logoUrl: string | null;
+  /** 'pending' and 'rejected' daycares can set up rooms and staff but not invite families or start calls. */
+  status: 'pending' | 'approved' | 'rejected' | 'suspended';
+  /** The plain reason the owner gave when rejecting; null otherwise. */
+  rejectedReason: string | null;
+  /** 'code': families join with an enrollment code (hackathon). 'email': they are invited by email (production). */
+  inviteMode: 'email' | 'code';
   role: 'admin' | 'teacher';
 }
 

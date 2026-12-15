@@ -6,7 +6,10 @@ import { authMiddleware, isPublicPath, type ProfileFetcher, type Verifier } from
 import { meRoutes } from './routes/me';
 import { accountRoutes } from './routes/account';
 import type { AuthUserDeleter } from './services/erase';
-import { inviteRoutes } from './routes/invites';
+import { directorInviteRoutes, inviteRoutes } from './routes/invites';
+import { suspendedOrgGate } from './services/daycares';
+import type { VerifiedEmailFetcher } from './auth/clerkAdmin';
+import type { EmailSender } from './services/email';
 import { familyRoutes } from './routes/families';
 import { childRoutes } from './routes/children';
 import { caregiverRoutes } from './routes/caregivers';
@@ -57,6 +60,10 @@ export type CreateAppOptions = {
   signInToken?: SignInTokenMinter;
   /** Clerk Backend API calls for nanny logins (create, revoke sessions, delete); defaults to the real API. */
   clerkAdmin?: ClerkAdmin;
+  /** The verified primary email of a signed-in user, for director invites; defaults to the Clerk Backend API. */
+  fetchVerifiedEmail?: VerifiedEmailFetcher;
+  /** Email sender (Resend by default); shared with the owner app, which sends the director and approval emails. */
+  email?: EmailSender;
   /** Push sender for notifications (avatar ready, call started, summaries, flags, usage); defaults to FCM (notifyUsers). */
   push?: PushSender;
   /** Tests only: mount extra routes after all middleware. */
@@ -95,9 +102,12 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.use('/api/*', (c, next) => (isPublicPath(c.req.path) ? next() : auth(c, next)));
   // Shared-tablet acting (X-Acting-Token): after auth; sets c.var.actingUserId only for a fully valid token.
   app.use('/api/*', actingMiddleware);
+  // A suspended daycare's staff lose its org routes (GET /api/orgs/:id stays open to show the status).
+  app.use('/api/*', suspendedOrgGate);
   app.route('/api', meRoutes);
   app.route('/api', accountRoutes({ napsterDeleteSession: opts.napsterDeleteSession, napster: opts.napster, deleteAuthUser: opts.deleteAuthUser, clerkAdmin: opts.clerkAdmin }));
   app.route('/api', inviteRoutes);
+  app.route('/api', directorInviteRoutes({ fetchVerifiedEmail: opts.fetchVerifiedEmail }));
   app.route('/api', familyRoutes);
   app.route('/api', childRoutes({ napsterDeleteSession: opts.napsterDeleteSession }));
   app.route('/api', avatarRoutes({ napster: opts.napster, push: opts.push }));

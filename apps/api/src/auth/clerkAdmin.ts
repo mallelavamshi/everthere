@@ -70,3 +70,24 @@ export function clerkAdmin(env: Pick<Env, 'CLERK_SECRET_KEY'>, fetchImpl: typeof
     },
   };
 }
+
+/** The user's verified primary email (lowercase), or null when it has none or it is not verified. Injectable; never logs. */
+export type VerifiedEmailFetcher = (userId: string) => Promise<string | null>;
+
+/** Production fetcher: Clerk Backend API `GET /v1/users/:id`. Throws on a non-2xx; the response is never logged. */
+export function clerkVerifiedEmail(env: Pick<Env, 'CLERK_SECRET_KEY'>, fetchImpl: typeof fetch = fetch): VerifiedEmailFetcher {
+  return async (userId) => {
+    const res = await fetchImpl(`${CLERK_API}/users/${encodeURIComponent(userId)}`, {
+      headers: { Authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`Clerk get user failed (${res.status}: ${await errorCodes(res)})`);
+    const u = (await res.json().catch(() => null)) as {
+      primary_email_address_id?: unknown;
+      email_addresses?: { id?: unknown; email_address?: unknown; verification?: { status?: unknown } | null }[];
+    } | null;
+    const primary = (u?.email_addresses ?? []).find((e) => e.id === u?.primary_email_address_id);
+    if (!primary || primary.verification?.status !== 'verified' || typeof primary.email_address !== 'string') return null;
+    return primary.email_address.trim().toLowerCase() || null;
+  };
+}
