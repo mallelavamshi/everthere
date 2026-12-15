@@ -1,0 +1,44 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { ApiError, useMe } from './api';
+import { Layout, NAV } from './ui/Layout';
+
+function Placeholder({ title }: { title: string }) {
+  return (
+    <>
+      <h1>{title}</h1>
+      <p className="empty">Coming soon.</p>
+    </>
+  );
+}
+
+export function App() {
+  const me = useMe();
+  if (me.isPending) return <p className="screen-message">Loading…</p>;
+  if (me.isError) {
+    if (me.error instanceof ApiError && me.error.status === 403) {
+      return (
+        <div className="screen-message">
+          <h1>You don't have access to this console</h1>
+          <p>Ask an owner to add you to the staff list.</p>
+        </div>
+      );
+    }
+    return (
+      <div className="screen-message">
+        <h1>Something went wrong</h1>
+        <p>{me.error instanceof Error ? me.error.message : 'Please try again.'}</p>
+      </div>
+    );
+  }
+  const owner = me.data.role === 'owner';
+  return (
+    <Routes>
+      <Route element={<Layout me={me.data} />}>
+        {NAV.filter((n) => !n.ownerOnly || owner).map((n) => (
+          <Route key={n.to} path={n.to} element={<Placeholder title={n.label} />} />
+        ))}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+}

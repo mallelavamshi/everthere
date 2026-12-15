@@ -44,6 +44,7 @@ import { scheduled } from './cron';
 import type { NapsterClient } from './napster/client';
 import type { MetaText } from './meta/client';
 import type { AiRunner } from './services/summary';
+import { createOwnerApp } from './owner/app';
 
 export type CreateAppOptions = {
   verify?: Verifier;
@@ -143,6 +144,25 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.route('/', publicMediaRoutes);
   // Public by design (outside /api): the emailed invite links and the Android App Links file.
   app.route('/', linkRoutes);
+  // Local development only: the owner API under /owner-dev/* so the console's dev server can reach it through
+  // `wrangler dev`. Mounted only with OWNER_DEV_EMAIL set AND ACCESS_TEAM_DOMAIN empty; 404 otherwise, so a
+  // production Worker with Access configured never exposes it, even if the var is set by mistake.
+  app.all('/owner-dev/*', (c, next) => {
+    if (!c.env.OWNER_DEV_EMAIL || c.env.ACCESS_TEAM_DOMAIN) return next();
+    const url = new URL(c.req.url);
+    url.pathname = url.pathname.replace(/^\/owner-dev/, '/owner');
+    let ctx: ExecutionContext | undefined;
+    try {
+      ctx = c.executionCtx as unknown as ExecutionContext;
+    } catch {
+      ctx = undefined; // app.request() in tests has none
+    }
+    return createOwnerApp({ clerkAdmin: opts.clerkAdmin, push: opts.push, email: opts.email }).fetch(
+      new Request(url, c.req.raw),
+      c.env,
+      ctx,
+    );
+  });
   opts.extraRoutes?.(app);
   return app;
 }

@@ -1,0 +1,26 @@
+name = "everthere-console"
+main = "src/worker.ts"
+compatibility_date = "2026-08-01"
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[services]]
+binding = "OWNER_API"
+service = "everthere-api"
+entrypoint = "OwnerApi"
+
+[env.production]
+name = "everthere-console-prod"
+
+[env.production.assets]
+directory = "dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[env.production.services]]
+binding = "OWNER_API"
+service = "everthere-api-prod"
+entrypoint = "OwnerApi"
