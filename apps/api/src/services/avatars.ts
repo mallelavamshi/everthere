@@ -593,17 +593,26 @@ export async function isLibraryAvatar(env: Pick<Env, 'DB'>, a: Pick<AvatarRow, '
  * library avatar is refused.
  */
 export async function retireAvatarNow(env: Env, napster: AvatarNapster, avatar: AvatarRow, now: number, extra: D1PreparedStatement[] = []): Promise<void> {
-  if (await isLibraryAvatar(env, avatar)) throw apiError('INVALID', 'This avatar is part of the demo library. Remove it from the library first.');
+  if (await isLibraryAvatar(env, avatar)) throw apiError('INVALID', 'This avatar is used as a demo avatar. Remove it from the demo library first.');
   if (await env.DB.prepare(`SELECT 1 AS x FROM avatar a WHERE a.id = ? AND ${LIVE_SESSION_ON('a.id')}`).bind(avatar.id).first()) {
     throw apiError('INVALID', 'End the live call first.');
   }
-  if (avatar.napster_agent_id) {
+  // A source avatar taken out of the library can still be a daycare's demo avatar: its agent and companion stay then.
+  const sharedWithDemo =
+    (await env.DB
+      .prepare(
+        `SELECT 1 AS x FROM avatar WHERE id <> ?1 AND status <> 'retired'
+           AND ((?2 IS NOT NULL AND napster_agent_id = ?2) OR (?3 IS NOT NULL AND napster_companion_id = ?3)) LIMIT 1`,
+      )
+      .bind(avatar.id, avatar.napster_agent_id, avatar.napster_companion_id)
+      .first()) !== null;
+  if (avatar.napster_agent_id && !sharedWithDemo) {
     await napster.deleteAgent(avatar.napster_agent_id).catch((e) => {
       console.error('retire: deleteAgent failed', avatar.id, avatar.napster_agent_id, e);
       return recordOps(env, { source: 'napster', kind: 'deleteAgent_failed', detail: `avatar ${avatar.id} agent ${avatar.napster_agent_id}` }, now);
     });
   }
-  if (avatar.napster_companion_id) {
+  if (avatar.napster_companion_id && !sharedWithDemo) {
     await napster.deleteCompanion(avatar.napster_companion_id).catch((e) => {
       console.error('retire: deleteCompanion failed', avatar.id, avatar.napster_companion_id, e);
       return recordOps(env, { source: 'napster', kind: 'deleteCompanion_failed', detail: `avatar ${avatar.id} companion ${avatar.napster_companion_id}` }, now);

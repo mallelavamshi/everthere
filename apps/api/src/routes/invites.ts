@@ -262,7 +262,12 @@ async function prepareLink(env: Env, a: LinkArgs, guard: LinkGuard): Promise<Lin
     if (!(await isParentOf(env, a.userId, a.existingChildId))) throw apiError('FORBIDDEN', 'Not a parent of this child');
     childId = a.existingChildId;
     // The child's own family is the one that joins the daycare (and is checked for a plan below).
-    const own = await env.DB.prepare('SELECT family_id FROM child WHERE id = ?').bind(childId).first<{ family_id: string }>();
+    const own = await env.DB
+      .prepare('SELECT c.family_id, f.kind FROM child c JOIN family f ON f.id = c.family_id WHERE c.id = ?')
+      .bind(childId)
+      .first<{ family_id: string; kind: string }>();
+    // A daycare's demo child belongs to that daycare's demo only: it can't be invited or linked to anything else.
+    if (own?.kind === 'daycare_demo') throw apiError('INVALID', "The demo child can't be added to a daycare.");
     familyId = own?.family_id ?? familyId;
     familyIsNew = false;
   } else {

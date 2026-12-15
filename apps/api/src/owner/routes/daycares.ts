@@ -6,6 +6,8 @@ import { apiError, readJson } from '../../http';
 import { notifyUsers, type PushSender } from '../../services/notify';
 import { newId } from '../../lib/ids';
 import { recordOps } from '../../services/ops';
+import { createDaycareDemo, demoAllowance, demoIds, demoWindow } from '../../services/daycareDemo';
+import { MEDIA_URL_TTL_MS, signMediaUrl } from '../../routes/media';
 import {
   approveDaycare,
   directorInvite,
@@ -17,7 +19,7 @@ import {
   unsuspendDaycare,
 } from '../../services/daycares';
 import { resendSender, type EmailSender } from '../../services/email';
-import { auditedBatch } from '../audit';
+import { auditedBatch, auditStmtIf } from '../audit';
 import { requireConfirm } from '../confirm';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
@@ -42,6 +44,9 @@ const TermsBody = z.object({
   reason: Reason,
 });
 
+const TopupBody = z.object({ minutes: z.number().int().min(1).max(1000), reason: Reason });
+const AddDemoAvatarBody = z.object({ avatarId: z.string().min(1).max(100), reason: Reason });
+
 type OrgDetails = {
   id: string;
   name: string;
@@ -62,6 +67,7 @@ type OrgDetails = {
   demo_enabled: number;
   demo_minutes_monthly: number | null;
   demo_topup_seconds: number;
+  demo_topup_window_start: number | null;
 };
 
 export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; demo?: (orgId: string) => Promise<void> } = {}) {
@@ -70,6 +76,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
   const readers = requireRole('owner', 'support');
   const email = (env: Env): EmailSender => opts.email ?? resendSender(env);
   const push: PushSender = opts.push ?? notifyUsers;
+  const makeDemo = (env: Env) => opts.demo ?? (async (orgId: string) => void (await createDaycareDemo(env, orgId, Date.now())));
 
   r.get('/owner/daycares', readers, async (c) => {
     const status = c.req.query('status');
@@ -114,6 +121,24 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       DB.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM daycare_ledger WHERE org_id = ?').bind(id).first<{ total: number }>(),
     ]);
     const now = Date.now();
+    const demoFam = await DB.prepare(`SELECT id FROM family WHERE kind = 'daycare_demo' AND org_id = ?`).bind(id).first<{ id: string }>();
+    // Always an object (the switch and the monthly amount belong to the daycare); familyId is null until its demo exists.
+    const demo = {
+      familyId: demoFam?.id ?? null,
+      hasAvatar: false,
+      enabled: org.demo_enabled === 1,
+      minutesUsed: 0,
+      minutesIncluded: 0,
+      minutesMonthly: org.demo_minutes_monthly,
+      topupSeconds: org.demo_topup_seconds,
+    };
+    if (demoFam) {
+      const [allow, avatar] = await Promise.all([
+        demoAllowance(c.env, { ...org, approved_at: org.approved_at ?? now }, now, demoFam.id),
+        DB.prepare('SELECT 1 AS x FROM avatar WHERE id = ?').bind(demoIds(id).avatarId).first(),
+      ]);
+      Object.assign(demo, { hasAvatar: avatar !== null, minutesUsed: Math.floor(allow.used / 60), minutesIncluded: Math.floor(allow.included / 60) });
+    }
     return c.json({
       id: org.id,
       name: org.name,
@@ -136,7 +161,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       invites: invites.results.map((i) => ({ id: i.id, childName: i.child_name, status: i.status, sentAt: i.sent_at, expiresAt: i.expires_at })),
       directorInvite: directorInviteRow ? (directorInviteRow.used_at != null ? 'used' : directorInviteRow.expires_at <= now ? 'expired' : 'sent') : null,
       referrals: Object.fromEntries(referrals.results.map((x) => [x.status, x.n])),
-      demo: { enabled: org.demo_enabled === 1, minutesMonthly: org.demo_minutes_monthly, topupSeconds: org.demo_topup_seconds },
+      demo,
       ledgerTotalCents: ledger?.total ?? 0,
     });
   });
@@ -178,6 +203,12 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       ],
       now,
     );
+    // Created approved, so its demo is made now, the same way as on approval (a failure never undoes the daycare).
+    try {
+      await makeDemo(c.env)(id);
+    } catch (e) {
+      await recordOps(c.env, { source: 'api', kind: 'demo_setup_failed', detail: e instanceof Error ? e.name : 'error' });
+    }
     let emailSent = true;
     try {
       await email(c.env).send(directorInviteEmail(c.env, { to: body.directorEmail, directorName: body.directorName, orgName: body.name, token: invite.token }));
@@ -227,7 +258,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
     await approveDaycare(c.env, c.req.param('id'), c.get('staff'), body.reason, Date.now(), {
       email: email(c.env),
       push,
-      demo: opts.demo ?? (async () => {}),
+      demo: makeDemo(c.env),
     });
     return c.json({ ok: true });
   });
@@ -273,6 +304,97 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
           .bind(body.commissionCents, body.demoEnabled ? 1 : 0, body.demoMinutesMonthly, org.id),
       ],
     );
+    return c.json({ ok: true });
+  });
+
+  // Adds minutes to the daycare's demo for the current month only (a new month starts from the monthly amount again).
+  r.post('/owner/daycares/:id/demo-topup', ownerOnly, async (c) => {
+    const body = TopupBody.parse(await readJson(c));
+    const org = await c.env.DB.prepare('SELECT id, approved_at FROM org WHERE id = ?').bind(c.req.param('id')).first<{ id: string; approved_at: number | null }>();
+    if (!org) throw apiError('NOT_FOUND', 'Not found');
+    if (org.approved_at == null) throw apiError('INVALID', "This daycare isn't approved yet, so it has no demo.");
+    const now = Date.now();
+    const { start } = demoWindow(org.approved_at, now);
+    await auditedBatch(
+      c.env,
+      c.get('staff'),
+      { action: 'daycare.demo_topup', targetType: 'org', targetId: org.id, reason: body.reason, details: { minutes: body.minutes, windowStart: start } },
+      [
+        // One statement, so two top-ups at once both land: in the same window it adds, in a new one it starts over.
+        c.env.DB
+          .prepare(
+            `UPDATE org SET demo_topup_seconds = CASE WHEN demo_topup_window_start = ?1 THEN demo_topup_seconds ELSE 0 END + ?2,
+                            demo_topup_window_start = ?1 WHERE id = ?3`,
+          )
+          .bind(start, body.minutes * 60, org.id),
+      ],
+      now,
+    );
+    return c.json({ ok: true });
+  });
+
+  // ---- the shared demo-avatar library ----------------------------------------------------------------------------
+
+  r.get('/owner/demo-avatars', readers, async (c) => {
+    const { results } = await c.env.DB
+      .prepare(
+        `SELECT d.id, d.parent_title, d.photo_key, d.added_at,
+           (SELECT COUNT(DISTINCT f.org_id) FROM avatar a
+              JOIN family_member fm ON fm.user_id = a.user_id
+              JOIN family f ON f.id = fm.family_id AND f.kind = 'daycare_demo'
+            WHERE a.napster_agent_id = d.napster_agent_id) AS used_by
+         FROM demo_avatar d WHERE d.removed_at IS NULL ORDER BY d.added_at, d.id`,
+      )
+      .all<{ id: string; parent_title: string; photo_key: string | null; added_at: number; used_by: number }>();
+    const avatars = await Promise.all(
+      results.map(async (d) => ({
+        id: d.id,
+        parentTitle: d.parent_title,
+        ...(d.photo_key ? { photoUrl: await signMediaUrl(c.env, d.photo_key, MEDIA_URL_TTL_MS) } : {}),
+        addedAt: d.added_at,
+        usedBy: d.used_by,
+      })),
+    );
+    return c.json({ avatars });
+  });
+
+  // "Use as a demo avatar": copies an approved avatar's Napster agent into the library.
+  r.post('/owner/demo-avatars', ownerOnly, async (c) => {
+    const body = AddDemoAvatarBody.parse(await readJson(c));
+    const a = await c.env.DB
+      .prepare('SELECT id, status, napster_agent_id, napster_companion_id, photo_key, parent_title, disabled_at FROM avatar WHERE id = ?')
+      .bind(body.avatarId)
+      .first<{ id: string; status: string; napster_agent_id: string | null; napster_companion_id: string | null; photo_key: string | null; parent_title: string; disabled_at: number | null }>();
+    if (!a) throw apiError('NOT_FOUND', 'Not found');
+    if (a.status !== 'approved' || !a.napster_agent_id) throw apiError('INVALID', 'Only an approved avatar can be used as a demo avatar.');
+    if (a.disabled_at != null) throw apiError('INVALID', 'This avatar is switched off.');
+    const now = Date.now();
+    const id = newId();
+    const free = `NOT EXISTS (SELECT 1 FROM demo_avatar WHERE removed_at IS NULL AND napster_agent_id = ?)`;
+    const results = await c.env.DB.batch([
+      auditStmtIf(c.env, c.get('staff'), { action: 'demo_avatar.add', targetType: 'demo_avatar', targetId: id, reason: body.reason, details: { avatarId: a.id } }, now, free, [a.napster_agent_id]),
+      c.env.DB
+        .prepare(
+          `INSERT INTO demo_avatar (id, source_avatar_id, napster_agent_id, napster_companion_id, photo_key, parent_title, added_at)
+           SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${free}`,
+        )
+        .bind(id, a.id, a.napster_agent_id, a.napster_companion_id, a.photo_key, a.parent_title.trim() || 'Mom', now, a.napster_agent_id),
+    ]);
+    if (results[1]?.meta.changes !== 1) throw apiError('INVALID', 'That avatar is already in the demo library.');
+    return c.json({ id }, 201);
+  });
+
+  // Takes an avatar out of the library. Daycares that already have it keep their copy.
+  r.delete('/owner/demo-avatars/:id', ownerOnly, async (c) => {
+    const id = c.req.param('id');
+    const body = ReasonBody.parse(await readJson(c));
+    const live = `EXISTS (SELECT 1 FROM demo_avatar WHERE id = ? AND removed_at IS NULL)`;
+    const now = Date.now();
+    const results = await c.env.DB.batch([
+      auditStmtIf(c.env, c.get('staff'), { action: 'demo_avatar.remove', targetType: 'demo_avatar', targetId: id, reason: body.reason, details: {} }, now, live, [id]),
+      c.env.DB.prepare('UPDATE demo_avatar SET removed_at = ? WHERE id = ? AND removed_at IS NULL').bind(now, id),
+    ]);
+    if (results[1]?.meta.changes !== 1) throw apiError('NOT_FOUND', 'Not found');
     return c.json({ ok: true });
   });
 

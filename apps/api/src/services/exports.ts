@@ -41,6 +41,7 @@ export async function buildFamilyExport(env: Env, familyId: string, now: number)
   const all = async <T = Row>(sql: string, ...b: unknown[]): Promise<T[]> => (await env.DB.prepare(sql).bind(...b).all<T>()).results;
   const fam = await env.DB.prepare('SELECT id, created_at, kind FROM family WHERE id = ?').bind(familyId).first<{ id: string; created_at: number; kind: string }>();
   if (!fam) throw apiError('NOT_FOUND', 'Not found');
+  if (fam.kind === 'daycare_demo') throw apiError('INVALID', "A daycare's demo family has no data to export.");
 
   const people = `SELECT user_id FROM family_member WHERE family_id = ?1 UNION SELECT user_id FROM nanny_login WHERE family_id = ?1`;
   const kids = `SELECT id FROM child WHERE family_id = ?1`;

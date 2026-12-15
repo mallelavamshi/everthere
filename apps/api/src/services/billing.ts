@@ -4,6 +4,7 @@ import { apiError } from '../http';
 import { newId } from '../lib/ids';
 import { activeGrant } from './grants';
 import type { Notify } from './notify';
+import { assertDemoMinutes, demoAllowanceOfFamily } from './daycareDemo';
 import { evaluateReferralSafe } from './referrals';
 
 type E = Pick<Env, 'DB'>;
@@ -211,6 +212,19 @@ async function packLedger(env: E, familyId: string, w: PlanWindow, used: number,
 
 /** Internal: the allowance plus the pack seconds available before this window's own overflow. */
 async function compute(env: E, familyId: string, now: number) {
+  // A daycare's demo family has its own monthly demo minutes instead of a plan.
+  const demo = await demoAllowanceOfFamily(env, familyId, now);
+  if (demo) {
+    const allowance: UsageAllowance = {
+      status: 'active',
+      includedSeconds: demo.included,
+      packSeconds: 0,
+      usedSeconds: demo.used,
+      windowStart: demo.start,
+      windowEnd: demo.end,
+    };
+    return { row: null, allowance, available: 0 };
+  }
   const row = await loadSubscription(env, familyId);
   const w: PlanWindow = (await windowAt(env, familyId, row, now)) ?? { start: now, end: now, included: 0, trial: false };
   const status = w.comp ? 'active' : effectiveStatus(row, now);
@@ -268,6 +282,9 @@ async function isDemoFamily(env: E, familyId: string): Promise<boolean> {
  * used ≥ included + available pack seconds (packs are used only after the included minutes).
  */
 export async function assertCanCall(env: Pick<Env, 'DB' | 'BILLING_ENABLED'>, familyId: string, now: number): Promise<void> {
+  // A daycare's demo family has demo minutes (DEMO_MINUTES_USED), whether or not billing is on.
+  const demo = await demoAllowanceOfFamily(env, familyId, now);
+  if (demo) return assertDemoMinutes(demo);
   if (!billingEnabled(env)) return;
   if (await isDemoFamily(env, familyId)) return;
   const { allowance: a, available } = await compute(env, familyId, now);
@@ -290,14 +307,16 @@ export async function familyOfChild(env: E, childId: string): Promise<string | n
 
 /**
  * Counts a finalized child call (kind 'child'; daycare teacher calls too, since a daycare has no minutes of its own)
- * once, in the window that held its start, with that window's included seconds. Idempotent (session_id is the key). Usage is recorded even with
+ * once, in the window that held its start, with that window's included seconds (a daycare's demo family is never
+ * counted: its minutes are the demo's own). Idempotent (session_id is the key). Usage is recorded even with
  * billing off; erasing an account never deletes it. Returns whether this call added the entry.
  */
 export async function recordUsage(env: E, sessionId: string, now = Date.now(), notify?: Notify): Promise<boolean> {
   const s = await env.DB
     .prepare(
       `SELECT s.started_at, s.duration_s, s.org_id, c.family_id FROM comfort_session s JOIN child c ON c.id = s.child_id
-       WHERE s.id = ? AND s.kind = 'child'`,
+       JOIN family f ON f.id = c.family_id
+       WHERE s.id = ? AND s.kind = 'child' AND f.kind <> 'daycare_demo'`,
     )
     .bind(sessionId)
     .first<{ started_at: number; duration_s: number | null; org_id: string | null; family_id: string }>();
