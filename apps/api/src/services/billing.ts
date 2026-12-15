@@ -428,9 +428,7 @@ export type RevenueCatOutcome =
   | { result: 'duplicate' }
   | { result: 'ignored'; reason: 'malformed' | 'type' | 'family' | 'product' };
 
-/** A refund: RevenueCat sends a CANCELLATION with this reason when support refunds the purchase. */
-export const isRefund = (ev: { type?: unknown; cancel_reason?: unknown }): boolean =>
-  ev.type === 'CANCELLATION' && ev.cancel_reason === 'CUSTOMER_SUPPORT';
+export { isRefund } from './refund';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);

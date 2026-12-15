@@ -4,7 +4,7 @@ import { ReasonBody } from '@everthere/shared';
 import { apiError, readJson } from '../../http';
 import { newId } from '../../lib/ids';
 import { monthKey } from '../../services/creditGuard';
-import { auditStmtIf, auditedBatch } from '../audit';
+import { auditStmtIf } from '../audit';
 import { requireConfirm } from '../confirm';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
@@ -69,21 +69,30 @@ export function moneyRoutes() {
     if (!sum || sum.n === 0) throw apiError('INVALID', 'There is nothing to put on a statement yet.');
     const now = Date.now();
     const id = newId();
-    await auditedBatch(
-      c.env,
-      c.get('staff'),
-      { action: 'statement.create', targetType: 'statement', targetId: id, reason: body.reason, details: { lines: sum.n, totalCents: sum.total } },
-      [
-        // The total is summed by the same statement that claims the lines, so a line added meanwhile can't split them.
-        DB.prepare(
-          `INSERT INTO daycare_statement (id, org_id, period_month, total_cents, status)
-           SELECT ?, ?, ?, SUM(amount_cents), 'open' FROM daycare_ledger WHERE org_id = ? AND statement_id IS NULL HAVING COUNT(*) > 0`,
-        ).bind(id, orgId, monthKey(now), orgId),
-        DB.prepare('UPDATE daycare_ledger SET statement_id = ? WHERE org_id = ? AND statement_id IS NULL AND EXISTS (SELECT 1 FROM daycare_statement WHERE id = ?)').bind(id, orgId, id),
-      ],
-      now,
-    );
-    return c.json({ id, lines: sum.n, totalCents: sum.total }, 201);
+    const staff = c.get('staff');
+    await DB.batch([
+      // The total is summed by the same statement that claims the lines, so a line added meanwhile can't split them.
+      DB.prepare(
+        `INSERT INTO daycare_statement (id, org_id, period_month, total_cents, status)
+         SELECT ?, ?, ?, SUM(amount_cents), 'open' FROM daycare_ledger WHERE org_id = ? AND statement_id IS NULL HAVING COUNT(*) > 0`,
+      ).bind(id, orgId, monthKey(now), orgId),
+      DB.prepare('UPDATE daycare_ledger SET statement_id = ? WHERE org_id = ? AND statement_id IS NULL AND EXISTS (SELECT 1 FROM daycare_statement WHERE id = ?)').bind(id, orgId, id),
+      auditStmtIf(
+        c.env,
+        staff,
+        { action: 'statement.create', targetType: 'statement', targetId: id, reason: body.reason, details: { lines: sum.n, totalCents: sum.total } },
+        now,
+        'EXISTS (SELECT 1 FROM daycare_statement WHERE id = ?)',
+        [id],
+      ),
+    ]);
+    // What was stored, not what was read before: a line added in between is in (or out of) both.
+    const made = await DB
+      .prepare('SELECT s.total_cents, (SELECT COUNT(*) FROM daycare_ledger WHERE statement_id = s.id) AS n FROM daycare_statement s WHERE s.id = ?')
+      .bind(id)
+      .first<{ total_cents: number; n: number }>();
+    if (!made) throw apiError('INVALID', 'There is nothing to put on a statement yet.');
+    return c.json({ id, lines: made.n, totalCents: made.total_cents }, 201);
   });
 
   r.post('/owner/statements/:id/paid', ownerOnly, async (c) => {
@@ -96,18 +105,32 @@ export function moneyRoutes() {
     requireConfirm(body.confirm, dollars(st.total_cents));
     const now = Date.now();
     const staff = c.get('staff');
-    const open = `EXISTS (SELECT 1 FROM daycare_statement WHERE id = ? AND status = 'open')`;
+    // Still open and still the total that was confirmed: a line added or removed meanwhile changes nothing here.
+    const open = `EXISTS (SELECT 1 FROM daycare_statement WHERE id = ? AND status = 'open' AND total_cents = ?)`;
     const res = await DB.batch([
-      auditStmtIf(c.env, staff, { action: 'statement.paid', targetType: 'statement', targetId: id, reason: body.reason, details: { totalCents: st.total_cents } }, now, open, [id]),
-      // The referrals this statement pays out become paid; it must run before the statement itself closes.
+      auditStmtIf(c.env, staff, { action: 'statement.paid', targetType: 'statement', targetId: id, reason: body.reason, details: { totalCents: st.total_cents } }, now, open, [id, st.total_cents]),
+      // The referrals this statement pays out become paid (it must run before the statement itself closes): those whose
+      // latest ledger line is a commission on this statement (one a clawback has cancelled, or a newer line, doesn't count).
       DB.prepare(
         `UPDATE daycare_referral SET status = 'paid'
-         WHERE status = 'payable' AND family_id IN (SELECT family_id FROM daycare_ledger WHERE statement_id = ? AND kind = 'commission')
+         WHERE status = 'payable' AND family_id IN (
+           SELECT l.family_id FROM daycare_ledger l
+           WHERE l.statement_id = ? AND l.kind = 'commission'
+             AND NOT EXISTS (SELECT 1 FROM daycare_ledger x WHERE x.family_id = l.family_id AND x.rowid > l.rowid))
            AND ${open}`,
-      ).bind(id, id),
-      DB.prepare(`UPDATE daycare_statement SET status = 'paid', paid_at = ?, paid_reference = ?, paid_by = ? WHERE id = ? AND status = 'open'`).bind(now, body.reference, staff.email, id),
+      ).bind(id, id, st.total_cents),
+      DB.prepare(`UPDATE daycare_statement SET status = 'paid', paid_at = ?, paid_reference = ?, paid_by = ? WHERE id = ? AND status = 'open' AND total_cents = ?`).bind(
+        now,
+        body.reference,
+        staff.email,
+        id,
+        st.total_cents,
+      ),
     ]);
-    if (!res[2]!.meta.changes) throw apiError('INVALID', 'This statement is already marked paid.');
+    if (!res[2]!.meta.changes) {
+      const now2 = await DB.prepare('SELECT status FROM daycare_statement WHERE id = ?').bind(id).first<{ status: string }>();
+      throw apiError('INVALID', now2?.status === 'open' ? 'The total changed. Reload and confirm the new total.' : 'This statement is already marked paid.');
+    }
     return c.json({ ok: true });
   });
 

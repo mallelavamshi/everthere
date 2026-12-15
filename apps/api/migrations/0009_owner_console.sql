@@ -181,7 +181,8 @@ CREATE TABLE `daycare_referral` (
   `real_calls` integer DEFAULT 0 NOT NULL,
   `paid_months` integer DEFAULT 0 NOT NULL,
   `status` text NOT NULL,
-  `amount_cents` integer
+  `amount_cents` integer,
+  `last_evaluated_at` integer
 );
 
 CREATE TABLE `daycare_ledger` (

@@ -218,6 +218,119 @@ describe('commission evaluation', () => {
   });
 });
 
+describe('commission fixes', () => {
+  /** An env whose DB runs `before` once, just ahead of the first batch. */
+  const racing = (before: () => Promise<unknown>): Env => {
+    let done = false;
+    const DB = new Proxy(env.DB, {
+      get(t, k) {
+        if (k === 'batch')
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!done) {
+              done = true;
+              await before();
+            }
+            return t.batch(stmts);
+          };
+        const v = Reflect.get(t, k);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    return { ...e, DB } as Env;
+  };
+
+  it('marking a statement paid leaves a re-qualified referral payable', async () => {
+    await world('m1');
+    await qualify('m1');
+    await evaluateReferral(env, 'm1f', NOW);
+    const s1 = (await (await call('POST', '/owner/daycares/m1o/statements', BOSS, { reason: REASON })).json()) as Json;
+    await refund('m1', NOW + 1000);
+    await evaluateReferral(env, 'm1f', NOW + 2000);
+    await rc('m1', 'RENEWAL', NOW + 3000);
+    await evaluateReferral(env, 'm1f', NOW + 4000);
+    expect((await referral('m1')).status).toBe('payable');
+    expect((await lines('m1')).at(-1)).toEqual({ kind: 'commission', amount_cents: 1500, statement_id: null });
+    expect((await call('POST', `/owner/statements/${s1.id}/paid`, BOSS, { reason: REASON, reference: 'PayPal', confirm: '0.00' })).status).toBe(200);
+    expect((await referral('m1')).status).toBe('payable');
+  });
+
+  it('a statement paid while the clawback is being written gets the clawback on the next one', async () => {
+    await world('m2');
+    await qualify('m2');
+    await evaluateReferral(env, 'm2f', NOW);
+    const s = (await (await call('POST', '/owner/daycares/m2o/statements', BOSS, { reason: REASON })).json()) as Json;
+    await refund('m2', NOW + 1000);
+    await evaluateReferral(racing(() => env.DB.prepare("UPDATE daycare_statement SET status = 'paid', paid_at = 1 WHERE id = ?").bind(s.id).run()), 'm2f', NOW + 2000);
+    expect(await lines('m2')).toEqual([
+      { kind: 'commission', amount_cents: 1500, statement_id: s.id },
+      { kind: 'clawback', amount_cents: -1500, statement_id: null },
+    ]);
+    expect((await q('SELECT total_cents FROM daycare_statement WHERE id = ?', s.id))[0]!.total_cents).toBe(1500);
+    expect((await referral('m2')).status).toBe('clawed_back');
+  });
+
+  it('a line added while marking paid is refused with a changed-total message', async () => {
+    await world('m3');
+    await qualify('m3');
+    await evaluateReferral(env, 'm3f', NOW);
+    const s = (await (await call('POST', '/owner/daycares/m3o/statements', BOSS, { reason: REASON })).json()) as Json;
+    const raceApp = createOwnerApp({ verify: async (t) => ({ email: t }) });
+    const res = await raceApp.request(
+      `/owner/statements/${s.id}/paid`,
+      { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': BOSS, 'content-type': 'application/json' }, body: JSON.stringify({ reason: REASON, reference: 'PayPal', confirm: '15.00' }) },
+      racing(() => env.DB.prepare('UPDATE daycare_statement SET total_cents = 2000 WHERE id = ?').bind(s.id).run()),
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Json).error.message).toBe('The total changed. Reload and confirm the new total.');
+    expect((await q('SELECT status FROM daycare_statement WHERE id = ?', s.id))[0]!.status).toBe('open');
+    expect(await q('SELECT 1 FROM audit_log WHERE action = ? AND target_id = ?', 'statement.paid', s.id)).toEqual([]);
+    expect((await referral('m3')).status).toBe('payable');
+  });
+
+  it('a refund counts by when it was received, not its own timestamp', async () => {
+    await world('m4');
+    await qualify('m4');
+    await evaluateReferral(env, 'm4f', NOW);
+    await rc('m4', 'CANCELLATION', NOW - 10 * DAY, { cancel_reason: 'CUSTOMER_SUPPORT', received_at: NOW + 1000 });
+    await evaluateReferral(env, 'm4f', NOW + 2000);
+    expect((await lines('m4')).map((l) => l.kind)).toEqual(['commission', 'clawback']);
+  });
+
+  it('the daily pass rotates through more than 200 referrals and revisits a paid one that was refunded', async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => ({ family_id: `st${String(i).padStart(3, '0')}`, org_id: 'sto', invite_id: null, joined_at: 0, eligible: 1, status: 'waiting' }));
+    await seedRows(env, { daycare_referral: rows });
+    const done = () => q<{ n: number }>("SELECT COUNT(*) AS n FROM daycare_referral WHERE family_id LIKE 'st%' AND last_evaluated_at IS NOT NULL").then((r) => r[0]!.n);
+    expect(await evaluateOpenReferrals(env, NOW)).toBe(200);
+    expect(await done()).toBe(200);
+    await evaluateOpenReferrals(env, NOW + 1);
+    expect(await done()).toBe(250);
+    await world('pr');
+    await qualify('pr');
+    await evaluateReferral(env, 'prf', NOW);
+    const s = (await (await call('POST', '/owner/daycares/pro/statements', BOSS, { reason: REASON })).json()) as Json;
+    await call('POST', `/owner/statements/${s.id}/paid`, BOSS, { reason: REASON, reference: 'PayPal', confirm: '15.00' });
+    await env.DB.prepare('UPDATE daycare_referral SET last_evaluated_at = 0 WHERE family_id = ?').bind('prf').run();
+    await refund('pr', NOW + 5000);
+    await evaluateOpenReferrals(env, NOW + 6000);
+    expect((await referral('pr')).status).toBe('clawed_back');
+  });
+
+  it('one referral failing is recorded and the rest still run', async () => {
+    await world('ef');
+    await qualify('ef');
+    const real = env.DB;
+    const DB = new Proxy(real, {
+      get(t, k) {
+        if (k === 'prepare') return (sql: string) => { if (sql.includes('SELECT commission_cents')) throw new Error('boom'); return t.prepare(sql); };
+        const v = Reflect.get(t, k);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    await evaluateOpenReferrals({ ...env, DB } as Env, NOW);
+    expect((await q("SELECT detail FROM ops_event WHERE kind = 'referral_eval_failed'")).length).toBeGreaterThan(0);
+  });
+});
+
 describe('hooks', () => {
   const ev = (id: string, type: string, p: string, at: number, extra: Record<string, unknown> = {}) => ({
     event: { id, type, app_user_id: p + 'f', product_id: 'plan', period_type: 'NORMAL', purchased_at_ms: at, expiration_at_ms: at + 30 * DAY, event_timestamp_ms: at, ...extra },

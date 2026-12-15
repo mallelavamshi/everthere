@@ -1,6 +1,7 @@
 import type { Env } from '../env';
 import { newId } from '../lib/ids';
 import { recordOps } from './ops';
+import { refundSql } from './refund';
 import { getSettings } from './platform';
 
 /**
@@ -34,8 +35,6 @@ export function onFamilyJoined(
 // ---- commission -------------------------------------------------------------------------------------------------
 
 const MAX_OPEN = 200;
-/** The same rule as billing's isRefund (a CANCELLATION with reason CUSTOMER_SUPPORT), as SQL over revenuecat_event. */
-const REFUND_SQL = `type = 'CANCELLATION' AND cancel_reason = 'CUSTOMER_SUPPORT'`;
 
 type Referral = {
   family_id: string;
@@ -76,7 +75,7 @@ export async function evaluateReferral(env: Pick<Env, 'DB'>, familyId: string, n
     DB.prepare(
       `SELECT
          COALESCE(SUM(CASE WHEN type IN ('INITIAL_PURCHASE', 'RENEWAL') AND period_type = 'NORMAL' THEN 1 ELSE 0 END), 0) AS paid,
-         COALESCE(SUM(CASE WHEN ${REFUND_SQL} THEN 1 ELSE 0 END), 0) AS refunds,
+         COALESCE(SUM(CASE WHEN ${refundSql()} THEN 1 ELSE 0 END), 0) AS refunds,
          MIN(CASE WHEN type IN ('INITIAL_PURCHASE', 'RENEWAL') AND period_type = 'NORMAL' THEN event_at END) AS first_paid
        FROM revenuecat_event WHERE family_id = ? AND outcome = 'applied'`,
     )
@@ -93,9 +92,9 @@ export async function evaluateReferral(env: Pick<Env, 'DB'>, familyId: string, n
   const stmts: D1PreparedStatement[] = [];
   const update = (status: string, amount: number | null) =>
     DB.prepare(
-      `UPDATE daycare_referral SET real_calls = ?, paid_months = ?, first_paid_at = ?, status = ?, amount_cents = ?
+      `UPDATE daycare_referral SET real_calls = ?, paid_months = ?, first_paid_at = ?, status = ?, amount_cents = ?, last_evaluated_at = ?
        WHERE family_id = ? AND status = ?`,
-    ).bind(realCalls, paidMonths, firstPaidAt, status, amount, familyId, ref.status);
+    ).bind(realCalls, paidMonths, firstPaidAt, status, amount, now, familyId, ref.status);
 
   if (ref.status === 'waiting') {
     if (realCalls >= settings.daycare_real_calls_required && paidMonths >= settings.daycare_paid_months_required) {
@@ -125,47 +124,65 @@ export async function evaluateReferral(env: Pick<Env, 'DB'>, familyId: string, n
       .first<Line>();
     const refund =
       line && !line.has_clawback
-        ? await DB.prepare(`SELECT 1 FROM revenuecat_event WHERE family_id = ? AND outcome = 'applied' AND ${REFUND_SQL} AND event_at > ?`)
+        ? await DB.prepare(`SELECT 1 FROM revenuecat_event WHERE family_id = ? AND outcome = 'applied' AND ${refundSql()} AND received_at > ?`)
             .bind(familyId, line.created_at)
             .first()
         : null;
     if (!line || !refund) {
       stmts.push(update(ref.status, ref.amount_cents));
     } else {
-      const paidOut = line.st_status === 'paid';
-      // Not yet paid out and on an open statement: the clawback joins it, so that statement nets the pair to 0.
-      const onOpen = line.st_status === 'open';
+      // The statement may be paid (or the line's statement closed) between the read above and this batch, so the batch
+      // re-checks: the clawback joins the statement only while it is still open, and the status follows what is true then.
       const clawId = newId();
+      const lineOnPaid = `EXISTS (SELECT 1 FROM daycare_ledger l JOIN daycare_statement s ON s.id = l.statement_id WHERE l.id = ? AND s.status = 'paid')`;
       stmts.push(
         DB.prepare(
           `INSERT INTO daycare_ledger (id, org_id, family_id, kind, amount_cents, created_at, statement_id)
-           SELECT ?, ?, ?, 'clawback', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM daycare_ledger k WHERE k.family_id = ? AND k.kind = 'clawback' AND k.rowid > (SELECT rowid FROM daycare_ledger WHERE id = ?))`,
-        ).bind(clawId, ref.org_id, familyId, -line.amount_cents, now, onOpen ? line.statement_id : null, familyId, line.id),
+           SELECT ?, ?, ?, 'clawback', ?, ?,
+             CASE WHEN ? IS NOT NULL AND EXISTS (SELECT 1 FROM daycare_statement WHERE id = ? AND status = 'open') THEN ? ELSE NULL END
+           WHERE NOT EXISTS (SELECT 1 FROM daycare_ledger k WHERE k.family_id = ? AND k.kind = 'clawback' AND k.rowid > (SELECT rowid FROM daycare_ledger WHERE id = ?))`,
+        ).bind(clawId, ref.org_id, familyId, -line.amount_cents, now, line.statement_id, line.statement_id, line.statement_id, familyId, line.id),
+        DB.prepare(
+          `UPDATE daycare_statement SET total_cents = total_cents + ?
+           WHERE id = ? AND status = 'open' AND EXISTS (SELECT 1 FROM daycare_ledger WHERE id = ? AND statement_id = ?)`,
+        ).bind(-line.amount_cents, line.statement_id, clawId, line.statement_id),
+        DB.prepare(
+          `UPDATE daycare_referral SET real_calls = ?, paid_months = ?, first_paid_at = ?, last_evaluated_at = ?,
+             status = CASE WHEN ${lineOnPaid} THEN 'clawed_back' ELSE ? END,
+             amount_cents = CASE WHEN ${lineOnPaid} THEN amount_cents ELSE NULL END
+           WHERE family_id = ? AND status IN ('payable', 'paid')
+             AND EXISTS (SELECT 1 FROM daycare_ledger WHERE id = ?)`,
+        ).bind(realCalls, paidMonths, firstPaidAt, now, line.id, planEnded ? 'void' : 'waiting', line.id, familyId, clawId),
       );
-      if (onOpen) {
-        stmts.push(
-          DB.prepare(
-            `UPDATE daycare_statement SET total_cents = total_cents + ?
-             WHERE id = ? AND status = 'open' AND EXISTS (SELECT 1 FROM daycare_ledger WHERE id = ? AND statement_id = ?)`,
-          ).bind(-line.amount_cents, line.statement_id, clawId, line.statement_id),
-        );
-      }
-      stmts.push(update(paidOut ? 'clawed_back' : planEnded ? 'void' : 'waiting', paidOut ? ref.amount_cents : null));
     }
   }
   await DB.batch(stmts);
 }
 
-/** The daily pass: every waiting or payable referral, at most 200 a run (oldest first, so none starve). Each is isolated. */
+/**
+ * The daily pass: waiting and payable referrals, plus paid ones with a refund received after their latest commission
+ * line. At most 200 a run, least recently evaluated first (never evaluated first), so every referral comes round.
+ * Each is isolated: one failing is recorded and the rest still run.
+ */
 export async function evaluateOpenReferrals(env: Pick<Env, 'DB'>, now: number): Promise<number> {
   const { results } = await env.DB
-    .prepare(`SELECT family_id FROM daycare_referral WHERE status IN ('waiting', 'payable') AND eligible = 1 ORDER BY joined_at, family_id LIMIT ${MAX_OPEN}`)
+    .prepare(
+      `SELECT r.family_id FROM daycare_referral r
+       WHERE r.eligible = 1 AND (
+         r.status IN ('waiting', 'payable')
+         OR (r.status = 'paid' AND EXISTS (
+           SELECT 1 FROM revenuecat_event e
+           WHERE e.family_id = r.family_id AND e.outcome = 'applied' AND ${refundSql('e.')}
+             AND e.received_at > (SELECT MAX(created_at) FROM daycare_ledger WHERE family_id = r.family_id AND kind = 'commission'))))
+       ORDER BY r.last_evaluated_at IS NOT NULL, r.last_evaluated_at, r.joined_at, r.family_id LIMIT ${MAX_OPEN}`,
+    )
     .all<{ family_id: string }>();
   for (const r of results) {
     try {
       await evaluateReferral(env, r.family_id, now);
     } catch (e) {
       console.error('referrals: evaluate failed', r.family_id, e instanceof Error ? e.message : 'error');
+      await recordOps(env, { source: 'cron', kind: 'referral_eval_failed', detail: e instanceof Error ? e.name : 'error' }, now);
     }
   }
   return results.length;

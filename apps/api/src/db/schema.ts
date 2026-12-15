@@ -625,6 +625,7 @@ export const daycareReferral = sqliteTable('daycare_referral', {
   paidMonths: integer('paid_months').notNull().default(0),
   status: text('status').notNull(),
   amountCents: integer('amount_cents'),
+  lastEvaluatedAt: integer('last_evaluated_at'),
 });
 
 export const daycareLedger = sqliteTable('daycare_ledger', {
