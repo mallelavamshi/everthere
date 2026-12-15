@@ -7,6 +7,8 @@ import {
   allowance,
   assertCanCall,
   hasActivePlan,
+  isRefund,
+  usageView,
   windowStart,
   PACK_SECONDS,
   PLAN_SECONDS,
@@ -514,7 +516,44 @@ describe('POST /api/webhooks/revenuecat', () => {
     expect((await post(ev(f, { event_timestamp_ms: undefined }))).status).toBe(200);
     expect((await post(ev(f, { event_timestamp_ms: '2026-10-01' }))).status).toBe(200);
     expect(await subRow(f)).toBeNull();
-    expect(await all('SELECT * FROM revenuecat_event WHERE event_id LIKE ?', `%-${f}`)).toHaveLength(0);
+    // Kept as history, with the reason, so RevenueCat's retry stays a duplicate.
+    const rows = await all('SELECT outcome FROM revenuecat_event WHERE event_id LIKE ?', `%-${f}`);
+    expect(rows.map((r: any) => r.outcome)).toEqual(['ignored:malformed', 'ignored:malformed']);
+  });
+
+  it('RENEWAL stores type, period_type, price and family', async () => {
+    const f = await family('rh1');
+    const p0 = utc(2026, 9, 1);
+    const e = ev(f, { type: 'RENEWAL', purchased_at_ms: p0, expiration_at_ms: p0 + 30 * DAY, event_timestamp_ms: p0 + 5, price: 39 });
+    expect((await post(e)).status).toBe(200);
+    const [row] = await all('SELECT * FROM revenuecat_event WHERE event_id = ?', e.event.id);
+    expect(row).toMatchObject({
+      family_id: f, type: 'RENEWAL', product_id: 'everthere_family:monthly', period_type: 'NORMAL', price_usd: 39,
+      cancel_reason: null, event_at: p0 + 5, outcome: 'applied',
+    });
+    const noPrice = ev(f, { type: 'RENEWAL', purchased_at_ms: p0, expiration_at_ms: p0 + 60 * DAY, price: 'free' });
+    await post(noPrice);
+    expect(((await all('SELECT price_usd FROM revenuecat_event WHERE event_id = ?', noPrice.event.id))[0] as any).price_usd).toBeNull();
+  });
+
+  it('ignored unknown-family event is stored with outcome ignored:family and a re-delivery is duplicate', async () => {
+    const e = ev('no-such-family', {});
+    const first = await post(e);
+    expect(await first.json()).toMatchObject({ result: 'ignored', reason: 'family' });
+    expect(await all('SELECT family_id, type, outcome FROM revenuecat_event WHERE event_id = ?', e.event.id)).toEqual([
+      { family_id: 'no-such-family', type: 'INITIAL_PURCHASE', outcome: 'ignored:family' },
+    ]);
+    expect(await (await post(e)).json()).toMatchObject({ result: 'duplicate' });
+    // An event with no id can't be keyed, so it isn't stored.
+    const before = (await all('SELECT * FROM revenuecat_event')).length;
+    await post({ event: { type: 'RENEWAL', app_user_id: 'x' } });
+    expect((await all('SELECT * FROM revenuecat_event')).length).toBe(before);
+  });
+
+  it('refund is CANCELLATION with CUSTOMER_SUPPORT', () => {
+    expect(isRefund({ type: 'CANCELLATION', cancel_reason: 'CUSTOMER_SUPPORT' })).toBe(true);
+    expect(isRefund({ type: 'CANCELLATION', cancel_reason: 'UNSUBSCRIBE' })).toBe(false);
+    expect(isRefund({ type: 'EXPIRATION', cancel_reason: 'CUSTOMER_SUPPORT' })).toBe(false);
   });
 
   it('subscription events for the minutes_60 product never touch the plan row', async () => {

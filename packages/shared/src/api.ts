@@ -165,6 +165,8 @@ export interface UsageView {
   windowEnd: number;
   /** When the store renews the plan; null when it won't (cancelled, expired, none). */
   renewsAt: number | null;
+  /** True when the plan is a free one granted by EverThere (no store plan behind it). */
+  comp?: boolean;
 }
 
 export interface RosterTile {

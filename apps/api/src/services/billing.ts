@@ -2,6 +2,7 @@ import type { PlanStatus, UsageView } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
 import { newId } from '../lib/ids';
+import { activeGrant } from './grants';
 import type { Notify } from './notify';
 
 type E = Pick<Env, 'DB'>;
@@ -112,7 +113,7 @@ export function effectiveStatus(row: SubscriptionRow | null, at: number): PlanSt
   }
 }
 
-type PlanWindow = { start: number; end: number; included: number; trial: boolean };
+type PlanWindow = { start: number; end: number; included: number; trial: boolean; comp?: boolean };
 
 /**
  * The minutes window holding `at`, and what it includes (0 when the plan isn't usable at `at`).
@@ -131,6 +132,22 @@ function planWindow(row: SubscriptionRow, at: number): PlanWindow {
     return { start: anchor, end: row.period_end ?? addMonths(anchor, 1), included: ok ? TRIAL_SECONDS : 0, trial: true };
   }
   return { start: windowStart(anchor, at), end: windowEnd(anchor, at), included: ok ? PLAN_SECONDS : 0, trial: false };
+}
+
+/**
+ * A comp's window at `at`: monthly windows anchored at the comp's start (never past its end), 200 minutes each. Null
+ * when the store plan is usable (it always wins) or no comp is in force.
+ */
+async function compWindow(env: E, familyId: string, row: SubscriptionRow | null, at: number): Promise<PlanWindow | null> {
+  if (usable(effectiveStatus(row, at))) return null;
+  const g = await activeGrant(env, familyId, at);
+  if (!g) return null;
+  return { start: windowStart(g.startsAt, at), end: Math.min(windowEnd(g.startsAt, at), g.endsAt), included: PLAN_SECONDS, trial: false, comp: true };
+}
+
+/** The window holding `at`: the store plan's, or a comp's when the store plan isn't usable. Null with neither. */
+async function windowAt(env: E, familyId: string, row: SubscriptionRow | null, at: number): Promise<PlanWindow | null> {
+  return (await compWindow(env, familyId, row, at)) ?? (row ? planWindow(row, at) : null);
 }
 
 async function usedIn(env: E, familyId: string, start: number, end: number): Promise<number> {
@@ -183,8 +200,8 @@ async function packLedger(env: E, familyId: string, w: PlanWindow, used: number,
 /** Internal: the allowance plus the pack seconds available before this window's own overflow. */
 async function compute(env: E, familyId: string, now: number) {
   const row = await loadSubscription(env, familyId);
-  const status = effectiveStatus(row, now);
-  const w: PlanWindow = row ? planWindow(row, now) : { start: now, end: now, included: 0, trial: false };
+  const w: PlanWindow = (await windowAt(env, familyId, row, now)) ?? { start: now, end: now, included: 0, trial: false };
+  const status = w.comp ? 'active' : effectiveStatus(row, now);
   const used = await usedIn(env, familyId, w.start, w.end);
   const packs = await packLedger(env, familyId, w, used, now);
   const allowance: UsageAllowance = {
@@ -194,6 +211,7 @@ async function compute(env: E, familyId: string, now: number) {
     usedSeconds: used,
     windowStart: w.start,
     windowEnd: w.end,
+    ...(w.comp ? { comp: true } : {}),
   };
   return { row, allowance, available: packs.available };
 }
@@ -216,7 +234,7 @@ export async function allowance(env: E, familyId: string, now: number): Promise<
 /** GET /families/:id/usage: the allowance plus renewsAt (the store renewal date; null when the plan won't renew). */
 export async function usageView(env: E, familyId: string, now: number): Promise<UsageView> {
   const { row, allowance: a } = await compute(env, familyId, now);
-  const renews = a.status === 'trial' || a.status === 'active' || a.status === 'grace';
+  const renews = !a.comp && (a.status === 'trial' || a.status === 'active' || a.status === 'grace');
   return { ...a, renewsAt: renews ? (row?.period_end ?? null) : null };
 }
 
@@ -247,7 +265,8 @@ export async function assertCanCall(env: Pick<Env, 'DB' | 'BILLING_ENABLED'>, fa
 
 /** True when the family may use paid features now: trial, active, grace, or cancelled but paid through period end. */
 export async function hasActivePlan(env: E, familyId: string, now = Date.now()): Promise<boolean> {
-  return usable(effectiveStatus(await loadSubscription(env, familyId), now));
+  const row = await loadSubscription(env, familyId);
+  return usable(effectiveStatus(row, now)) || (await compWindow(env, familyId, row, now)) != null;
 }
 
 export async function familyOfChild(env: E, childId: string): Promise<string | null> {
@@ -273,7 +292,7 @@ export async function recordUsage(env: E, sessionId: string, now = Date.now(), n
   if (!s) return false;
   const row = await loadSubscription(env, s.family_id);
   // Without a plan the entry's window is just the call's start (before any later plan's windows; never uses packs).
-  const w = row ? planWindow(row, s.started_at) : null;
+  const w = await windowAt(env, s.family_id, row, s.started_at);
   const seconds = Math.max(0, Math.round(s.duration_s ?? 0));
   const ins = await env.DB
     .prepare(
@@ -395,6 +414,10 @@ export type RevenueCatOutcome =
   | { result: 'duplicate' }
   | { result: 'ignored'; reason: 'malformed' | 'type' | 'family' | 'product' };
 
+/** A refund: RevenueCat sends a CANCELLATION with this reason when support refunds the purchase. */
+export const isRefund = (ev: { type?: unknown; cancel_reason?: unknown }): boolean =>
+  ev.type === 'CANCELLATION' && ev.cancel_reason === 'CUSTOMER_SUPPORT';
+
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
@@ -486,17 +509,38 @@ export async function applyRevenueCatEvent(env: E, body: unknown, now: number): 
   if (!e || typeof e !== 'object') return { result: 'ignored', reason: 'malformed' };
   const ev = e as Record<string, unknown>;
   const id = str(ev.id);
+  // Without an id there is nothing to key the history row on: not stored.
+  if (!id) return { result: 'ignored', reason: 'malformed' };
   const type = str(ev.type);
   const familyId = str(ev.app_user_id);
-  if (!id || !type || !familyId) return { result: 'ignored', reason: 'malformed' };
-  if (!HANDLED_EVENT_TYPES.has(type)) return { result: 'ignored', reason: 'type' };
-  if (!(await env.DB.prepare('SELECT 1 FROM family WHERE id = ?').bind(familyId).first())) return { result: 'ignored', reason: 'family' };
+
+  const seen = () => env.DB.prepare('SELECT 1 FROM revenuecat_event WHERE event_id = ?').bind(id).first();
+  if (await seen()) return { result: 'duplicate' };
+
+  /** The history row (billing history for the owner console), with what RevenueCat told us about the event. */
+  const history = (outcome: string, verb: 'INSERT' | 'INSERT OR IGNORE') =>
+    env.DB
+      .prepare(
+        `${verb} INTO revenuecat_event
+           (event_id, received_at, family_id, type, product_id, period_type, price_usd, cancel_reason, event_at, outcome)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(id, now, familyId, type, str(ev.product_id), str(ev.period_type), isNum(ev.price) ? ev.price : null, str(ev.cancel_reason), isNum(ev.event_timestamp_ms) ? ev.event_timestamp_ms : null, outcome);
+  // Ignored events are stored too (outcome ignored:<reason>), so RevenueCat's retry of one is a duplicate.
+  const ignore = async (reason: 'malformed' | 'type' | 'family' | 'product'): Promise<RevenueCatOutcome> => {
+    await history(`ignored:${reason}`, 'INSERT OR IGNORE').run();
+    return { result: 'ignored', reason };
+  };
+
+  if (!type || !familyId) return ignore('malformed');
+  if (!HANDLED_EVENT_TYPES.has(type)) return ignore('type');
+  if (!(await env.DB.prepare('SELECT 1 FROM family WHERE id = ?').bind(familyId).first())) return ignore('family');
 
   let change: D1PreparedStatement;
   if (type === 'NON_RENEWING_PURCHASE') {
-    if (ev.product_id !== PACK_PRODUCT_ID) return { result: 'ignored', reason: 'product' };
+    if (ev.product_id !== PACK_PRODUCT_ID) return ignore('product');
     const txn = str(ev.transaction_id);
-    if (!txn) return { result: 'ignored', reason: 'malformed' };
+    if (!txn) return ignore('malformed');
     // store_txn_id is unique: the same purchase sent as two events credits once.
     change = env.DB
       .prepare('INSERT OR IGNORE INTO minute_pack (id, family_id, minutes, purchased_at, store_txn_id) VALUES (?, ?, ?, ?, ?)')
@@ -504,18 +548,16 @@ export async function applyRevenueCatEvent(env: E, body: unknown, now: number): 
   } else {
     // A pack is a one-time product: an event for it can never touch the plan row. Pack refunds (RevenueCat sends a
     // CANCELLATION for the refunded purchase) are deliberately not revoked: the minutes stay credited.
-    if (ev.product_id === PACK_PRODUCT_ID) return { result: 'ignored', reason: 'product' };
+    if (ev.product_id === PACK_PRODUCT_ID) return ignore('product');
     const state = stateFromEvent(type, ev, familyId);
-    if (!state) return { result: 'ignored', reason: 'malformed' };
+    if (!state) return ignore('malformed');
     change = applySubscriptionEventStmt(env, state);
   }
 
-  const seen = () => env.DB.prepare('SELECT 1 FROM revenuecat_event WHERE event_id = ?').bind(id).first();
-  if (await seen()) return { result: 'duplicate' };
   try {
-    await env.DB.batch([env.DB.prepare('INSERT INTO revenuecat_event (event_id, received_at) VALUES (?, ?)').bind(id, now), change]);
+    // A plain INSERT: a concurrent delivery that won makes it fail, rolling the batch back as a whole.
+    await env.DB.batch([history('applied', 'INSERT'), change]);
   } catch (err) {
-    // A concurrent delivery of the same event won the insert: the batch rolled back as a whole.
     if (await seen()) return { result: 'duplicate' };
     throw err;
   }
