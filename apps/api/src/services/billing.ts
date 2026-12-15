@@ -113,6 +113,17 @@ export function effectiveStatus(row: SubscriptionRow | null, at: number): PlanSt
   }
 }
 
+/**
+ * `effectiveStatus` written in SQL, for a row aliased `s` (a LEFT JOIN of family_subscription) and a bound time
+ * `now` (e.g. '?1'). Metrics and the daycare roster gate use it; metrics.test.ts checks it agrees with the function.
+ */
+export const effectiveStatusSql = (s: string, now: string): string => `CASE
+      WHEN ${s}.family_id IS NULL THEN 'none'
+      WHEN ${s}.status = 'cancelled' THEN CASE WHEN ${s}.period_end IS NOT NULL AND ${now} < ${s}.period_end THEN 'cancelled' ELSE 'expired' END
+      WHEN ${s}.status IN ('trial', 'active', 'grace') THEN CASE WHEN ${s}.period_end IS NOT NULL AND ${now} - ${s}.period_end > ${LAPSE_MS} THEN 'expired' ELSE ${s}.status END
+      ELSE 'expired'
+    END`;
+
 type PlanWindow = { start: number; end: number; included: number; trial: boolean; comp?: boolean };
 
 /**

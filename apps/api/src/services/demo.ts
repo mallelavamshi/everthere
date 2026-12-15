@@ -26,8 +26,8 @@ export async function hitRateLimit(env: E, key: string, limit: number, windowMs:
   return (row?.count ?? 1) <= limit;
 }
 
-/** Drops rate-limit windows that ended long ago (run by the nightly cron). */
-export async function pruneRateLimits(env: E, now = Date.now(), keepMs = 10 * 60_000): Promise<void> {
+/** Drops rate-limit windows that ended more than two days ago (run by the nightly cron; some limits use day windows). */
+export async function pruneRateLimits(env: E, now = Date.now(), keepMs = 2 * 86_400_000): Promise<void> {
   await env.DB.prepare('DELETE FROM rate_limit WHERE window_start < ?').bind(now - keepMs).run();
 }
 

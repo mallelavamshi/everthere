@@ -126,3 +126,28 @@ describe('comfort plans', () => {
     for (const b of bad) expect((await request(url('p7'), j('p7m', 'PUT', b))).status).toBe(400);
   });
 });
+
+describe('billing offering', () => {
+  const opsCount = async () => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_event WHERE kind = 'offering_missing' AND source = 'revenuecat'`).first<{ n: number }>())!.n;
+
+  it('offering is daycare for an invite-joined family and default otherwise', async () => {
+    await seedRows(env, {
+      user: ['of1', 'of2', 'of3'].map((id) => ({ id, name: id, email: `${id}@x`, created_at: NOW })),
+      family: [{ id: 'of1f', created_at: NOW }, { id: 'of2f', created_at: NOW }],
+      family_member: [{ family_id: 'of1f', user_id: 'of1', role: 'parent' }, { family_id: 'of2f', user_id: 'of2', role: 'parent' }],
+      daycare_referral: [{ family_id: 'of1f', org_id: 'org1', joined_at: NOW, status: 'waiting' }],
+    });
+    const get = async (u: string) => ((await (await request('/api/billing/offering', { headers: authAs(u) })).json()) as { offering: string }).offering;
+    expect(await get('of1')).toBe('daycare');
+    expect(await get('of2')).toBe('default');
+    expect(await get('of3')).toBe('default'); // no family yet
+    expect((await request('/api/billing/offering')).status).toBe(401);
+  });
+
+  it('offering-missing records one health event per user per day', async () => {
+    await seedRows(env, { user: [{ id: 'om1', name: 'a', email: 'om1@x', created_at: NOW }] });
+    const before = await opsCount();
+    for (let i = 0; i < 3; i++) expect((await request('/api/billing/offering-missing', { method: 'POST', headers: authAs('om1') })).status).toBe(204);
+    expect(await opsCount()).toBe(before + 1);
+  });
+});

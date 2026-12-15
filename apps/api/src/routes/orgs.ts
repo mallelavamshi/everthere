@@ -8,6 +8,8 @@ import { readyAvatarsByChild, type ReadyAvatar } from '../lib/readyAvatars';
 import { newId } from '../lib/ids';
 import { orgDayStart, orgMonthStart } from '../lib/orgTime';
 import { forbidDemo, forbidDemoChange } from '../auth/demo';
+import { billingEnabled } from '../services/billing';
+import { familyClassSql } from '../services/daycareGate';
 import { requireApproved } from '../services/daycares';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
 
@@ -290,6 +292,10 @@ type RosterTile = {
   photoUrl?: string;
   status: 'invite_sent' | 'setup_pending' | 'ready';
   readyAvatars: ReadyAvatar[];
+  /** The family's plan has ended: the child stays on the roster, calls are paused (billing on only). */
+  planEnded?: boolean;
+  /** The daycare's own demo family. */
+  demo?: boolean;
 };
 
 /**
@@ -302,15 +308,21 @@ orgRoutes.get('/orgs/:id/roster', async (c) => {
   const role = await requireMemberOf(c.env, viewer, orgId);
   const classroomId = c.req.query('classroomId') || undefined;
 
-  const { results: rows } = await c.env.DB
+  // Where billing is enforced a daycare only sees children of paying (or comped) families and its demo family; a family
+  // whose plan ended stays, marked (design 7.3). The hackathon stack shows every enrollment as before.
+  const gated = billingEnabled(c.env);
+  const { results: allRows } = await c.env.DB
     .prepare(
-      `SELECT e.id, e.classroom_id, e.child_name, e.child_id, ch.name AS child_display, ch.photo_key AS child_photo
+      `SELECT e.id, e.classroom_id, e.child_name, e.child_id, ch.name AS child_display, ch.photo_key AS child_photo,
+              ${gated ? 'gc.cls' : 'NULL'} AS cls
        FROM enrollment e LEFT JOIN child ch ON ch.id = e.child_id
-       WHERE e.org_id = ? AND (? IS NULL OR e.classroom_id = ?)
+       ${gated ? `LEFT JOIN ${familyClassSql('?3', '?1')} gc ON gc.fid = ch.family_id` : ''}
+       WHERE e.org_id = ?1 AND (?2 IS NULL OR e.classroom_id = ?2)
        ORDER BY e.created_at, e.id`,
     )
-    .bind(orgId, classroomId ?? null, classroomId ?? null)
-    .all<{ id: string; classroom_id: string; child_name: string; child_id: string | null; child_display: string | null; child_photo: string | null }>();
+    .bind(...(gated ? [orgId, classroomId ?? null, Date.now()] : [orgId, classroomId ?? null]))
+    .all<{ id: string; classroom_id: string; child_name: string; child_id: string | null; child_display: string | null; child_photo: string | null; cls: string | null }>();
+  const rows = gated ? allRows.filter((r) => r.child_id === null || r.cls === 'paying' || r.cls === 'ended' || r.cls === 'demo') : allRows;
 
   const visibleChildren = new Set(await caregiverChildIds(c.env, viewer));
   let staffed: Set<string> | null = null; // null = admin, no classroom restriction
@@ -341,6 +353,8 @@ orgRoutes.get('/orgs/:id/roster', async (c) => {
       ...(photos.has(r.child_id) ? { photoUrl: photos.get(r.child_id) } : {}),
       status: readyAvatars.length ? 'ready' : 'setup_pending',
       readyAvatars,
+      ...(r.cls === 'ended' ? { planEnded: true } : {}),
+      ...(r.cls === 'demo' ? { demo: true } : {}),
     };
   });
   return c.json({ tiles });
@@ -360,16 +374,21 @@ orgRoutes.get('/orgs/:id/dashboard', async (c) => {
   const dayEnd = todayNoteExpiry(org.timezone, now);
   const monthStart = orgMonthStart(org.timezone, now);
 
+  // Children of families that aren't paying (or the demo family) are left out of the ready count and the flag list.
+  const gated = billingEnabled(c.env);
+  const classes = familyClassSql('?2', '?1');
+  const bindOrgNow = gated ? [orgId, now] : [orgId];
   const [ready, today, month, flags] = await c.env.DB.batch([
     c.env.DB
       .prepare(
         `SELECT COUNT(DISTINCT cn.child_id) AS n
          FROM connection cn JOIN child ch ON ch.id = cn.child_id
-         WHERE cn.kind = 'daycare' AND cn.org_id = ?
+         ${gated ? `JOIN ${classes} gc ON gc.fid = ch.family_id AND gc.cls IN ('paying', 'demo')` : ''}
+         WHERE cn.kind = 'daycare' AND cn.org_id = ?1
            AND EXISTS (SELECT 1 FROM family_member fm JOIN avatar a ON a.user_id = fm.user_id AND a.status = 'approved'
                        WHERE fm.family_id = ch.family_id)`,
       )
-      .bind(orgId),
+      .bind(...bindOrgNow),
     c.env.DB
       .prepare(`SELECT COUNT(*) AS n FROM comfort_session WHERE org_id = ? AND started_at >= ? AND started_at < ? AND ${COUNTED}`)
       .bind(orgId, dayStart, dayEnd),
@@ -385,10 +404,12 @@ orgRoutes.get('/orgs/:id/dashboard', async (c) => {
          FROM session_flag f
          JOIN comfort_session s ON s.id = f.session_id
          LEFT JOIN child ch ON ch.id = s.child_id
-         WHERE s.org_id = ? AND f.acknowledged_at IS NULL AND f.category != 'reported'
+         ${gated ? `LEFT JOIN ${classes} gc ON gc.fid = ch.family_id` : ''}
+         WHERE s.org_id = ?1 AND f.acknowledged_at IS NULL AND f.category != 'reported'
+           ${gated ? `AND (s.child_id IS NULL OR gc.cls IN ('paying', 'ended', 'demo'))` : ''}
          ORDER BY f.created_at DESC, f.id LIMIT 200`,
       )
-      .bind(orgId),
+      .bind(...bindOrgNow),
   ]);
   const one = (r: D1Result | undefined) => (r?.results[0] ?? {}) as { n?: number; cost?: number };
   type FlagRow = { id: string; session_id: string; child_name: string | null; category: string; quote: string | null; severity: string; created_at: number };

@@ -3,6 +3,7 @@ import { makeApp, makeAppFor, authAs, seedRows } from './helpers';
 import { signActingToken } from '../src/auth/acting';
 import { caregiverChildIds } from '../src/auth/access';
 import { orgDayStart, orgMonthStart } from '../src/lib/orgTime';
+import type { Env } from '../src/env';
 
 const { env, request } = makeApp();
 const NOW = Date.now();
@@ -546,5 +547,103 @@ describe('acting scope (X-Acting-Token)', () => {
     const { token, asTablet } = await world();
     expect(await errCode(await asTablet('/api/orgs/xorgA/staff/switch?deviceId=xdevB', token))).toBe('DEVICE_UNKNOWN');
     expect((await asTablet('/api/orgs/xorgA/staff/switch?deviceId=xdevA')).status).toBe(200);
+  });
+});
+
+describe('roster gating (billing on)', () => {
+  const ON = { ...(env as Env), BILLING_ENABLED: '1' } as Env;
+  const DAY = 86_400_000;
+  type GTile = Tile & { planEnded?: boolean; demo?: boolean };
+  const rosterOn = async (e: Env, user: string, orgId: string) =>
+    (await json<{ tiles: GTile[] }>(await makeAppFor(e, `/api/orgs/${orgId}/roster`, { headers: authAs(user) }))).tiles;
+
+  /** An org with one admin and one child per family spec; each child is enrolled in the org's classroom. */
+  async function gateWorld(p: string, fams: { key: string; kind?: string; sub?: Record<string, unknown>; grant?: Record<string, unknown> }[]) {
+    await users(`${p}a`);
+    const orgId = await newOrg(`${p}a`);
+    const cl = await newClassroom(`${p}a`, orgId);
+    for (const f of fams) {
+      await seedRows(env, {
+        family: [{ id: `${p}${f.key}f`, created_at: NOW, kind: f.kind ?? 'standard', org_id: f.kind === 'daycare_demo' ? orgId : null }],
+        child: [{ id: `${p}${f.key}c`, family_id: `${p}${f.key}f`, name: `Kid ${f.key}` }],
+        connection: [{ id: `${p}${f.key}cn`, child_id: `${p}${f.key}c`, kind: 'daycare', org_id: orgId }],
+        enrollment: [{ id: `${p}${f.key}e`, org_id: orgId, classroom_id: cl, child_name: `Kid ${f.key}`, invite_code: `${p}${f.key}code`, child_id: `${p}${f.key}c`, created_at: NOW }],
+        ...(f.sub ? { family_subscription: [{ family_id: `${p}${f.key}f`, updated_at: NOW, ...f.sub }] } : {}),
+        ...(f.grant ? { plan_grant: [{ id: `${p}${f.key}g`, family_id: `${p}${f.key}f`, reason: 'x', created_by: 'o', created_at: NOW, ...f.grant }] } : {}),
+      });
+    }
+    return orgId;
+  }
+  const paid = { status: 'active', is_trial: 0, sub_started_at: NOW - DAY, period_end: NOW + 20 * DAY };
+
+  it('roster hides a joined-not-paying family', async () => {
+    const orgId = await gateWorld('rgH', [{ key: 'none' }, { key: 'trial', sub: { status: 'trial', is_trial: 1, sub_started_at: NOW, period_end: NOW + 7 * DAY } }, { key: 'pay', sub: paid }]);
+    expect((await rosterOn(ON, 'rgHa', orgId)).map((t) => t.name)).toEqual(['Kid pay']);
+  });
+
+  it('roster shows a paying family, and a family on a comp', async () => {
+    const orgId = await gateWorld('rgP', [
+      { key: 'pay', sub: paid },
+      { key: 'comp', grant: { starts_at: NOW - DAY, ends_at: NOW + 30 * DAY } },
+      { key: 'canc', sub: { status: 'cancelled', is_trial: 0, sub_started_at: NOW - 10 * DAY, period_end: NOW + 5 * DAY } },
+    ]);
+    const tiles = await rosterOn(ON, 'rgPa', orgId);
+    expect(tiles.map((t) => t.name).sort()).toEqual(['Kid canc', 'Kid comp', 'Kid pay']);
+    expect(tiles.every((t) => !t.planEnded && !t.demo)).toBe(true);
+  });
+
+  it('roster marks a lapsed family planEnded', async () => {
+    const orgId = await gateWorld('rgL', [
+      { key: 'exp', sub: { status: 'expired', is_trial: 0, sub_started_at: NOW - 60 * DAY, period_end: NOW - 30 * DAY } },
+      { key: 'old', grant: { starts_at: NOW - 60 * DAY, ends_at: NOW - 30 * DAY } },
+      { key: 'trialend', sub: { status: 'expired', is_trial: 1, sub_started_at: NOW - 60 * DAY, period_end: NOW - 50 * DAY } },
+    ]);
+    const tiles = await rosterOn(ON, 'rgLa', orgId);
+    expect(tiles.map((t) => [t.name, t.planEnded]).sort()).toEqual([['Kid exp', true], ['Kid old', true], ['Kid trialend', true]]);
+  });
+
+  it("the org's own demo family shows, never planEnded; another org's demo family does not", async () => {
+    const orgId = await gateWorld('rgD', [{ key: 'demo', kind: 'daycare_demo' }, { key: 'pay', sub: paid }]);
+    const cl = (await q<{ id: string }>('SELECT id FROM classroom WHERE org_id = ?', orgId))[0]!.id;
+    await seedRows(env, {
+      family: [{ id: 'rgDof', created_at: NOW, kind: 'daycare_demo', org_id: 'someone-else' }],
+      child: [{ id: 'rgDoc', family_id: 'rgDof', name: 'Other demo' }],
+      enrollment: [{ id: 'rgDoe', org_id: orgId, classroom_id: cl, child_name: 'x', invite_code: 'rgDocode', child_id: 'rgDoc', created_at: NOW }],
+    });
+    const tiles = await rosterOn(ON, 'rgDa', orgId);
+    expect(tiles.map((t) => [t.name, t.demo === true, t.planEnded === true]).sort()).toEqual([['Kid demo', true, false], ['Kid pay', false, false]]);
+  });
+
+  it('a pending invite (no child yet) still shows; a teacher sees the same gating', async () => {
+    const orgId = await gateWorld('rgT', [{ key: 'none' }, { key: 'pay', sub: paid }]);
+    const cl = (await q<{ id: string }>('SELECT id FROM classroom WHERE org_id = ?', orgId))[0]!.id;
+    await enroll('rgTa', orgId, cl, 'Waiting');
+    await users('rgTt');
+    await addTeacher('rgTa', orgId, 'rgTt', [cl]);
+    expect((await rosterOn(ON, 'rgTa', orgId)).map((t) => t.name).sort()).toEqual(['Kid pay', 'Waiting']);
+    expect((await rosterOn(ON, 'rgTt', orgId)).map((t) => t.name)).not.toContain('Kid none');
+  });
+
+  it('hackathon roster is ungated', async () => {
+    const orgId = await gateWorld('rgU', [{ key: 'none' }, { key: 'pay', sub: paid }]);
+    expect((await roster('rgUa', orgId)).map((t) => t.name).sort()).toEqual(['Kid none', 'Kid pay']);
+  });
+
+  it('dashboard ready count and flags leave a hidden family out', async () => {
+    const orgId = await gateWorld('rgB', [{ key: 'none' }, { key: 'pay', sub: paid }]);
+    await users('rgBnonem', 'rgBpaym');
+    await seedRows(env, {
+      family_member: [{ family_id: 'rgBnonef', user_id: 'rgBnonem' }, { family_id: 'rgBpayf', user_id: 'rgBpaym' }],
+      avatar: [{ id: 'rgBav1', user_id: 'rgBnonem', status: 'approved' }, { id: 'rgBav2', user_id: 'rgBpaym', status: 'approved' }],
+      comfort_session: ['none', 'pay'].map((k) => ({ id: `rgBs${k}`, child_id: `rgB${k}c`, org_id: orgId, avatar_id: 'rgBav1', caregiver_user_id: 'rgBa', kind: 'child', status: 'ended', started_at: NOW })),
+      session_flag: ['none', 'pay'].map((k) => ({ id: `rgBf${k}`, session_id: `rgBs${k}`, source: 'auto', category: 'safety', severity: 'high', created_at: NOW })),
+    });
+    const dash = async (e: Env) => json<{ readyCount: number; openFlags: { childName: string }[] }>(await makeAppFor(e, `/api/orgs/${orgId}/dashboard`, { headers: authAs('rgBa') }));
+    const on = await dash(ON);
+    expect(on.readyCount).toBe(1);
+    expect(on.openFlags.map((f) => f.childName)).toEqual(['Kid pay']);
+    const off = await dash(env as Env);
+    expect(off.readyCount).toBe(2);
+    expect(off.openFlags).toHaveLength(2);
   });
 });

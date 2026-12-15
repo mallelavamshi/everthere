@@ -1,6 +1,6 @@
 import { PRICES, type OverviewDays, type OverviewView, type PlanStatus } from '@everthere/shared';
 import type { Env } from '../env';
-import { LAPSE_MS, PLAN_SECONDS } from './billing';
+import { effectiveStatusSql, LAPSE_MS, PLAN_SECONDS } from './billing';
 import { guardStatus } from './creditGuard';
 import { PUSH_FAILED, PUSH_SENT } from './ops';
 
@@ -19,12 +19,7 @@ const DAY_SQL = (col: string): string => `strftime('%Y-%m-%d', ${col} / 1000, 'u
  */
 const FAM_CTE = `fam AS (
   SELECT f.id AS id, COALESCE(s.is_trial, 0) AS is_trial, s.status AS raw, s.sub_started_at AS sub_started_at, s.period_end AS period_end,
-    CASE
-      WHEN s.family_id IS NULL THEN 'none'
-      WHEN s.status = 'cancelled' THEN CASE WHEN s.period_end IS NOT NULL AND ?1 < s.period_end THEN 'cancelled' ELSE 'expired' END
-      WHEN s.status IN ('trial', 'active', 'grace') THEN CASE WHEN s.period_end IS NOT NULL AND ?1 - s.period_end > ${LAPSE_MS} THEN 'expired' ELSE s.status END
-      ELSE 'expired'
-    END AS eff,
+    ${effectiveStatusSql('s', '?1')} AS eff,
     EXISTS (SELECT 1 FROM plan_grant g WHERE g.family_id = f.id AND g.revoked_at IS NULL AND g.starts_at <= ?1 AND g.ends_at > ?1) AS granted
   FROM family f LEFT JOIN family_subscription s ON s.family_id = f.id
   WHERE f.kind = 'standard'

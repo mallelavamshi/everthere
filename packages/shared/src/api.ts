@@ -176,6 +176,15 @@ export interface RosterTile {
   photoUrl?: string;
   status: 'ready' | 'setup_pending' | 'invite_sent';
   readyAvatars: ReadyAvatarView[];
+  /** The family's plan has ended: the child stays on the roster and calls are paused. */
+  planEnded?: boolean;
+  /** The daycare's own demo family. */
+  demo?: boolean;
+}
+
+/** GET /api/billing/offering: which store offering the app shows. 'daycare' is the plan without a free trial. */
+export interface BillingOfferingView {
+  offering: 'daycare' | 'default';
 }
 
 /** An approved parent avatar a caregiver can call. `parentName` is the parent's first name (for "Send to Sarah"). */
