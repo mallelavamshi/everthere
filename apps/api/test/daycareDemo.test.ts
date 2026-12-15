@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { createOwnerApp } from '../src/owner/app';
 import { assertCanCall, allowance, usageView } from '../src/services/billing';
@@ -9,8 +9,13 @@ import { linkChildToDaycare } from '../src/routes/invites';
 import { eraseAccount } from '../src/services/erase';
 import { familyStates } from '../src/services/metrics';
 import { evaluateReferral } from '../src/services/referrals';
+import { agentInUse, approveAvatar, loadAvatar, retireAvatarNow } from '../src/services/avatars';
+import { acceptFamilyInvite } from '../src/services/familyInvites';
+import { overview } from '../src/services/metrics';
+import { sha256Hex } from '../src/lib/crypto';
+import { makeMediaKey } from '../src/lib/mediaKeys';
 import type { Env } from '../src/env';
-import { seedRows } from './helpers';
+import { authAs, makeAppFor, seedRows } from './helpers';
 import { fakeMeta, fakeNapster, spent } from './finalizeWorld';
 
 const NOW = Date.UTC(2026, 5, 10, 12);
@@ -348,5 +353,196 @@ describe('owner demo-avatar library', () => {
     // The daycare keeps its copy; a second delete is refused.
     expect(await q('SELECT napster_agent_id FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ napster_agent_id: 'lb1_ag' }]);
     expect(await code(await call('DELETE', `/owner/demo-avatars/${id}`, BOSS, { reason: REASON }))).toBe('NOT_FOUND');
+  });
+});
+
+const napsterFake = () => ({
+  deleteAgent: vi.fn(async (_id: string) => undefined),
+  deleteCompanion: vi.fn(async (_id: string) => undefined),
+  createCompanion: vi.fn(async (_b: unknown) => ({ id: 'newcomp' })),
+  createAgent: vi.fn(async (_b: unknown) => ({ id: 'newagent' })),
+  patchAgent: vi.fn(async () => undefined),
+  getCompanion: vi.fn(async () => ({ id: 'newcomp', status: 'processing' })),
+  createConnection: vi.fn(async () => ({ token: 'tok', connectionId: 'conn-x' })),
+  deleteConnection: vi.fn(async () => undefined),
+});
+
+describe('shared Napster agents stay alive', () => {
+  /** The owner's own account with an approved avatar (agent `${p}_ag`) that is in the library. */
+  async function source(p: string) {
+    await clearLibrary();
+    await seedRows(env, {
+      user: [{ id: `${p}_u`, name: 'Pat Doe', email: `${p}@x`, created_at: 1 }],
+      avatar: [
+        { id: `${p}_a1`, user_id: `${p}_u`, status: 'approved', napster_agent_id: `${p}_ag`, napster_companion_id: `${p}_co`, photo_key: `photo/${p}`, parent_title: 'Mommy', created_at: 1, kind: 'photo_stock' },
+      ],
+      demo_avatar: [{ id: `${p}_lib`, source_avatar_id: `${p}_a1`, napster_agent_id: `${p}_ag`, napster_companion_id: `${p}_co`, photo_key: `photo/${p}`, parent_title: 'Mommy', added_at: 5 }],
+    });
+  }
+
+  it('approving a second avatar on the library source account leaves the library agent alive', async () => {
+    await source('sh1');
+    await seedRows(env, { avatar: [{ id: 'sh1_a2', user_id: 'sh1_u', status: 'ready', napster_agent_id: 'sh1_ag2', napster_companion_id: 'sh1_co2', parent_title: 'Mommy', created_at: 2 }] });
+    const n = napsterFake();
+    expect(await approveAvatar(prod, n as never, (await loadAvatar(prod, 'sh1_a2'))!)).toBe(true);
+    expect(n.deleteAgent).not.toHaveBeenCalled();
+    expect(n.deleteCompanion).not.toHaveBeenCalled();
+    expect(await q('SELECT status FROM avatar WHERE id = ?', 'sh1_a1')).toEqual([{ status: 'approved' }]);
+  });
+
+  it('a photo change on a library source does not delete the shared agent', async () => {
+    await source('sh2');
+    const n = napsterFake();
+    const key = makeMediaKey('avatar', 'sh2_u', 'image/png');
+    const res = await makeAppFor(prod, '/api/avatars/sh2_a1', {
+      method: 'PATCH',
+      headers: { ...authAs('sh2_u'), 'content-type': 'application/json' },
+      body: JSON.stringify({ photoKey: key, consentName: 'Pat Doe', consentAccepted: true }),
+    }, { napster: n as never });
+    expect(res.status).toBe(200);
+    expect(await q('SELECT napster_agent_id, status FROM avatar WHERE id = ?', 'sh2_a1')).toEqual([{ napster_agent_id: null, status: 'creating' }]);
+    expect(n.deleteAgent).not.toHaveBeenCalled();
+    expect(n.deleteCompanion).not.toHaveBeenCalled();
+  });
+
+  it('retiring a source keeps the agent while a demo copy is live, and erasing the last copy then deletes it', async () => {
+    await source('sh3');
+    const o = await org('sh3o');
+    await createDaycareDemo(prod, o, NOW); // a live copy on the library agent
+    await env.DB.prepare('UPDATE demo_avatar SET removed_at = 1 WHERE id = ?').bind('sh3_lib').run();
+    expect(await agentInUse(prod, { avatarId: 'sh3_a1', agentId: 'sh3_ag', companionId: 'sh3_co' })).toBe(true);
+    const n = napsterFake();
+    await retireAvatarNow(prod, n as never, (await loadAvatar(prod, 'sh3_a1'))!, NOW);
+    expect(n.deleteAgent).not.toHaveBeenCalled();
+    expect(await q('SELECT status FROM avatar WHERE id = ?', 'sh3_a1')).toEqual([{ status: 'retired' }]);
+    // The retired source no longer counts: erasing the last copy deletes the agent.
+    const deleted: string[] = [];
+    await eraseAccount(prod, `demo-parent-${o}`, {
+      deleteRemoteSession: async () => {},
+      avatarNapster: { deleteAgent: async (id: string) => void deleted.push(id), deleteCompanion: async (id: string) => void deleted.push(id) },
+      deleteAuthUser: async () => {},
+      clerkAdmin: { revokeSessions: async () => {}, deleteUser: async () => {} },
+    });
+    expect(deleted.sort()).toEqual(['sh3_ag', 'sh3_co']);
+  });
+});
+
+describe('demo setup is completed and retried', () => {
+  const asAdmin = (user: string, method: string, path: string, body?: unknown) =>
+    makeAppFor(prod, path, { method, headers: { ...authAs(user), 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const hasSeat = (o: string) => q('SELECT 1 AS x FROM classroom_child WHERE child_id = ?', `demo-child-${o}`).then((r) => r.length === 1);
+
+  it('the first classroom seats the demo child', async () => {
+    await clearLibrary();
+    await library('ag_s1');
+    await seedRows(env, {
+      user: [{ id: 'cr1_adm', name: 'Ada', email: 'cr1@x', created_at: 1 }],
+      org: [{ id: 'cr1_o', name: 'Rooms', status: 'approved', approved_at: NOW, timezone: 'UTC' }],
+      org_member: [{ org_id: 'cr1_o', user_id: 'cr1_adm', role: 'admin' }],
+    });
+    await createDaycareDemo(prod, 'cr1_o', NOW); // approved with no classroom yet
+    expect(await hasSeat('cr1_o')).toBe(false);
+    expect((await asAdmin('cr1_adm', 'POST', '/api/orgs/cr1_o/classrooms', { name: 'Sunflowers', emoji: 'x' })).status).toBe(201);
+    expect(await hasSeat('cr1_o')).toBe(true);
+  });
+
+  it('adding a library avatar fills the demos that have none (at most 50 a call)', async () => {
+    await clearLibrary();
+    const a = await org('fl1');
+    const b = await org('fl2');
+    await createDaycareDemo(prod, a, NOW);
+    await createDaycareDemo(prod, b, NOW);
+    await seedRows(env, { user: [{ id: 'fl_u', name: 'Pat', email: 'fl@x', created_at: 1 }], avatar: [{ id: 'fl_a', user_id: 'fl_u', status: 'approved', napster_agent_id: 'fl_ag', parent_title: 'Mommy', created_at: 1 }] });
+    expect((await call('POST', '/owner/demo-avatars', BOSS, { avatarId: 'fl_a', reason: REASON })).status).toBe(201);
+    for (const o of [a, b]) expect(await q('SELECT napster_agent_id FROM avatar WHERE id = ?', `demo-avatar-${o}`)).toEqual([{ napster_agent_id: 'fl_ag' }]);
+  });
+
+  it('switching the demo on creates it', async () => {
+    await clearLibrary();
+    await library('ag_s3');
+    const o = await org('on1', { demo_enabled: 0 });
+    expect(await createDaycareDemo(prod, o, NOW)).toBeNull();
+    const res = await call('PUT', `/owner/daycares/${o}/terms`, BOSS, { commissionCents: null, demoEnabled: true, demoMinutesMonthly: null, reason: REASON });
+    expect(res.status).toBe(200);
+    expect(await demoFamilyOf(o)).toBeTruthy();
+  });
+
+  it('the owner can retry a demo setup by hand (audited)', async () => {
+    await clearLibrary();
+    await library('ag_s4');
+    const o = await org('rt1');
+    const url = `/owner/daycares/${o}/demo-setup`;
+    expect((await call('POST', url, SAM, { reason: REASON })).status).toBe(403);
+    expect(await code(await call('POST', url, BOSS, { reason: 'no' }))).toBe('INVALID');
+    expect((await call('POST', url, BOSS, { reason: REASON })).status).toBe(200);
+    expect(await demoFamilyOf(o)).toBeTruthy();
+    expect(await q('SELECT action FROM audit_log WHERE action = ? AND target_id = ?', 'daycare.demo_setup', o)).toHaveLength(1);
+    const pending = await org('rt2', { status: 'pending' });
+    expect(await code(await call('POST', `/owner/daycares/${pending}/demo-setup`, BOSS, { reason: REASON }))).toBe('INVALID');
+  });
+});
+
+describe('demo family details', () => {
+  it('the demo parent is not a signup', async () => {
+    await clearLibrary();
+    await library('ag_m1');
+    const T = Date.now() + 1000;
+    const signups = async () => (await overview(prod, { days: 7, now: T + 5000 })).signupsByDay.reduce((n, d) => n + d.n, 0);
+    const o = await org('sg1');
+    const before = await signups();
+    await createDaycareDemo(prod, o, T);
+    expect(await q('SELECT COUNT(*) AS n FROM user WHERE id = ?', `demo-parent-${o}`)).toEqual([{ n: 1 }]);
+    expect(await signups()).toBe(before);
+  });
+
+  it('the detail shows only a top-up made in the current window', async () => {
+    const approvedAt = Date.now() - 40 * DAY;
+    const o = await org('tu1', { approved_at: approvedAt, demo_topup_seconds: 600, demo_topup_window_start: demoWindow(approvedAt, approvedAt).start });
+    expect((await json(await call('GET', `/owner/daycares/${o}`, SAM))).demo.topupSeconds).toBe(0);
+    await call('POST', `/owner/daycares/${o}/demo-topup`, BOSS, { minutes: 3, reason: REASON });
+    expect((await json(await call('GET', `/owner/daycares/${o}`, SAM))).demo.topupSeconds).toBe(180);
+  });
+
+  it('a family invite cannot link the demo child', async () => {
+    await clearLibrary();
+    await library('ag_m3');
+    const o = await org('fi1');
+    const made = (await createDaycareDemo(prod, o, NOW))!;
+    await seedRows(env, {
+      user: [{ id: 'fi1_p', name: 'P', email: 'fi1p@x', created_at: 1 }],
+      family_member: [{ family_id: made.familyId, user_id: 'fi1_p', role: 'parent' }],
+      family_invite: [{ id: 'fi1_inv', org_id: o, classroom_id: 'fi1_o_cl', child_name: 'Kit', email_lc: 'fi1p@x', token_hash: await sha256Hex('fi1tok'), status: 'sent', sent_at: Date.now(), expires_at: Date.now() + DAY }],
+    });
+    await env.DB.prepare('UPDATE classroom SET id = ? WHERE org_id = ?').bind('fi1_o_cl', o).run();
+    expect(await errCode(acceptFamilyInvite(prod, 'fi1_p', 'fi1p@x', { token: 'fi1tok', existingChildId: made.childId }, Date.now()))).toBe('INVALID');
+    expect(await q('SELECT status FROM family_invite WHERE id = ?', 'fi1_inv')).toEqual([{ status: 'sent' }]);
+  });
+
+  it('a demo call is capped at the demo seconds left, never under a minute', async () => {
+    await clearLibrary();
+    await library('ag_m4');
+    const T = Date.now();
+    const approvedAt = T - 40 * DAY;
+    const o = await org('cp1', { approved_at: approvedAt, demo_minutes_monthly: 5 });
+    const made = (await createDaycareDemo(prod, o, T))!;
+    await seedRows(env, {
+      user: [{ id: 'cp1_t', name: 'Tina', email: 'cp1t@x', created_at: 1 }],
+      org_member: [{ org_id: o, user_id: 'cp1_t', role: 'teacher' }],
+      classroom_staff: [{ classroom_id: 'cp1_o_cl', user_id: 'cp1_t' }],
+    });
+    await env.DB.prepare('UPDATE classroom SET id = ? WHERE org_id = ?').bind('cp1_o_cl', o).run();
+    await env.DB.prepare('INSERT OR IGNORE INTO classroom_staff (classroom_id, user_id) VALUES (?, ?)').bind('cp1_o_cl', 'cp1_t').run();
+    await env.DB.prepare('UPDATE classroom_child SET classroom_id = ? WHERE child_id = ?').bind('cp1_o_cl', made.childId).run();
+    const w = demoWindow(approvedAt, T);
+    await demoCall(o, 4 * 60 + 30, w.start + 1000); // 30 s of the 5 minutes left
+    const start = () =>
+      makeAppFor(prod, '/api/sessions', {
+        method: 'POST',
+        headers: { ...authAs('cp1_t'), 'content-type': 'application/json' },
+        body: JSON.stringify({ childId: made.childId, avatarId: made.avatarId, reason: 'missing_parent' }),
+      }, { napster: napsterFake() as never });
+    const res = await start();
+    expect(res.status).toBe(200);
+    expect((await json(res)).maxCallMs).toBe(60_000);
   });
 });

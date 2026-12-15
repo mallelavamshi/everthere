@@ -45,7 +45,9 @@ export async function overview(env: E, opts: { days: OverviewDays; now: number }
   const [signups, active, counts, trials, churn, calls, packs, prices, avatars, push, daycares, referrals, owed, overdue, guard] = await Promise.all([
     q<{ day: string; n: number }>(
       `SELECT ${DAY_SQL('created_at')} AS day, COUNT(*) AS n FROM user
-       WHERE is_demo = 0 AND id NOT IN (SELECT user_id FROM nanny_login) AND created_at >= ?1 AND created_at <= ?2 GROUP BY day`,
+       WHERE is_demo = 0 AND id NOT IN (SELECT user_id FROM nanny_login)
+         AND id NOT IN (SELECT fm.user_id FROM family_member fm JOIN family f ON f.id = fm.family_id WHERE f.kind = 'daycare_demo')
+         AND created_at >= ?1 AND created_at <= ?2 GROUP BY day`,
       since, now,
     ),
     one<{ a7: number; a30: number }>(

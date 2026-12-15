@@ -7,7 +7,7 @@ import { apiError } from '../http';
 import type { NapsterSessionDeleter } from '../napster/sessions';
 import type { NapsterClient } from '../napster/client';
 import type { ClerkAdmin } from '../auth/clerkAdmin';
-import { deleteRawFiles } from './avatars';
+import { agentInUse, deleteRawFiles } from './avatars';
 
 export type AvatarDeleter = Pick<NapsterClient, 'deleteAgent' | 'deleteCompanion'>;
 /** Deletes the person's sign-in account (Clerk). */
@@ -99,32 +99,6 @@ async function eraseOrg(env: Env, orgId: string): Promise<void> {
     P('DELETE FROM org WHERE id = ?', orgId),
   ]);
   await deleteObject(env.MEDIA, org?.logo_key);
-}
-
-/** True when a live demo-library entry uses this avatar's Napster agent or companion. */
-async function inDemoLibrary(env: Env, a: { napster_agent_id: string | null; napster_companion_id: string | null }): Promise<boolean> {
-  if (!a.napster_agent_id && !a.napster_companion_id) return false;
-  const row = await env.DB
-    .prepare(
-      `SELECT 1 AS x FROM demo_avatar WHERE removed_at IS NULL
-         AND ((?1 IS NOT NULL AND napster_agent_id = ?1) OR (?2 IS NOT NULL AND napster_companion_id = ?2)) LIMIT 1`,
-    )
-    .bind(a.napster_agent_id, a.napster_companion_id)
-    .first();
-  return row !== null;
-}
-
-/** True when another avatar row (a daycare's demo copy, or the library's source) uses the same Napster agent or companion. */
-async function sharedWithOtherAvatar(env: Env, a: { id: string; napster_agent_id: string | null; napster_companion_id: string | null }): Promise<boolean> {
-  if (!a.napster_agent_id && !a.napster_companion_id) return false;
-  const row = await env.DB
-    .prepare(
-      `SELECT 1 AS x FROM avatar WHERE id <> ?1
-         AND ((?2 IS NOT NULL AND napster_agent_id = ?2) OR (?3 IS NOT NULL AND napster_companion_id = ?3)) LIMIT 1`,
-    )
-    .bind(a.id, a.napster_agent_id, a.napster_companion_id)
-    .first();
-  return row !== null;
 }
 
 export type EraseAccountDeps = {
@@ -293,10 +267,8 @@ export async function eraseAccount(env: Env, userId: string, deps: EraseAccountD
     );
     await deleteRemoteSessions(ownSessions.map((s) => s.napster_session_id), deps.deleteRemoteSession);
     for (const a of avatars) {
-      // An avatar in the demo library is still used by other people's demos: its Napster agent and companion stay.
-      if (await inDemoLibrary(env, a)) continue;
-      // A demo daycare's copy shares the library's agent: it goes only when no other avatar row uses it.
-      if (await sharedWithOtherAvatar(env, a)) continue;
+      // An agent a library entry or a daycare's demo copy still uses stays; the last user's delete removes it.
+      if (await agentInUse(env, { avatarId: a.id, agentId: a.napster_agent_id, companionId: a.napster_companion_id })) continue;
       try {
         if (a.napster_agent_id) await deps.avatarNapster.deleteAgent(a.napster_agent_id);
         if (a.napster_companion_id) await deps.avatarNapster.deleteCompanion(a.napster_companion_id);

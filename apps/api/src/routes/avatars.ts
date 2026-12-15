@@ -15,6 +15,7 @@ import * as creditGuard from '../services/creditGuard';
 import { billingEnabled, hasActivePlan, TEST_CALL_MAX_MS, TEST_CALLS_PER_AVATAR } from '../services/billing';
 import {
   advanceAvatar,
+  agentInUse,
   approveAvatar,
   newCompanion,
   deleteRawFiles,
@@ -189,8 +190,10 @@ export function avatarRoutes(opts: { napster?: AvatarNapster; push?: PushSender 
         .bind(b.photoKey, companionId, Date.now(), b.consentName!, Date.now(), a.id)
         .run();
       // Best-effort cleanup of the replaced agent and companion; never fails the request.
-      if (oldAgent) await napster.deleteAgent(oldAgent).catch((e) => console.error('deleteAgent failed', oldAgent, e));
-      if (oldCompanion) await napster.deleteCompanion(oldCompanion).catch((e) => console.error('deleteCompanion failed', oldCompanion, e));
+      // ... unless a library entry or a daycare's demo copy still uses them.
+      const keep = await agentInUse(c.env, { avatarId: a.id, agentId: oldAgent, companionId: oldCompanion });
+      if (oldAgent && !keep) await napster.deleteAgent(oldAgent).catch((e) => console.error('deleteAgent failed', oldAgent, e));
+      if (oldCompanion && !keep) await napster.deleteCompanion(oldCompanion).catch((e) => console.error('deleteCompanion failed', oldCompanion, e));
       // Skipped if another avatar of theirs still shows the same photo.
       if (oldKey && oldKey !== b.photoKey) await deleteRawFiles(c.env, [oldKey]);
     }

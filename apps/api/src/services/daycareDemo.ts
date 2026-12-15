@@ -4,10 +4,14 @@
 // or business numbers).
 import type { Env } from '../env';
 import { apiError } from '../http';
-import { windowEnd, windowStart } from './billing';
+import { windowEnd, windowStart } from './windows';
+import { recordOps } from './ops';
 import { getSetting } from './platform';
 
 type E = Pick<Env, 'DB'>;
+
+/** A demo call is never capped shorter than this, however few demo seconds are left. */
+export const MIN_DEMO_CALL_MS = 60_000;
 
 export type DaycareDemo = { familyId: string; childId: string; avatarId: string | null };
 
@@ -75,6 +79,33 @@ export async function createDaycareDemo(env: Pick<Env, 'DB' | 'DEMO_ENABLED'>, o
 
   const avatar = await env.DB.prepare('SELECT id FROM avatar WHERE id = ?').bind(ids.avatarId).first();
   return { familyId: ids.familyId, childId: ids.childId, avatarId: avatar ? ids.avatarId : null };
+}
+
+/**
+ * Makes sure an approved daycare's demo is complete (family, child, classroom seat, library avatar), and never throws:
+ * a failure is recorded as a demo_setup_failed ops event. Called whenever something that could complete a demo
+ * happens (first classroom, a new library avatar, the demo switched on) and by the owner's manual retry.
+ */
+export async function ensureDaycareDemo(env: Pick<Env, 'DB' | 'DEMO_ENABLED'>, orgId: string, now: number): Promise<void> {
+  try {
+    const org = await env.DB.prepare('SELECT status FROM org WHERE id = ?').bind(orgId).first<{ status: string }>();
+    if (org?.status === 'approved') await createDaycareDemo(env, orgId, now);
+  } catch (e) {
+    await recordOps(env, { source: 'api', kind: 'demo_setup_failed', detail: e instanceof Error ? e.name : 'error' });
+  }
+}
+
+/** After a library avatar is added: gives every approved daycare whose demo has no avatar one (at most 50 a call). */
+export async function fillMissingDemoAvatars(env: Pick<Env, 'DB' | 'DEMO_ENABLED'>, now: number): Promise<void> {
+  const { results } = await env.DB
+    .prepare(
+      `SELECT f.org_id FROM family f JOIN org o ON o.id = f.org_id
+       WHERE f.kind = 'daycare_demo' AND o.status = 'approved' AND o.demo_enabled = 1
+         AND NOT EXISTS (SELECT 1 FROM avatar a WHERE a.user_id = 'demo-parent-' || f.org_id)
+       ORDER BY f.rowid LIMIT 50`,
+    )
+    .all<{ org_id: string }>();
+  for (const r of results) await ensureDaycareDemo(env, r.org_id, now);
 }
 
 // ---- demo minutes ------------------------------------------------------------------------------------------------

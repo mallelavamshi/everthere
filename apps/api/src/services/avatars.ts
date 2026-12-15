@@ -312,7 +312,7 @@ const LIVE_SESSION_ON = (avatarIdSql: string) =>
 /**
  * Approves a `ready` avatar (false if it isn't ready) and starts the 7-day raw-file clock. A redo replaces the
  * parent's OLDER avatars only now (older by created_at, then insertion order; avatars still `creating` and seeded
- * synthetic ones are left alone). Each older one is first `retired`: out of sight at once (no new calls, not listed),
+ * synthetic ones and a live demo-library source are left alone). Each older one is first `retired`: out of sight at once (no new calls, not listed),
  * its comfort plans moved to this avatar. Every step is guarded on this avatar still being approved, so concurrent
  * approvals can never wipe each other. `finishRetirement` then deletes it, now or (if a child is on a call with it)
  * from the cron once that call has ended.
@@ -332,7 +332,9 @@ export async function approveAvatar(env: Env, napster: AvatarNapster, avatar: Av
     .prepare(
       `SELECT o.* FROM avatar o JOIN avatar n ON n.id = ?
        WHERE o.user_id = n.user_id AND o.id != n.id AND o.is_synthetic = 0 AND o.status NOT IN ('creating', 'retired')
-         AND (o.created_at, o.rowid) < (n.created_at, n.rowid)`,
+         AND (o.created_at, o.rowid) < (n.created_at, n.rowid)
+         AND NOT EXISTS (SELECT 1 FROM demo_avatar d WHERE d.removed_at IS NULL
+                           AND (d.source_avatar_id = o.id OR (o.napster_agent_id IS NOT NULL AND d.napster_agent_id = o.napster_agent_id)))`,
     )
     .bind(avatar.id)
     .all<AvatarRow>();
@@ -362,14 +364,15 @@ export async function finishRetirement(env: Env, napster: AvatarNapster, old: Av
   ]);
   if (!gone!.meta.changes) return false;
   // Best-effort: a failure leaves an orphan at Napster (logged with its ids), never a broken approval.
-  if (old.napster_agent_id) {
+  const keepAgent = await agentInUse(env, { avatarId: old.id, agentId: old.napster_agent_id, companionId: old.napster_companion_id });
+  if (old.napster_agent_id && !keepAgent) {
     try {
       await napster.deleteAgent(old.napster_agent_id);
     } catch (e) {
       console.error('redo: deleteAgent failed', old.id, old.napster_agent_id, e);
     }
   }
-  if (old.napster_companion_id) {
+  if (old.napster_companion_id && !keepAgent) {
     try {
       await napster.deleteCompanion(old.napster_companion_id);
     } catch (e) {
@@ -588,6 +591,27 @@ export async function isLibraryAvatar(env: Pick<Env, 'DB'>, a: Pick<AvatarRow, '
 }
 
 /**
+ * True when something else still needs this Napster agent or companion: a live demo-library entry on it, or another
+ * avatar row (not retired, not `avatarId`) using it, such as a daycare's demo copy. Every delete of an agent checks this.
+ */
+export async function agentInUse(
+  env: Pick<Env, 'DB'>,
+  a: { avatarId: string; agentId: string | null; companionId: string | null },
+): Promise<boolean> {
+  if (!a.agentId && !a.companionId) return false;
+  const r = await env.DB
+    .prepare(
+      `SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM demo_avatar WHERE removed_at IS NULL
+                                    AND ((?2 IS NOT NULL AND napster_agent_id = ?2) OR (?3 IS NOT NULL AND napster_companion_id = ?3)))
+         OR EXISTS (SELECT 1 FROM avatar WHERE id <> ?1 AND status <> 'retired'
+                      AND ((?2 IS NOT NULL AND napster_agent_id = ?2) OR (?3 IS NOT NULL AND napster_companion_id = ?3)))`,
+    )
+    .bind(a.avatarId, a.agentId, a.companionId)
+    .first();
+  return r !== null;
+}
+
+/**
  * Owner Retire: deletes the Napster agent and companion (each failure is kept in ops, never thrown), then marks the
  * row `retired` and disabled in one batch with `extra` (the owner audit row, which goes first). Call history stays on the row. A demo
  * library avatar is refused.
@@ -597,15 +621,8 @@ export async function retireAvatarNow(env: Env, napster: AvatarNapster, avatar: 
   if (await env.DB.prepare(`SELECT 1 AS x FROM avatar a WHERE a.id = ? AND ${LIVE_SESSION_ON('a.id')}`).bind(avatar.id).first()) {
     throw apiError('INVALID', 'End the live call first.');
   }
-  // A source avatar taken out of the library can still be a daycare's demo avatar: its agent and companion stay then.
-  const sharedWithDemo =
-    (await env.DB
-      .prepare(
-        `SELECT 1 AS x FROM avatar WHERE id <> ?1 AND status <> 'retired'
-           AND ((?2 IS NOT NULL AND napster_agent_id = ?2) OR (?3 IS NOT NULL AND napster_companion_id = ?3)) LIMIT 1`,
-      )
-      .bind(avatar.id, avatar.napster_agent_id, avatar.napster_companion_id)
-      .first()) !== null;
+  // The agent stays while a library entry or another avatar (a daycare's demo copy) still uses it.
+  const sharedWithDemo = await agentInUse(env, { avatarId: avatar.id, agentId: avatar.napster_agent_id, companionId: avatar.napster_companion_id });
   if (avatar.napster_agent_id && !sharedWithDemo) {
     await napster.deleteAgent(avatar.napster_agent_id).catch((e) => {
       console.error('retire: deleteAgent failed', avatar.id, avatar.napster_agent_id, e);

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { createApp } from '../src/index';
 import type { Env } from '../src/env';
@@ -13,6 +13,11 @@ const u = (id: string, name: string) => ({ id, name, email: `${id}@x`, created_a
 const errCode = async (res: Response) => ((await res.json()) as { error?: { code: string } }).error?.code;
 
 type Fake = ReturnType<typeof fake>;
+// Each fake numbers its agents and companions from 1. Real ids are unique, and the agent-in-use check relies on that,
+// so earlier tests' avatars (which reuse agent1, comp1) must not linger.
+beforeEach(async () => {
+  await env.DB.prepare(`DELETE FROM avatar WHERE napster_agent_id LIKE 'agent%' OR napster_companion_id LIKE 'comp%'`).run();
+});
 function fake(over: { agent?: () => Promise<{ id: string }>; companion?: () => Promise<Record<string, unknown>>; conn?: () => Promise<{ token: string; connectionId: string }> } = {}) {
   let n = 0;
   let t = 0;

@@ -6,7 +6,7 @@ import { apiError, readJson } from '../../http';
 import { notifyUsers, type PushSender } from '../../services/notify';
 import { newId } from '../../lib/ids';
 import { recordOps } from '../../services/ops';
-import { createDaycareDemo, demoAllowance, demoIds, demoWindow } from '../../services/daycareDemo';
+import { createDaycareDemo, demoAllowance, demoIds, demoWindow, ensureDaycareDemo, fillMissingDemoAvatars } from '../../services/daycareDemo';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from '../../routes/media';
 import {
   approveDaycare,
@@ -130,7 +130,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
       minutesUsed: 0,
       minutesIncluded: 0,
       minutesMonthly: org.demo_minutes_monthly,
-      topupSeconds: org.demo_topup_seconds,
+      topupSeconds: org.approved_at != null && org.demo_topup_window_start === demoWindow(org.approved_at, now).start ? org.demo_topup_seconds : 0,
     };
     if (demoFam) {
       const [allow, avatar] = await Promise.all([
@@ -288,6 +288,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
   r.put('/owner/daycares/:id/terms', ownerOnly, async (c) => {
     const body = TermsBody.parse(await readJson(c));
     const org = await loadDaycare(c.env, c.req.param('id'));
+    const wasOn = (await c.env.DB.prepare('SELECT demo_enabled FROM org WHERE id = ?').bind(org.id).first<{ demo_enabled: number }>())?.demo_enabled === 1;
     await auditedBatch(
       c.env,
       c.get('staff'),
@@ -304,6 +305,18 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
           .bind(body.commissionCents, body.demoEnabled ? 1 : 0, body.demoMinutesMonthly, org.id),
       ],
     );
+    // Switching the demo on may be the first time it can be made.
+    if (body.demoEnabled && !wasOn) await ensureDaycareDemo(c.env, org.id, Date.now());
+    return c.json({ ok: true });
+  });
+
+  // Manual retry of a daycare's demo setup (for example after a failure shown in the console).
+  r.post('/owner/daycares/:id/demo-setup', ownerOnly, async (c) => {
+    const body = ReasonBody.parse(await readJson(c));
+    const org = await loadDaycare(c.env, c.req.param('id'));
+    if (org.status !== 'approved') throw apiError('INVALID', 'Only an approved daycare has a demo.');
+    await auditedBatch(c.env, c.get('staff'), { action: 'daycare.demo_setup', targetType: 'org', targetId: org.id, reason: body.reason, details: {} }, []);
+    await makeDemo(c.env)(org.id);
     return c.json({ ok: true });
   });
 
@@ -381,6 +394,8 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
         .bind(id, a.id, a.napster_agent_id, a.napster_companion_id, a.photo_key, a.parent_title.trim() || 'Mom', now, a.napster_agent_id),
     ]);
     if (results[1]?.meta.changes !== 1) throw apiError('INVALID', 'That avatar is already in the demo library.');
+    // Daycares whose demo was waiting for a library avatar get one now.
+    await fillMissingDemoAvatars(c.env, now);
     return c.json({ id }, 201);
   });
 
