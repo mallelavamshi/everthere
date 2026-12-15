@@ -134,11 +134,15 @@ export async function overview(env: E, opts: { days: OverviewDays; now: number }
       PUSH_SENT, PUSH_FAILED, PUSH_SENT, PUSH_FAILED, since, now,
     ),
     one<{ pending: number; approved: number }>(
-      `SELECT COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(status = 'approved'), 0) AS approved FROM org`,
+      `SELECT COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(status = 'approved'), 0) AS approved FROM org o
+       WHERE NOT (EXISTS (SELECT 1 FROM org_member m WHERE m.org_id = o.id)
+         AND NOT EXISTS (SELECT 1 FROM org_member m JOIN user u ON u.id = m.user_id WHERE m.org_id = o.id AND u.is_demo = 0))`,
     ),
     // A family a daycare brought counts once it pays (or has paid); a family still waiting does not.
     one<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM daycare_referral WHERE eligible = 1 AND (first_paid_at IS NOT NULL OR status IN ('qualified', 'payable', 'paid'))`,
+      `WITH ${FAM_CTE}
+       SELECT COUNT(*) AS n FROM daycare_referral WHERE family_id IN (SELECT id FROM fam) AND eligible = 1 AND (first_paid_at IS NOT NULL OR status IN ('qualified', 'payable', 'paid'))`,
+      now,
     ),
     // Commission owed: ledger lines (clawbacks are negative) not on a statement that has been paid.
     one<{ cents: number }>(

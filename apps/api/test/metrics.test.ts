@@ -13,7 +13,7 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 const TABLES = [
   'user', 'family', 'family_member', 'child', 'avatar', 'comfort_session', 'nanny_login', 'family_subscription',
-  'revenuecat_event', 'minute_pack', 'plan_grant', 'ops_event', 'org', 'daycare_referral', 'daycare_ledger',
+  'revenuecat_event', 'minute_pack', 'plan_grant', 'ops_event', 'org', 'org_member', 'daycare_referral', 'daycare_ledger',
   'daycare_statement', 'deletion_request', 'credit_guard_month',
 ];
 const wipe = () => env.DB.batch(TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
@@ -182,7 +182,11 @@ describe('overview', () => {
       { org: [
         { id: 'o1', name: 'A', status: 'pending' }, { id: 'o2', name: 'B', status: 'approved' }, { id: 'o3', name: 'C', status: 'approved' },
       ] },
+      { user: [{ id: 'du1', name: 'D', email: 'du1@x.test', created_at: NOW - 100 * DAY, is_demo: 1 }, { id: 'ru1', name: 'R', email: 'ru1@x.test', created_at: NOW - 100 * DAY, is_demo: 0 }] },
+      { org: [{ id: 'od', name: 'Demo', status: 'approved' }, { id: 'op', name: 'Pending demo', status: 'pending' }, { id: 'or', name: 'Real mixed', status: 'pending' }],
+        org_member: [{ org_id: 'od', user_id: 'du1', role: 'admin' }, { org_id: 'op', user_id: 'du1', role: 'admin' }, { org_id: 'or', user_id: 'du1', role: 'admin' }, { org_id: 'or', user_id: 'ru1', role: 'admin' }] },
       { daycare_referral: [
+        { family_id: 'd1', org_id: 'o2', joined_at: NOW - 30 * DAY, eligible: 1, first_paid_at: NOW - 20 * DAY, status: 'paid' },
         { family_id: 'p1', org_id: 'o2', joined_at: NOW - 30 * DAY, eligible: 1, first_paid_at: NOW - 20 * DAY, status: 'waiting' },
         { family_id: 'p2', org_id: 'o2', joined_at: NOW - 30 * DAY, eligible: 1, status: 'waiting' },
       ] },
@@ -201,7 +205,7 @@ describe('overview', () => {
     const v = await overview(env, { days: 30, now: NOW });
     expect(v.avatarBuilds).toEqual({ started: 4, ready: 2, failed: 1, failureRate: 1 / 3 });
     expect(v.push).toEqual({ sent: 7, failed: 2 });
-    expect(v.daycares).toEqual({ pending: 1, approved: 2, familiesBrought: 1, commissionOwedCents: 1000 });
+    expect(v.daycares).toEqual({ pending: 2, approved: 2, familiesBrought: 1, commissionOwedCents: 1000 });
     expect(v.deletionOverdue).toBe(1);
     expect(v.capWarn).toBe(false);
   });
@@ -226,7 +230,7 @@ describe('SQL status matches effectiveStatus', () => {
   });
 
   it('leaves out demo families, demo users and non-standard families', async () => {
-    await seedRows(env, merge(family('k1'), family('k2', { kind: 'demo' }), family('k3', { demoUser: true })));
+    await seedRows(env, merge(family('k1'), family('k2', { kind: 'daycare_demo' }), family('k3', { demoUser: true })));
     expect((await familyStates(env, NOW)).map((r) => r.id)).toEqual(['k1']);
   });
 });
@@ -246,7 +250,7 @@ describe('GET /owner/overview', () => {
   });
 
   it('refuses any other window', async () => {
-    for (const d of ['5', 'abc', '30.5', '']) {
+    for (const d of ['5', 'abc', '30.5', '', '0x1E']) {
       const r = await app().request(`/owner/overview?days=${d}`, {}, e());
       expect(r.status, d).toBe(400);
       expect(((await r.json()) as { error: { code: string } }).error.code).toBe('INVALID');
