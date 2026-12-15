@@ -21,6 +21,24 @@ export function auditStmt(env: Pick<Env, 'DB'>, actor: Staff, e: AuditEntry, now
     .bind(newId(), now, actor.email, actor.role, e.action, e.targetType, e.targetId, e.reason.trim(), e.details ? JSON.stringify(e.details) : null);
 }
 
+/** Like auditStmt, but the row is written only when `condition` (SQL with `?` marks bound from `binds`) holds. */
+export function auditStmtIf(
+  env: Pick<Env, 'DB'>,
+  actor: Staff,
+  e: AuditEntry,
+  now: number,
+  condition: string,
+  binds: unknown[],
+): D1PreparedStatement {
+  if (e.reason.trim().length < 5) throw apiError('INVALID', 'A reason is required');
+  return env.DB
+    .prepare(
+      `INSERT INTO audit_log (id, at, actor_email, actor_role, action, target_type, target_id, reason, details_json)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${condition}`,
+    )
+    .bind(newId(), now, actor.email, actor.role, e.action, e.targetType, e.targetId, e.reason.trim(), e.details ? JSON.stringify(e.details) : null, ...binds);
+}
+
 /** Every owner write goes through here: the audit row and the change succeed or fail together. */
 export async function auditedBatch(
   env: Pick<Env, 'DB'>,

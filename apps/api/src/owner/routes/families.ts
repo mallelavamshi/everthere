@@ -15,6 +15,7 @@ import { ownerResetNannyPassword, REMOVED_HASH } from '../../services/nannies';
 import { loadRules } from '../../services/rules';
 import { auditedBatch, auditStmt, type Staff } from '../audit';
 import { requireConfirm } from '../confirm';
+import { recordOps } from '../../services/ops';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
 const SEARCH_LIMIT = 20;
@@ -248,10 +249,16 @@ async function revokeAfterSuspend(env: Env, admin: ClerkAdmin, staff: Staff, use
       ),
     ),
   );
-  const now = Date.now();
-  await env.DB.batch(
-    userIds.map((id, i) => auditStmt(env, staff, { action: 'suspend.revoke', targetType: 'user', targetId: id, reason, details: { ok: oks[i]! } }, now)),
-  );
+  try {
+    if (oks.includes(false)) await recordOps(env, { source: 'clerk', kind: 'revokeSessions_failed' });
+    const now = Date.now();
+    await env.DB.batch(
+      userIds.map((id, i) => auditStmt(env, staff, { action: 'suspend.revoke', targetType: 'user', targetId: id, reason, details: { ok: oks[i]! } }, now)),
+    );
+  } catch (e) {
+    // The suspension is already saved; never turn that into an error.
+    console.error('suspend: could not record the sign-out results', e);
+  }
 }
 
 export function familyRoutes(opts: { clerkAdmin?: ClerkAdmin } = {}) {
@@ -400,11 +407,10 @@ export function familyRoutes(opts: { clerkAdmin?: ClerkAdmin } = {}) {
     const id = c.req.param('id');
     const body = ReasonBody.parse(await readJson(c));
     const password = generatePassword();
-    const entry = { action: 'nanny.reset_password', targetType: 'user', targetId: id, reason: body.reason };
-    await ownerResetNannyPassword(c.env, admin(c.env), id, password, (stmts) => auditedBatch(c.env, c.get('staff'), entry, stmts));
+    const { signedOut } = await ownerResetNannyPassword(c.env, admin(c.env), c.get('staff'), id, password, body.reason);
     // Shown once; never stored in clear, logged or audited.
     c.header('Cache-Control', 'no-store');
-    return c.json({ password });
+    return c.json({ password, signedOut });
   });
 
   return r;

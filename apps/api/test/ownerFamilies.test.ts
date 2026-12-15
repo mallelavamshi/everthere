@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
+import { ownerResetNannyPassword } from '../src/services/nannies';
 import { createOwnerApp } from '../src/owner/app';
 import type { Env } from '../src/env';
 import type { ClerkAdmin } from '../src/auth/clerkAdmin';
@@ -274,7 +275,8 @@ describe('nanny reset', () => {
     const res = await call('POST', `/owner/nannies/${f.nan}/reset-password`, SAM, { reason: 'Parent locked out' });
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    const { password } = (await res.json()) as { password: string };
+    const { password, signedOut } = (await res.json()) as { password: string; signedOut: boolean };
+    expect(signedOut).toBe(true);
     expect(password).toMatch(/^[A-HJ-NP-Za-km-z2-9]{12}$/);
     expect(clerk.revokeSessions).toHaveBeenCalledWith(f.nan);
 
@@ -298,5 +300,49 @@ describe('nanny reset', () => {
     await env.DB.prepare("UPDATE nanny_login SET password_hash = '!removed' WHERE user_id = ?").bind(f.nan).run();
     expect((await call('POST', `/owner/nannies/${f.nan}/reset-password`, BOSS, { reason: 'Parent locked out' })).status).toBe(404);
     expect(await q("SELECT 1 FROM audit_log WHERE action = 'nanny.reset_password' AND target_id = ?", f.nan)).toHaveLength(0);
+  });
+
+  it('when Clerk cannot sign her out, the new password is still returned and the failure is recorded', async () => {
+    const f = await seedFamily('nr3');
+    clerk.revokeSessions.mockRejectedValueOnce(new Error('clerk down'));
+    const res = await call('POST', `/owner/nannies/${f.nan}/reset-password`, BOSS, { reason: 'Parent locked out' });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { password: string; signedOut: boolean };
+    expect(body.signedOut).toBe(false);
+    expect(body.password).toMatch(/^[A-HJ-NP-Za-km-z2-9]{12}$/);
+
+    const parentApp = makeApp({ clerkAdmin: clerk, signInToken: async (_e, id) => `ticket:${id}` });
+    const signIn = await parentApp.request('/api/nanny/sign-in', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.9.9.9' },
+      body: JSON.stringify({ username: 'nina.nr3', password: body.password }),
+    });
+    expect(signIn.status).toBe(200);
+
+    const rows = await q<Json>("SELECT action, details_json FROM audit_log WHERE target_id = ? AND action LIKE 'nanny.reset_password%' ORDER BY rowid", f.nan);
+    expect(rows.map((r) => [r.action, r.details_json && JSON.parse(r.details_json)])).toEqual([
+      ['nanny.reset_password', null],
+      ['nanny.reset_password.revoke', { ok: false }],
+    ]);
+    expect(await q("SELECT 1 FROM ops_event WHERE source = 'clerk' AND kind = 'revokeSessions_failed'")).not.toHaveLength(0);
+  });
+
+  it('a nanny removed between the check and the update is NOT_FOUND and leaves no audit row', async () => {
+    const f = await seedFamily('nr4');
+    await env.DB.prepare("UPDATE nanny_login SET password_hash = '!removed' WHERE user_id = ?").bind(f.nan).run();
+    const stale = {
+      DB: new Proxy(env.DB, {
+        get(t, k) {
+          if (k === 'prepare') {
+            return (sql: string) =>
+              sql.startsWith('SELECT family_id') ? { bind: () => ({ first: async () => ({ family_id: f.fam }) }) } : t.prepare(sql);
+          }
+          const v = (t as any)[k];
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      }),
+    };
+    await expect(ownerResetNannyPassword(stale as never, clerk, { email: BOSS, role: 'owner' }, f.nan, 'abcdefgh2345', 'Parent locked out')).rejects.toMatchObject({ status: 404 });
+    expect(await q("SELECT 1 FROM audit_log WHERE action LIKE 'nanny.reset_password%' AND target_id = ?", f.nan)).toHaveLength(0);
   });
 });
