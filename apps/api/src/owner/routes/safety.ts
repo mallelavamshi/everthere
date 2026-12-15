@@ -5,7 +5,7 @@ import { apiError, readJson } from '../../http';
 import { napster as makeNapster } from '../../napster/client';
 import { normalizeTranscript } from '../../lib/transcript';
 import { endLiveCall, LIVE_SESSION_SQL, type SessionNapster } from '../../services/sessions';
-import { auditedBatch } from '../audit';
+import { auditedBatch, auditStmt, type Staff } from '../audit';
 import { requireConfirm } from '../confirm';
 import { requireRole, type OwnerAppEnv } from '../roles';
 
@@ -31,10 +31,11 @@ type Row = {
   child_name: string | null;
 };
 
-const SELECT = `SELECT sf.id, sf.session_id, sf.created_at, sf.category, sf.severity, sf.quote, fr.status AS review_status,
-    c.family_id, s.avatar_id, c.name AS child_name
-  FROM session_flag sf JOIN comfort_session s ON s.id = sf.session_id
+const COLUMNS = `sf.id, sf.session_id, sf.created_at, sf.category, sf.severity, sf.quote, fr.status AS review_status,
+    c.family_id, s.avatar_id, c.name AS child_name`;
+const FROM_SQL = `FROM session_flag sf JOIN comfort_session s ON s.id = sf.session_id
   LEFT JOIN child c ON c.id = s.child_id LEFT JOIN flag_review fr ON fr.flag_id = sf.id`;
+const SELECT = `SELECT ${COLUMNS} ${FROM_SQL}`;
 
 const itemOf = (r: Row): SafetyItem => ({
   flagId: r.id,
@@ -63,6 +64,19 @@ function contextOf(transcriptJson: string | null, quote: string | null): { speak
   return slice.map((t) => ({ speaker: String(t.role ?? ''), text: String(t.text ?? '') }));
 }
 
+/** Support staff may open only what the queue shows: a parent report or a serious concern. */
+const isQueued = (f: { category: string; source: string; severity: string }): boolean =>
+  f.category === 'reported' || (['live', 'post'].includes(f.source) && f.severity === 'high');
+
+async function requireFlagAccess(env: Pick<Env, 'DB'>, staff: Staff, id: string) {
+  const f = await env.DB
+    .prepare('SELECT category, source, severity FROM session_flag WHERE id = ?')
+    .bind(id)
+    .first<{ category: string; source: string; severity: string }>();
+  if (!f) throw notFound();
+  if (staff.role !== 'owner' && !isQueued(f)) throw apiError('FORBIDDEN', 'Not allowed for your role');
+}
+
 export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   const r = new Hono<OwnerAppEnv>();
   const both = requireRole('owner', 'support');
@@ -78,7 +92,7 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
       .prepare(
         `${SELECT} WHERE ${tab === 'reports' ? REPORT_SQL : CONCERN_SQL}
            ${status === 'open' ? `AND (fr.status IS NULL OR fr.status = 'escalated')` : ''}
-         ORDER BY (fr.status = 'escalated') DESC, sf.created_at DESC, sf.id LIMIT ${LIMIT}`,
+         ORDER BY COALESCE(fr.status = 'escalated', 0) DESC, sf.created_at DESC, sf.id LIMIT ${LIMIT}`,
       )
       .all<Row>();
     return c.json({ items: results.map(itemOf) });
@@ -86,13 +100,12 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
 
   r.get('/owner/flags/:id', both, async (c) => {
     const id = c.req.param('id');
+    await requireFlagAccess(c.env, c.get('staff'), id);
     const row = await c.env.DB
-      .prepare(`${SELECT.replace('sf.quote,', 'sf.quote, sf.source, s.transcript_json,')} WHERE sf.id = ?`)
+      .prepare(`SELECT ${COLUMNS}, s.transcript_json ${FROM_SQL} WHERE sf.id = ?`)
       .bind(id)
-      .first<Row & { source: string; transcript_json: string | null }>();
+      .first<Row & { transcript_json: string | null }>();
     if (!row) throw notFound();
-    const queued = row.category === 'reported' || (['live', 'post'].includes(row.source) && row.severity === 'high');
-    if (!queued && c.get('staff').role !== 'owner') throw apiError('FORBIDDEN', 'Not allowed for your role');
     await auditedBatch(c.env, c.get('staff'), { action: 'flag.view', targetType: 'flag', targetId: id, reason: 'Opened from the safety queue', details: {} }, []);
     const view: SafetyItemView = { ...itemOf(row), context: contextOf(row.transcript_json, row.quote) };
     return c.json(view);
@@ -101,9 +114,9 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
   r.post('/owner/flags/:id/review', both, async (c) => {
     const id = c.req.param('id');
     const body = FlagReviewBody.parse(await readJson(c));
-    if (!(await c.env.DB.prepare('SELECT 1 FROM session_flag WHERE id = ?').bind(id).first())) throw notFound();
-    const now = Date.now();
     const staff = c.get('staff');
+    await requireFlagAccess(c.env, staff, id);
+    const now = Date.now();
     await auditedBatch(
       c.env,
       staff,
@@ -170,15 +183,18 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
     requireConfirm(body.confirm, 'END');
     const { results } = await c.env.DB.prepare(`SELECT id FROM comfort_session WHERE ${LIVE_SESSION_SQL} ORDER BY started_at`).all<{ id: string }>();
     const n = napster(c.env);
+    const staff = c.get('staff');
     let count = 0;
     for (const s of results) {
+      const now = Date.now();
+      const audit = auditStmt(c.env, staff, { action: 'call.end', targetType: 'session', targetId: s.id, reason: body.reason, details: {} }, now);
       try {
-        if (await endLiveCall(c.env, n, s.id, Date.now())) count++;
+        if (await endLiveCall(c.env, n, s.id, now, [audit])) count++;
       } catch (e) {
         console.error('owner end-all: could not end a call', s.id, e);
       }
     }
-    await auditedBatch(c.env, c.get('staff'), { action: 'call.end_all', targetType: 'session', targetId: null, reason: body.reason, details: { count } }, []);
+    await auditedBatch(c.env, staff, { action: 'call.end_all', targetType: 'session', targetId: null, reason: body.reason, details: { count } }, []);
     return c.json({ count });
   });
 
@@ -187,8 +203,14 @@ export function safetyRoutes(opts: { napster?: SessionNapster } = {}) {
     const body = ConfirmedReasonBody.parse(await readJson(c));
     if (!(await c.env.DB.prepare('SELECT 1 FROM comfort_session WHERE id = ?').bind(id).first())) throw notFound();
     requireConfirm(body.confirm, 'END');
-    const ended = await endLiveCall(c.env, napster(c.env), id, Date.now());
-    await auditedBatch(c.env, c.get('staff'), { action: 'call.end', targetType: 'session', targetId: id, reason: body.reason, details: { ended } }, []);
+    const staff = c.get('staff');
+    const now = Date.now();
+    // The change and its audit row are one batch; a call that was not live is audited on its own.
+    const audit = auditStmt(c.env, staff, { action: 'call.end', targetType: 'session', targetId: id, reason: body.reason, details: {} }, now);
+    const ended = await endLiveCall(c.env, napster(c.env), id, now, [audit]);
+    if (!ended) {
+      await auditedBatch(c.env, staff, { action: 'call.end', targetType: 'session', targetId: id, reason: body.reason, details: { ended: false } }, [], now);
+    }
     return c.json({ ended });
   });
 

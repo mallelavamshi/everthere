@@ -96,14 +96,14 @@ describe('safety queue', () => {
     await flag('sq3_old', w.s, { created_at: NOW - 5000 });
     await flag('sq3_mid', w.s, { created_at: NOW - 3000 });
     await flag('sq3_new', w.s, { created_at: NOW - 1000 });
-    await flag('sq3_done', w.s, { created_at: NOW - 500 });
+    await flag('sq3_done', w.s, { created_at: NOW - 4000 });
     expect((await call('POST', '/owner/flags/sq3_old/review', SAM, { status: 'escalated', note: 'Looks bad', reason: 'Needs the owner' })).status).toBe(200);
     expect((await call('POST', '/owner/flags/sq3_done/review', SAM, { status: 'resolved', reason: 'Spoke to parent' })).status).toBe(200);
     const mine = (id: string) => id.startsWith('sq3_');
     const open = ((await (await call('GET', '/owner/safety?tab=reports', BOSS)).json()) as Json).items.filter((i: Json) => mine(i.flagId));
     expect(open.map((i: Json) => [i.flagId, i.status])).toEqual([['sq3_old', 'escalated'], ['sq3_new', 'open'], ['sq3_mid', 'open']]);
     const all = ((await (await call('GET', '/owner/safety?tab=reports&status=all', BOSS)).json()) as Json).items.filter((i: Json) => mine(i.flagId));
-    expect(all.map((i: Json) => i.flagId)).toEqual(['sq3_old', 'sq3_done', 'sq3_new', 'sq3_mid']);
+    expect(all.map((i: Json) => i.flagId)).toEqual(['sq3_old', 'sq3_new', 'sq3_mid', 'sq3_done']);
     const [row] = await q<Json>("SELECT * FROM flag_review WHERE flag_id = 'sq3_old'");
     expect(row).toMatchObject({ status: 'escalated', note: 'Looks bad', reviewed_by: SAM });
     const [au] = await audits('flag.review').then((r) => r.filter((x) => x.target_id === 'sq3_old'));
@@ -125,6 +125,16 @@ describe('safety queue', () => {
     expect(au).toMatchObject({ actor_email: BOSS, details_json: '{}', reason: 'Parent asked us to check' });
     expect(await code(await call('POST', `/owner/sessions/${w.s}/transcript`, BOSS, { reason: 'ok' }))).toBe('INVALID');
     expect(await code(await call('GET', '/owner/flags/nope', BOSS))).toBe('NOT_FOUND');
+  });
+
+  it('support cannot open or review a flag that is not a report or a serious concern', async () => {
+    const w = await seedWorld('sq6');
+    await flag('sq6_low', w.s, { source: 'live', category: 'harm', severity: 'low' });
+    expect(await code(await call('GET', '/owner/flags/sq6_low', SAM))).toBe('FORBIDDEN');
+    expect(await code(await call('POST', '/owner/flags/sq6_low/review', SAM, { status: 'dismissed', reason: 'Not a problem' }))).toBe('FORBIDDEN');
+    expect((await q('SELECT 1 FROM flag_review WHERE flag_id = ?', 'sq6_low')).length).toBe(0);
+    expect((await call('GET', '/owner/flags/sq6_low', BOSS)).status).toBe(200);
+    expect((await call('POST', '/owner/flags/sq6_low/review', BOSS, { status: 'dismissed', reason: 'Not a problem' })).status).toBe(200);
   });
 
   it('a missing or unreadable transcript gives no context', async () => {
@@ -170,6 +180,7 @@ describe('ending live calls', () => {
     const res = await call('POST', `/owner/calls/${w.s}/end`, BOSS, { reason: 'Parent phoned us', confirm: 'END' });
     expect(await res.json()).toEqual({ ended: true });
     expect(napster.deleteConnection).toHaveBeenCalledWith('ec1_nap');
+    expect((await audits('call.end')).filter((x) => x.target_id === w.s)).toMatchObject([{ actor_email: BOSS, reason: 'Parent phoned us', details_json: '{}' }]);
     const s = (await q<Json>('SELECT status, ended_reason, ended_at, duration_s FROM comfort_session WHERE id = ?', w.s))[0]!;
     expect(s).toMatchObject({ status: 'closed', ended_reason: 'owner' });
     expect(s.ended_at).toBeGreaterThan(NOW - 1000);
@@ -198,6 +209,7 @@ describe('ending live calls', () => {
     expect(await res.json()).toEqual({ count: 2 });
     const rows = await q<Json>('SELECT ended_reason FROM comfort_session WHERE id IN (?, ?)', a.s, b.s);
     expect(rows.map((r) => r.ended_reason)).toEqual(['owner', 'owner']);
+    expect((await audits('call.end')).filter((x) => [a.s, b.s].includes(x.target_id)).map((x) => x.reason)).toEqual(['Safety incident', 'Safety incident']);
     expect((await audits('call.end_all')).at(-1)).toMatchObject({ details_json: '{"count":2}', reason: 'Safety incident' });
   });
 });

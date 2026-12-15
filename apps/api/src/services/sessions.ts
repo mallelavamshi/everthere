@@ -59,30 +59,32 @@ export async function closeLiveSession(
   reason: 'cap' | 'owner',
   now: number,
   maxS: number,
+  /** Written in the same batch as the update (the owner audit row). */
+  extra: D1PreparedStatement[] = [],
 ): Promise<boolean> {
   if (s.napster_session_id) {
     await napster.deleteConnection(s.napster_session_id).catch((e) => console.warn('deleteConnection failed', s.id, e));
   }
   // `reason` is a closed union, so it is written as a literal (cron tests match the SQL text).
-  const res = await env.DB
+  const update = env.DB
     .prepare(
       `UPDATE comfort_session
        SET status = 'closed', ended_at = ?, ended_reason = '${reason}',
            duration_s = COALESCE(duration_s, MIN(?, MAX(0, CAST((? - started_at) / 1000 AS INTEGER))))
        WHERE id = ? AND ended_at IS NULL`,
     )
-    .bind(now, maxS, now, s.id)
-    .run();
-  return (res.meta.changes ?? 0) > 0;
+    .bind(now, maxS, now, s.id);
+  const [res] = await env.DB.batch([update, ...extra]);
+  return (res!.meta.changes ?? 0) > 0;
 }
 
 /** Staff ending a call that is live right now. False when the call is not live (or does not exist). */
-export async function endLiveCall(env: E, napster: Pick<SessionNapster, 'deleteConnection'>, sessionId: string, now: number): Promise<boolean> {
+export async function endLiveCall(env: E, napster: Pick<SessionNapster, 'deleteConnection'>, sessionId: string, now: number, extra: D1PreparedStatement[] = []): Promise<boolean> {
   const s = await env.DB
     .prepare(`SELECT id, napster_session_id FROM comfort_session WHERE id = ? AND ${LIVE_SESSION_SQL}`)
     .bind(sessionId)
     .first<{ id: string; napster_session_id: string | null }>();
-  return s ? closeLiveSession(env, napster, s, 'owner', now, Math.round(LIMITS.sessionMaxMs / 1000)) : false;
+  return s ? closeLiveSession(env, napster, s, 'owner', now, Math.round(LIMITS.sessionMaxMs / 1000), extra) : false;
 }
 
 /**
