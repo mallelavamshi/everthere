@@ -76,18 +76,22 @@ export type OfferingId = 'default' | 'daycare';
 let reportedMissing = false;
 
 /**
- * The plans to show. `daycare` (families who joined through a daycare invite: no free trial) is looked up by id;
- * if the store doesn't have it, the server is told once and the default plans show instead.
+ * The plans to show. `daycare` (families who joined through a daycare invite: no free trial) is looked up by id.
+ * If the store doesn't have it, the server is told once and NO plans come back: falling back to `current` would sell
+ * that family the free trial they are not meant to get.
  */
 export async function offerings(offering: OfferingId = 'default'): Promise<Offerings> {
   try {
     const all = await Purchases.getOfferings();
-    const asked = offering === 'daycare' ? all.all?.daycare : undefined;
-    if (offering === 'daycare' && !asked && !reportedMissing) {
-      reportedMissing = true;
-      void api('/billing/offering-missing', { method: 'POST' }).catch(() => {});
+    let chosen = all.current;
+    if (offering === 'daycare') {
+      chosen = all.all?.daycare ?? null;
+      if (!chosen && !reportedMissing) {
+        reportedMissing = true;
+        void api('/billing/offering-missing', { method: 'POST' }).catch(() => {});
+      }
     }
-    const list = (asked ?? all.current)?.availablePackages ?? [];
+    const list = chosen?.availablePackages ?? [];
     const out: Offerings = {};
     for (const p of list) {
       const kind: PlanKind | null = p.packageType === 'MONTHLY' ? 'monthly' : p.packageType === 'ANNUAL' ? 'yearly' : null;

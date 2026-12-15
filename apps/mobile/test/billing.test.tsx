@@ -71,6 +71,24 @@ describe('Paywall', () => {
     expect(p.offerings).toHaveBeenCalledWith('daycare');
   });
 
+  it('a daycare family whose plans are missing sees the unavailable message and no purchase button', async () => {
+    offeringReply = { offering: 'daycare' };
+    p.offerings.mockResolvedValueOnce({} as never);
+    stub();
+    mount(<Paywall />);
+    expect(await screen.findByText("Plans aren't available right now. Please try again in a little while.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Start|Subscribe/ })).toBeNull();
+  });
+
+  it('asks for the offering again once when that fails, then uses the default', async () => {
+    offeringReply = json({ error: { code: 'INTERNAL', message: 'x' } }, 500);
+    stub();
+    mount(<Paywall />);
+    await screen.findByRole('button', { name: /Start|Subscribe/ });
+    expect(p.offerings).toHaveBeenLastCalledWith('default');
+    expect((fetch as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).endsWith('/billing/offering'))).toHaveLength(2);
+  });
+
   it('asks for the default offering otherwise, and when the offering request fails', async () => {
     stub();
     mount(<Paywall />);

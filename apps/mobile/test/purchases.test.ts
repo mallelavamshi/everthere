@@ -52,10 +52,10 @@ describe('the daycare offering', () => {
     expect(calls()).toHaveLength(0);
   });
 
-  it('falls back to current and tells the server, once, when daycare is missing', async () => {
+  it('when daycare is missing it shows NO plans (never the trial ones) and tells the server, once', async () => {
     rc.getOfferings.mockResolvedValue({ current: { availablePackages: [pkg('m', 'MONTHLY', '$39.00', week)] }, all: {} });
-    expect((await offerings('daycare')).monthly?.id).toBe('m');
-    await offerings('daycare');
+    expect(await offerings('daycare')).toEqual({});
+    expect(await offerings('daycare')).toEqual({});
     await vi.waitFor(() => expect(calls().length).toBeGreaterThan(0));
     expect(calls().filter((c) => c.endsWith('/billing/offering-missing'))).toEqual(['POST /api/billing/offering-missing']);
   });

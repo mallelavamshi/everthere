@@ -35,4 +35,13 @@ describe('invite links', () => {
     const main = readFileSync(path.resolve(import.meta.dirname, '../android/app/src/main/java/app/everthere/MainActivity.java'), 'utf8');
     expect(main).toMatch(/registerPlugin\(InstallReferrerPlugin\.class\)/);
   });
+
+  it('the install referrer plugin rejects on trouble, resolves null only when unsupported, and settles once', () => {
+    const j = readFileSync(path.resolve(import.meta.dirname, '../android/app/src/main/java/app/everthere/InstallReferrerPlugin.java'), 'utf8');
+    expect(j).toContain('AtomicBoolean');
+    expect(j).toMatch(/FEATURE_NOT_SUPPORTED\) \{\s*settle\(call, settled, null, false\)/);
+    expect(j).toContain('call.reject(');
+    expect(j).toMatch(/onInstallReferrerServiceDisconnected\(\) \{\s*settle\(call, settled, null, true\)/);
+    expect(j).not.toMatch(/Log\.|System\.out|printStackTrace/);
+  });
 });

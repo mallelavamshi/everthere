@@ -7,7 +7,8 @@ import { Preferences } from '@capacitor/preferences';
 export type InviteKind = 'invite' | 'director';
 const KEYS: Record<InviteKind, string> = { invite: 'pending_invite_token', director: 'pending_director_token' };
 
-const TOKEN = /^[A-Za-z0-9_-]{1,128}$/;
+// The server's own bounds (FamilyInviteAcceptBody / DirectorAcceptBody): 16 to 128 URL-safe characters.
+const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
 export const validToken = (t: unknown): t is string => typeof t === 'string' && TOKEN.test(t);
 
 const listeners = new Set<() => void>();
@@ -36,6 +37,17 @@ export async function setPendingToken(kind: InviteKind, token: string): Promise<
   listeners.forEach((l) => l());
 }
 
+/** Keeps `token` only if nothing is waiting at the moment of writing (the store referrer must never beat a newer link). */
+export async function setPendingTokenIfAbsent(kind: InviteKind, token: string): Promise<void> {
+  if (await getPendingToken(kind)) return;
+  await setPendingToken(kind, token);
+}
+
+/** Something changed that may let a waiting invite through (the parent just finished the consent step): try again now. */
+export function pokePendingInvite(): void {
+  listeners.forEach((l) => l());
+}
+
 export async function clearPendingToken(kind: InviteKind): Promise<void> {
   try {
     await Preferences.remove({ key: KEYS[kind] });
@@ -52,9 +64,23 @@ export function parseInviteUrl(url: string): { kind: InviteKind; token: string }
   } catch {
     return null;
   }
+  // "This wasn't meant for me" links (/n/<token>, or the older /i/<token>?not-me=1) are never an invite to take.
+  if (new URL(url).searchParams.has('not-me')) return null;
   const m = /^\/i\/(?:(d)\/)?([^/]+)\/?$/.exec(path);
   if (!m || !validToken(m[2])) return null;
   return { kind: m[1] ? 'director' : 'invite', token: m[2] };
+}
+
+/** For a "not meant for me" link that reached the app: the page to show in the browser (always under /n/, outside the App Link filter). */
+export function notMeBrowserUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const m = /^\/(?:i|n)\/([^/]+)\/?$/.exec(u.pathname);
+    if (!m || !(u.pathname.startsWith('/n/') || u.searchParams.has('not-me'))) return null;
+    return `${u.origin}/n/${m[1]}`;
+  } catch {
+    return null;
+  }
 }
 
 /** A link the phone opened: keeps its token if it is an invite link. Returns whether it was one. */

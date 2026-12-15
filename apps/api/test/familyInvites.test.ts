@@ -86,7 +86,8 @@ describe('daycare side', () => {
     expect(mail.subject).toBe('Little fi1 Daycare invited you to EverThere');
     expect(mail.text).toContain('Little fi1 Daycare invited you to connect Mia <b>');
     expect(mail.text).toContain(`https://app.everthere.test/i/${token}\n`);
-    expect(mail.text).toContain(`https://app.everthere.test/i/${token}?not-me=1`);
+    expect(mail.text).toContain(`https://app.everthere.test/n/${token}`);
+    expect(mail.text).not.toContain('not-me');
     expect(mail.html).toContain('Mia &lt;b&gt;');
     expect(mail.html).not.toContain('Mia <b>');
     // Only the hash is stored, with a 30-day expiry.
@@ -240,6 +241,20 @@ describe('parent accepts', () => {
     expect((await json(await api('GET', `/api/orgs/${o.org}/family-invites`, o.admin)))[0].status).toBe('joined');
     expect(await code(await accept('fa1p', { token }))).toBe('INVITE_INVALID');
     expect(await q('SELECT 1 FROM child WHERE family_id = ?', out.familyId)).toHaveLength(1);
+  });
+
+  it('where consent is required, a new parent confirms first; the invite stays open and works after /me/consent', async () => {
+    const o = await seedOrg('fa9q');
+    const { id, token } = await invite(o, 'mum@x.co', 'Mia');
+    await users('fa9qp');
+    verified.fa9qp = 'mum@x.co';
+    const strict: Env = { ...prod, REQUIRE_PARENT_CONSENT: '1' };
+    const refused = await api('POST', '/api/family-invites/accept', 'fa9qp', { token }, strict);
+    expect(await code(refused)).toBe('INVALID');
+    expect(await q('SELECT status FROM family_invite WHERE id = ?', id)).toEqual([{ status: 'sent' }]);
+    expect(await q('SELECT 1 FROM child WHERE name = ? AND family_id IN (SELECT family_id FROM family_member WHERE user_id = ?)', 'Mia', 'fa9qp')).toHaveLength(0);
+    await env.DB.prepare('UPDATE user SET parent_consent_at = ? WHERE id = ?').bind(NOW, 'fa9qp').run();
+    expect((await api('POST', '/api/family-invites/accept', 'fa9qp', { token }, strict)).status).toBe(200);
   });
 
   it('the list says whether a joined family is paying', async () => {
@@ -541,17 +556,19 @@ describe('the emailed link', () => {
   it('not-me asks first: GET and HEAD leave the invite open, POST declines it', async () => {
     const o = await seedOrg('fl4');
     const { id, token } = await invite(o, 'mum@x.co');
-    const res = await page(`/i/${token}?not-me=1`, ANDROID);
+    const res = await page(`/n/${token}`, ANDROID);
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('Was this invite not meant for you?');
-    expect(html).toContain(`<form method="post" action="/i/${token}/not-me">`);
+    expect(html).toContain(`<form method="post" action="/n/${token}">`);
+    // The older link shape still asks, and the older POST still declines (same behaviour).
+    expect(await (await page(`/i/${token}?not-me=1`, ANDROID)).text()).toContain('Was this invite not meant for you?');
     expect(html).not.toContain('<script');
-    const head = await makeAppFor(prod, `/i/${token}?not-me=1`, { method: 'HEAD' });
+    const head = await makeAppFor(prod, `/n/${token}`, { method: 'HEAD' });
     expect(head.status).toBe(200);
     expect(await q('SELECT status FROM family_invite WHERE id = ?', id)).toEqual([{ status: 'sent' }]);
 
-    const post = await makeAppFor(prod, `/i/${token}/not-me`, { method: 'POST' });
+    const post = await makeAppFor(prod, `/n/${token}`, { method: 'POST' });
     expect(post.status).toBe(200);
     expect(await post.text()).toContain('Thanks. We won&#39;t use this email again for this invite.');
     expect(await q('SELECT status FROM family_invite WHERE id = ?', id)).toEqual([{ status: 'declined' }]);
@@ -559,7 +576,9 @@ describe('the emailed link', () => {
     // The daycare still sees it, as declined; and the confirm page for a dead invite is the expired page.
     const list = await json(await api('GET', `/api/orgs/${o.org}/family-invites`, o.admin));
     expect(list.map((i: Json) => [i.id, i.status])).toEqual([[id, 'declined']]);
+    expect((await page(`/n/${token}`)).status).toBe(410);
     expect((await page(`/i/${token}?not-me=1`)).status).toBe(410);
+    expect((await makeAppFor(prod, `/n/${token}`, { method: 'POST' })).status).toBe(410);
     expect((await makeAppFor(prod, `/i/${token}/not-me`, { method: 'POST' })).status).toBe(410);
     expect(await code(await api('POST', `/api/family-invites/${id}/resend`, o.admin))).toBe('INVALID');
 

@@ -16,6 +16,8 @@ export type AcceptResult =
   | { status: 'wrong_email'; message: string }
   /** Couldn't reach us; the token is kept and the next resume tries again. */
   | { status: 'retry' }
+  /** A new parent hasn't done the "I'm the parent" step yet. The token is kept; it is tried again once that step is done. */
+  | { status: 'consent' }
   | { status: 'failed'; message: string };
 
 export interface AcceptOpts {
@@ -24,6 +26,9 @@ export interface AcceptOpts {
   /** The safety-net prompt: accept this invite by its id, not by a waiting token. */
   inviteId?: string;
 }
+
+/** The server's refusal (same as adding a first child) until the parent has confirmed they are the parent. */
+const CONSENT_FIRST = /confirm you.re the parent/i;
 
 /** The server's own wording when it is plain English; otherwise our plain fallback for the code. */
 const plain = (e: ApiError): string => {
@@ -44,6 +49,7 @@ async function run(call: () => Promise<{ orgName?: string }>, token: () => Promi
     }
     if (e.code === 'INVITE_WRONG_EMAIL') return { status: 'wrong_email', message: plain(e) };
     if (e.code === 'NETWORK' || e.code === 'RESTING' || e.code === 'RATE_LIMITED' || e.code === 'INTERNAL' || e.code === 'UNAUTHENTICATED') return { status: 'retry' };
+    if (e.code === 'INVALID' && CONSENT_FIRST.test(e.message ?? '')) return { status: 'consent' };
     if (e.code === 'FORBIDDEN') {
       await token(); // this account can't take an invite (a nanny's), so waiting won't help
       return { status: 'failed', message: friendlyMessage(e.code) };
@@ -80,6 +86,15 @@ export async function acceptPendingDirectorInvite(api: Api): Promise<AcceptResul
 export interface InvitePeek {
   orgName: string;
   childName: string;
+  /** e.g. "p•••@gmail.com" */
+  emailMasked?: string;
+}
+
+/** The same masking the server uses on the invited address, to tell whether the signed-in email is the invited one. */
+export function maskEmail(email: string): string {
+  const e = email.trim().toLowerCase();
+  const at = e.lastIndexOf('@');
+  return at < 1 ? '•••' : `${[...e.slice(0, at)][0]}•••${e.slice(at)}`;
 }
 
 /** Who the waiting invite is from and for (public; the token is the secret). null = dead (token removed) or unreachable. */
@@ -87,8 +102,8 @@ export async function peekPendingInvite(api: Api): Promise<{ peek: InvitePeek | 
   const token = await getPendingToken('invite');
   if (!token) return { peek: null, dead: false };
   try {
-    const r = await api<{ orgName: string; childName: string }>('/family-invites/peek', { method: 'POST', json: { token } });
-    return { peek: { orgName: r.orgName, childName: r.childName }, dead: false };
+    const r = await api<{ orgName: string; childName: string; emailMasked?: string }>('/family-invites/peek', { method: 'POST', json: { token } });
+    return { peek: { orgName: r.orgName, childName: r.childName, emailMasked: r.emailMasked }, dead: false };
   } catch (e) {
     if (e instanceof ApiError && e.code === 'INVITE_INVALID') {
       await clearPendingToken('invite');
@@ -97,3 +112,6 @@ export async function peekPendingInvite(api: Api): Promise<{ peek: InvitePeek | 
     return { peek: null, dead: false };
   }
 }
+
+/** Same sentence the server uses for a wrong email, for when the app notices it first. */
+export const wrongEmailCopy = (masked: string): string => `This invite was sent to ${masked}. Sign in with that email to accept it.`;

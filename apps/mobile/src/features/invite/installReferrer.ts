@@ -1,6 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { getPendingToken, setPendingToken, validToken, type InviteKind } from './pendingInvite';
+import { setPendingTokenIfAbsent, validToken, type InviteKind } from './pendingInvite';
 
 /** Local Android plugin (android/.../InstallReferrerPlugin.java): what Google Play recorded when the app was installed. */
 const InstallReferrer = registerPlugin<{ getReferrer(): Promise<{ referrer?: string | null }> }>('InstallReferrer');
@@ -39,14 +39,14 @@ export async function readInstallReferrerToken(): Promise<string | null> {
     try {
       referrer = (await InstallReferrer.getReferrer()).referrer;
     } catch {
-      return null; // couldn't ask Play this time: try again next launch
+      return null; // Play couldn't answer (the plugin rejected): the flag stays unset, so the next launch asks again
     }
     await Preferences.set({ key: CHECKED, value: '1' });
     if (!referrer) return null;
     const invite = tokenIn(referrer, 'invite');
     const director = tokenIn(referrer, 'director');
-    if (invite && !(await getPendingToken('invite'))) await setPendingToken('invite', invite);
-    if (director && !(await getPendingToken('director'))) await setPendingToken('director', director);
+    if (invite) await setPendingTokenIfAbsent('invite', invite);
+    if (director) await setPendingTokenIfAbsent('director', director);
     return invite;
   } catch {
     return null;

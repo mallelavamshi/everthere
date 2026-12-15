@@ -12,12 +12,29 @@ const FALLBACK_PRICE: Record<PlanKind, string> = { monthly: '$39.00', yearly: ''
 const LABEL: Record<PlanKind, string> = { monthly: 'Monthly', yearly: 'Yearly' };
 const PER: Record<PlanKind, string> = { monthly: '/month', yearly: '/year' };
 
+/** Which plans this family gets. Asked twice at most; if we still can't ask, the default plans. */
+async function whichOffering(): Promise<purchases.OfferingId> {
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      const r = await api<{ offering?: string }>('/billing/offering');
+      return r?.offering === 'daycare' ? 'daycare' : 'default';
+    } catch {
+      /* once more, then the default */
+    }
+  }
+  return 'default';
+}
+
+/** A daycare family whose no-trial plans are missing is never shown the trial plans instead. */
+export const DAYCARE_PLANS_MISSING = "Plans aren't available right now. Please try again in a little while.";
+
 export function Paywall() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { familyId, pending } = useFamilyId();
   const [plans, setPlans] = useState<purchases.Offerings | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [daycareMissing, setDaycareMissing] = useState(false);
   const [kind, setKind] = useState<PlanKind>('monthly');
   const [busy, setBusy] = useState(false);
 
@@ -28,13 +45,13 @@ export function Paywall() {
       try {
         await purchases.configure(familyId);
         // Which plans: families who joined through a daycare invite get the one without a free trial. If we can't ask, the default.
-        const which = await api<{ offering?: string }>('/billing/offering').then(
-          (r) => (r?.offering === 'daycare' ? ('daycare' as const) : ('default' as const)),
-          () => 'default' as const,
-        );
+        const which = await whichOffering();
         const o = await purchases.offerings(which);
         if (!live) return;
-        if (!o.monthly && !o.yearly) setUnavailable(true);
+        if (!o.monthly && !o.yearly) {
+          setDaycareMissing(which === 'daycare');
+          setUnavailable(true);
+        }
         else {
           setPlans(o);
           if (!o.monthly) setKind('yearly');
@@ -87,7 +104,7 @@ export function Paywall() {
           <Skeleton shape="card" count={2} />
         ) : unavailable || !familyId ? (
           <p role="status" className="rounded-[20px] bg-white p-4 text-[16px] text-ink">
-            {PLANS_UNAVAILABLE}
+            {daycareMissing ? DAYCARE_PLANS_MISSING : PLANS_UNAVAILABLE}
           </p>
         ) : (
           <>

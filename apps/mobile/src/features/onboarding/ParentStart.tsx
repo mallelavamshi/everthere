@@ -8,6 +8,7 @@ import { api, ApiError, friendlyMessage } from '../../lib/api';
 import { haptics } from '../../lib/native';
 import { qk } from '../../lib/queries';
 import { setRolePref } from '../../lib/storage';
+import { pokePendingInvite } from '../invite/pendingInvite';
 import { ageLabel, defaultTimezone, scrollIntoViewSoon } from './lib';
 import { BirthdayField } from './BirthdayField';
 import { InlineError, Step } from './Step';
@@ -44,6 +45,7 @@ export function ParentStart() {
       if (!alreadyAgreed && !done.current.consent) {
         await api('/me/consent', { method: 'POST' });
         done.current.consent = true;
+        pokePendingInvite(); // a daycare invite waiting for this step can go through now
       }
       if (!done.current.child) {
         await api('/children', { method: 'POST', json: { name: name.trim(), birthday, timezone: defaultTimezone() } });

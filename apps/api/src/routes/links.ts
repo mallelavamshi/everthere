@@ -38,22 +38,28 @@ linkRoutes.get('/i/d/:token', async (c) => {
   return isAndroid(c) ? toPlay(`director=${token}`) : page(OPEN_ON_ANDROID);
 });
 
+/** The "This wasn't meant for me" confirm page. A GET never cancels (mail scanners follow links): the button posts. */
+async function notMePage(c: Context<AppEnv>, token: string): Promise<Response> {
+  if (!(await isLiveFamilyInviteToken(c.env, token, Date.now()))) return page(EXPIRED, 410);
+  const form = `<form method="post" action="/n/${escapeHtml(encodeURIComponent(token))}"><button type="submit" style="margin-top:24px;padding:12px 24px;font-size:1.1rem">Yes, this wasn't meant for me</button></form>`;
+  return page('Was this invite not meant for you?', 200, form);
+}
+const declinePage = async (c: Context<AppEnv>, token: string): Promise<Response> =>
+  (await declineFamilyInviteByToken(c.env, token, Date.now())).kind === 'cancelled' ? page(NOT_ME) : page(EXPIRED, 410);
+
+// The email's "not meant for me" link lives under /n/, outside the app's /i/ App Link filter, so it opens in the browser.
+linkRoutes.get('/n/:token', (c) => notMePage(c, c.req.param('token')));
+linkRoutes.post('/n/:token', (c) => declinePage(c, c.req.param('token')));
+
 linkRoutes.get('/i/:token', async (c) => {
   const token = c.req.param('token');
-  const now = Date.now();
-  // A GET never cancels (mail scanners and previews follow links): it only asks, and the button below posts.
-  if (c.req.query('not-me') === '1') {
-    if (!(await isLiveFamilyInviteToken(c.env, token, now))) return page(EXPIRED, 410);
-    const form = `<form method="post" action="/i/${escapeHtml(encodeURIComponent(token))}/not-me"><button type="submit" style="margin-top:24px;padding:12px 24px;font-size:1.1rem">Yes, this wasn't meant for me</button></form>`;
-    return page('Was this invite not meant for you?', 200, form);
-  }
-  if ((await openFamilyInvite(c.env, token, now)).kind === 'expired') return page(EXPIRED, 410);
+  // Older emails linked here with ?not-me=1; still honoured (the confirm form now posts to /n/).
+  if (c.req.query('not-me') === '1') return notMePage(c, token);
+  if ((await openFamilyInvite(c.env, token, Date.now())).kind === 'expired') return page(EXPIRED, 410);
   return isAndroid(c) ? toPlay(`invite=${token}`) : page(OPEN_ON_ANDROID);
 });
 
-linkRoutes.post('/i/:token/not-me', async (c) =>
-  (await declineFamilyInviteByToken(c.env, c.req.param('token'), Date.now())).kind === 'cancelled' ? page(NOT_ME) : page(EXPIRED, 410),
-);
+linkRoutes.post('/i/:token/not-me', (c) => declinePage(c, c.req.param('token')));
 
 linkRoutes.get('/.well-known/assetlinks.json', (c) => {
   const fingerprint = c.env.ANDROID_CERT_SHA256?.trim();

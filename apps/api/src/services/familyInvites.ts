@@ -72,7 +72,7 @@ const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 export function familyInviteEmail(env: Pick<Env, 'APP_LINK_HOST'>, a: { to: string; orgName: string; childName: string; token: string }): EmailMessage {
   if (!env.APP_LINK_HOST) throw new Error('APP_LINK_HOST is not set');
   const link = `https://${env.APP_LINK_HOST}/i/${a.token}`;
-  const notMe = `${link}?not-me=1`;
+  const notMe = `https://${env.APP_LINK_HOST}/n/${a.token}`;
   const org = oneLine(a.orgName);
   const child = oneLine(a.childName);
   const text =
@@ -300,6 +300,18 @@ export async function peekFamilyInvite(env: Env, token: string, now: number): Pr
   return { orgName: await loadOrgName(env, row.org_id), childName: row.child_name, emailMasked: maskEmail(row.email_lc) };
 }
 
+/** Same rule as POST /children: where consent is required, a parent with no child yet confirms they're the parent first. */
+async function requireParentConsent(env: Env, userId: string): Promise<void> {
+  if (env.REQUIRE_PARENT_CONSENT !== '1') return;
+  const u = await env.DB.prepare('SELECT parent_consent_at FROM user WHERE id = ?').bind(userId).first<{ parent_consent_at: number | null }>();
+  if (u?.parent_consent_at != null) return;
+  const has = await env.DB
+    .prepare('SELECT 1 AS x FROM child c JOIN family_member fm ON fm.family_id = c.family_id WHERE fm.user_id = ? LIMIT 1')
+    .bind(userId)
+    .first();
+  if (!has) throw apiError('INVALID', "Please confirm you're the parent or guardian");
+}
+
 /**
  * The parent accepts an invite, by the emailed token or (safety net) by the invite's id. Their verified email must be
  * the invited one. Links the child to the daycare, closes the invite and records the referral.
@@ -323,6 +335,7 @@ export async function acceptFamilyInvite(
   }
   if (!(await orgIsOpen(env, row.org_id))) throw apiError('INVITE_INVALID', INVALID_INVITE);
   if (a.existingChildId && !(await isParentOf(env, userId, a.existingChildId))) throw apiError('INVALID', 'That child is not in your family.');
+  await requireParentConsent(env, userId);
 
   const org = await env.DB.prepare('SELECT name, timezone FROM org WHERE id = ?').bind(row.org_id).first<{ name: string; timezone: string }>();
   const classroom = row.classroom_id

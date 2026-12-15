@@ -9,7 +9,7 @@ import { queryClient, wireQueryFocus } from './lib/queries';
 import { ClerkAuthOpsProvider } from './features/onboarding/clerkOps';
 import { AppRoutes } from './router';
 import { readInstallReferrerToken } from './features/invite/installReferrer';
-import { captureInviteLink } from './features/invite/pendingInvite';
+import { captureInviteLink, notMeBrowserUrl } from './features/invite/pendingInvite';
 import { ErrorBoundary } from './shell/ErrorBoundary';
 import { OfflineBanner } from './shell/OfflineBanner';
 import { PlatformShell } from './features/platform/Banner';
@@ -23,7 +23,11 @@ function NativeBridge() {
     let cancelled = false;
     void Promise.resolve(
       CapApp.addListener('appUrlOpen', (e) => {
-        void captureInviteLink(e.url);
+        void captureInviteLink(e.url).then((taken) => {
+          // A "not meant for me" link is for the browser, never an invite to take.
+          const page = taken ? null : notMeBrowserUrl(e.url);
+          if (page) window.open(page, '_blank');
+        });
       }),
     )
       .then((h) => {

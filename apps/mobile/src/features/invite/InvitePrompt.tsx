@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useClerk } from '@clerk/react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type { ChildView } from '@everthere/shared';
 import { api } from '../../lib/api';
@@ -13,6 +13,8 @@ import {
   acceptPendingDirectorInvite,
   acceptPendingInvite,
   EXPIRED_COPY,
+  maskEmail,
+  wrongEmailCopy,
   EXPIRED_DIRECTOR_COPY,
   peekPendingInvite,
   type AcceptResult,
@@ -24,11 +26,22 @@ import { getPendingToken, onPendingInvite } from './pendingInvite';
 interface Source {
   inviteId?: string;
 }
-type Ui = { kind: 'pick'; source: Source; names: InvitePeek; children: ChildView[] } | { kind: 'wrong'; message: string; director: boolean } | null;
+type Ui = { kind: 'pick'; source: Source; key: string | null; names: InvitePeek; children: ChildView[] } | { kind: 'wrong'; message: string } | null;
 interface MyInvite {
   id: string;
   orgName: string;
   childName: string;
+}
+
+// Remembered for this app launch only: invites that already got a "wrong email" answer, and pickers the parent closed.
+// Neither is asked again until a new link arrives (a different token) or the app restarts.
+const wrongEmailFor = new Set<string>();
+const pickerClosedFor = new Set<string>();
+const memoryKey = (userId: string, kind: 'invite' | 'director', token: string) => `${userId}:${kind}:${token}`;
+/** Tests: a fresh launch. */
+export function forgetInviteAnswers(): void {
+  wrongEmailFor.clear();
+  pickerClosedFor.clear();
 }
 
 /**
@@ -44,13 +57,27 @@ export function InviteBridge() {
   const navigate = useNavigate();
   const { signOut } = useClerk();
   const userId = me.user.id;
-  const [ui, setUi] = useState<Ui>(null);
+  const myMask = maskEmail(me.user.email);
+  const [ui, setUiState] = useState<Ui>(null);
   const [noneWaiting, setNoneWaiting] = useState(false);
   const [notNow, setNotNow] = useState<ReadonlySet<string>>(new Set());
+  const [waitConsent, setWaitConsent] = useState<ReadonlySet<string>>(new Set());
   const [acting, setActing] = useState<string | null>(null);
+  const [mineRev, setMineRev] = useState(0);
   const running = useRef(false);
-  const wrongShown = useRef(false);
   const live = useRef(true);
+  // The latest of everything the long-lived effect below calls, so the effect itself never restarts.
+  const uiRef = useRef<Ui>(null);
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const qcRef = useRef(qc);
+  qcRef.current = qc;
+  const myMaskRef = useRef(myMask);
+  myMaskRef.current = myMask;
+  const setUi = useCallback((u: Ui) => {
+    uiRef.current = u;
+    setUiState(u);
+  }, []);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -58,121 +85,162 @@ export function InviteBridge() {
     };
   }, []);
 
-  const fresh = useCallback(() => {
-    void qc.invalidateQueries();
-  }, [qc]);
+  const wrongEmail = useCallback(
+    (kind: 'invite' | 'director', token: string | null, message: string) => {
+      if (token) wrongEmailFor.add(memoryKey(userId, kind, token));
+      if (live.current && !uiRef.current) setUi({ kind: 'wrong', message });
+    },
+    [setUi, userId],
+  );
 
-  /** Shows what happened. Returns true when the invite is settled (nothing more to do with it now). */
+  /** Shows what happened. `inviteId` is set for the safety-net prompt. */
   const finish = useCallback(
-    (r: AcceptResult, director: boolean): boolean => {
+    async (r: AcceptResult, kind: 'invite' | 'director', inviteId?: string): Promise<void> => {
       switch (r.status) {
         case 'accepted':
-          if (director) {
+          if (kind === 'director') {
             toast.success("You're set up to manage your daycare.");
-            fresh();
-            navigate('/', { replace: true });
+            navigateRef.current('/', { replace: true });
           } else {
             toast.success(r.orgName ? `You're connected to ${r.orgName}.` : "You're connected.");
-            fresh();
           }
-          return true;
+          void qcRef.current.invalidateQueries();
+          setMineRev((n) => n + 1);
+          return;
         case 'expired':
-          toast.error(director ? EXPIRED_DIRECTOR_COPY : EXPIRED_COPY);
-          return true;
-        case 'wrong_email':
-          if (!wrongShown.current && live.current) {
-            wrongShown.current = true;
-            setUi({ kind: 'wrong', message: r.message, director });
+          toast.error(kind === 'director' ? EXPIRED_DIRECTOR_COPY : EXPIRED_COPY);
+          return;
+        case 'wrong_email': {
+          const token = await getPendingToken(kind);
+          wrongEmail(kind, inviteId ? null : token, r.message);
+          return;
+        }
+        case 'consent':
+          // A waiting token is simply kept and tried again right after the consent step. A prompt's Accept can't wait that way.
+          if (inviteId) {
+            setWaitConsent((s) => new Set(s).add(inviteId));
+            toast.info('Finish setting up your account first, then try again.');
           }
-          return false;
+          return;
         case 'failed':
           toast.error(r.message);
-          return true;
+          return;
         default:
-          return false;
+          return;
       }
     },
-    [fresh, navigate],
+    [wrongEmail],
   );
 
   const fetchChildren = useCallback(async (): Promise<ChildView[]> => {
     try {
-      return await qc.fetchQuery({ queryKey: qk.children(), queryFn: () => api<{ children: ChildView[] }>('/children').then((r) => r.children), staleTime: 0 });
+      return await qcRef.current.fetchQuery({ queryKey: qk.children(), queryFn: () => api<{ children: ChildView[] }>('/children').then((r) => r.children), staleTime: 0 });
     } catch {
       return [];
     }
-  }, [qc]);
+  }, []);
 
   /** Accepts, but first asks which child when the family already has some. */
   const begin = useCallback(
     async (source: Source, known?: InvitePeek): Promise<void> => {
+      if (uiRef.current) return; // one sheet at a time
       const kids = await fetchChildren();
       if (kids.length > 0) {
         let names = known;
         if (!names) {
           const { peek, dead } = await peekPendingInvite(api);
           if (dead) {
-            finish({ status: 'expired' }, false);
+            await finish({ status: 'expired' }, 'invite');
             return;
           }
           if (!peek) return; // can't reach us: it stays waiting for the next resume
           names = peek;
+          // The invite belongs to one email: don't ask which child before we know this is the right account.
+          if (peek.emailMasked && peek.emailMasked !== myMaskRef.current) {
+            wrongEmail('invite', await getPendingToken('invite'), wrongEmailCopy(peek.emailMasked));
+            return;
+          }
         }
-        if (live.current) setUi({ kind: 'pick', source, names, children: kids });
+        const token = source.inviteId ? null : await getPendingToken('invite');
+        if (live.current && !uiRef.current) setUi({ kind: 'pick', source, key: token ? memoryKey(userId, 'invite', token) : null, names, children: kids });
         return;
       }
-      finish(await acceptPendingInvite(api, source), false);
+      await finish(await acceptPendingInvite(api, source), 'invite', source.inviteId);
     },
-    [fetchChildren, finish],
+    [fetchChildren, finish, setUi, userId, wrongEmail],
   );
 
   const run = useCallback(async () => {
-    if (running.current || device) return;
+    if (running.current || device || uiRef.current) return;
     running.current = true;
     try {
-      if (await getPendingToken('director')) finish(await acceptPendingDirectorInvite(api), true);
-      if (await getPendingToken('invite')) await begin({});
+      const director = await getPendingToken('director');
+      if (director && !wrongEmailFor.has(memoryKey(userId, 'director', director))) {
+        await finish(await acceptPendingDirectorInvite(api), 'director');
+      }
+      const token = await getPendingToken('invite');
+      if (token && !uiRef.current && !wrongEmailFor.has(memoryKey(userId, 'invite', token)) && !pickerClosedFor.has(memoryKey(userId, 'invite', token))) {
+        await begin({});
+      }
     } finally {
       running.current = false;
-      if (live.current) setNoneWaiting(!(await getPendingToken('invite')) && !(await getPendingToken('director')));
+      // The prompt waits for the waiting invite to be settled, unless that one has already been told it's the wrong email.
+      const [fam, dir] = await Promise.all([getPendingToken('invite'), getPendingToken('director')]);
+      const open = (k: 'invite' | 'director', t: string | null) => t !== null && !wrongEmailFor.has(memoryKey(userId, k, t));
+      if (live.current) setNoneWaiting(!open('invite', fam) && !open('director', dir));
     }
-  }, [begin, device, finish]);
+  }, [begin, device, finish, userId]);
 
+  const runRef = useRef(run);
+  runRef.current = run;
   useEffect(() => {
-    void run();
-    const offResume = onAppResume(() => void run());
-    const offLink = onPendingInvite(() => void run());
+    void runRef.current();
+    const offResume = onAppResume(() => void runRef.current());
+    const offLink = onPendingInvite(() => {
+      setWaitConsent(new Set());
+      setMineRev((n) => n + 1);
+      void runRef.current();
+    });
     return () => {
       offResume();
       offLink();
     };
-  }, [run, userId]);
+  }, [userId, device]);
 
-  const mine = useQuery({
-    queryKey: qk.invitesForMe(),
-    queryFn: ({ signal }) => api<MyInvite[]>('/family-invites/mine', { signal }),
-    enabled: noneWaiting && !device && ui === null,
-    retry: false,
-  });
-  const prompt = (Array.isArray(mine.data) ? mine.data : []).find((i) => !notNow.has(i.id) && i.id !== acting);
+  // Kept out of the query cache on purpose: signing out clears the cache, and this must not come back after it.
+  const [mine, setMine] = useState<MyInvite[]>([]);
+  const idle = noneWaiting && !device && ui === null;
+  useEffect(() => {
+    if (!idle) return;
+    let current = true;
+    api<MyInvite[]>('/family-invites/mine')
+      .then((list) => current && setMine(Array.isArray(list) ? list : []))
+      .catch(() => current && setMine([]));
+    return () => {
+      current = false;
+    };
+  }, [idle, mineRev, userId]);
+  const prompt = mine.find((i) => !notNow.has(i.id) && !waitConsent.has(i.id) && i.id !== acting);
 
   const accept = async (source: Source, existingChildId?: string) => {
     setUi(null);
     setActing(source.inviteId ?? null);
     try {
-      finish(await acceptPendingInvite(api, { ...source, ...(existingChildId ? { existingChildId } : {}) }), false);
+      await finish(await acceptPendingInvite(api, { ...source, ...(existingChildId ? { existingChildId } : {}) }), 'invite', source.inviteId);
     } finally {
       if (live.current) setActing(null);
     }
   };
 
+  const closePicker = () => {
+    if (uiRef.current?.kind === 'pick' && uiRef.current.key) pickerClosedFor.add(uiRef.current.key);
+    setUi(null);
+    setActing(null);
+  };
+
   return (
     <>
-      <Sheet
-        open={ui?.kind === 'pick'}
-        onClose={() => setUi(null)}
-        title={ui?.kind === 'pick' ? `Which child goes to ${ui.names.orgName}?` : ''}
-      >
+      <Sheet open={ui?.kind === 'pick'} onClose={closePicker} title={ui?.kind === 'pick' ? `Which child goes to ${ui.names.orgName}?` : ''}>
         {ui?.kind === 'pick' ? (
           <div className="flex flex-col gap-2 pb-2">
             {ui.children.map((c) => (
@@ -208,7 +276,13 @@ export function InviteBridge() {
 
       <InvitePrompt
         invite={prompt}
-        onAccept={(i) => void begin({ inviteId: i.id }, { orgName: i.orgName, childName: i.childName })}
+        onAccept={(i) => {
+          if (acting || uiRef.current) return;
+          setActing(i.id); // hides the prompt at once: no second tap, and it is gone before the picker opens
+          void begin({ inviteId: i.id }, { orgName: i.orgName, childName: i.childName }).finally(() => {
+            if (live.current && uiRef.current?.kind !== 'pick') setActing(null);
+          });
+        }}
         onNotNow={(i) => setNotNow((s) => new Set(s).add(i.id))}
       />
     </>
