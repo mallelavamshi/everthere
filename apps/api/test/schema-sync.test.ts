@@ -19,6 +19,9 @@ describe('drizzle schema <-> migration SQL sync', () => {
         'rate_limit', 'demo_persona', 'demo_fixture',
         'nanny_login', 'child_profile', 'child_memory', 'child_story', 'child_rules', 'family_subscription', 'minute_pack',
         'usage_entry', 'push_token', 'revenuecat_event', 'upload',
+        'owner_staff', 'audit_log', 'platform_setting', 'flag_review', 'plan_grant', 'credit_guard_month', 'ops_event',
+        'cron_run', 'deletion_request', 'cleanup_candidate', 'family_invite', 'daycare_referral', 'daycare_ledger',
+        'daycare_statement', 'demo_avatar',
       ].sort(),
     );
   });

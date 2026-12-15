@@ -11,6 +11,9 @@ export const user = sqliteTable('user', {
   createdAt: integer('created_at').notNull(),
   isDemo: integer('is_demo').notNull().default(0),
   parentConsentAt: integer('parent_consent_at'), // 0007
+  // 0009
+  suspendedAt: integer('suspended_at'),
+  suspendedReason: text('suspended_reason'),
 });
 
 export const org = sqliteTable('org', {
@@ -19,6 +22,23 @@ export const org = sqliteTable('org', {
   logoKey: text('logo_key'),
   address: text('address'),
   timezone: text('timezone').notNull().default('UTC'),
+  // 0009
+  status: text('status', { enum: ['pending', 'approved', 'rejected', 'suspended'] }).notNull().default('pending'),
+  licenceNumber: text('licence_number'),
+  state: text('state'),
+  phone: text('phone'),
+  website: text('website'),
+  directorName: text('director_name'),
+  directorEmail: text('director_email'),
+  rejectedReason: text('rejected_reason'),
+  createdByOwner: integer('created_by_owner').notNull().default(0),
+  approvedAt: integer('approved_at'),
+  approvedBy: text('approved_by'),
+  commissionCents: integer('commission_cents'),
+  demoEnabled: integer('demo_enabled').notNull().default(1),
+  demoMinutesMonthly: integer('demo_minutes_monthly'),
+  demoTopupSeconds: integer('demo_topup_seconds').notNull().default(0),
+  demoTopupWindowStart: integer('demo_topup_window_start'),
 });
 
 export const orgMember = sqliteTable(
@@ -34,6 +54,12 @@ export const orgMember = sqliteTable(
 export const family = sqliteTable('family', {
   id: text('id').primaryKey(),
   createdAt: integer('created_at').notNull(),
+  // 0009
+  suspendedAt: integer('suspended_at'),
+  callsPausedAt: integer('calls_paused_at'),
+  dailyMinutesCap: integer('daily_minutes_cap'),
+  kind: text('kind', { enum: ['standard', 'daycare_demo'] }).notNull().default('standard'),
+  orgId: text('org_id'),
 });
 
 export const familyMember = sqliteTable(
@@ -85,6 +111,10 @@ export const avatar = sqliteTable(
     rawDeleteAfter: integer('raw_delete_after'),
     gender: text('gender'),
     ethnicity: text('ethnicity'),
+    // 0009
+    disabledAt: integer('disabled_at'),
+    disabledReason: text('disabled_reason'),
+    retryOf: text('retry_of'),
   },
   (t) => [index('avatar_user_idx').on(t.userId)],
 );
@@ -285,6 +315,7 @@ export const creditGuard = sqliteTable('credit_guard', {
   id: integer('id').primaryKey(), // always 1 (CHECK constraint in migration)
   capUsd: real('cap_usd').notNull().default(120),
   spentUsd: real('spent_usd').notNull().default(0),
+  periodStart: integer('period_start'), // 0009
 });
 
 export const rateLimit = sqliteTable(
@@ -419,6 +450,15 @@ export const pushToken = sqliteTable(
 export const revenuecatEvent = sqliteTable('revenuecat_event', {
   eventId: text('event_id').primaryKey(),
   receivedAt: integer('received_at').notNull(),
+  // 0009
+  familyId: text('family_id'),
+  type: text('type'),
+  productId: text('product_id'),
+  periodType: text('period_type'),
+  priceUsd: real('price_usd'),
+  cancelReason: text('cancel_reason'),
+  eventAt: integer('event_at'),
+  outcome: text('outcome'), // applied | duplicate | ignored:<reason>
 });
 
 export const upload = sqliteTable(
@@ -434,5 +474,182 @@ export const upload = sqliteTable(
   },
   (t) => [index('upload_user_idx').on(t.userId)],
 );
+
+// ---- 0009: owner console and daycare program ----
+
+export const ownerStaff = sqliteTable('owner_staff', {
+  email: text('email').primaryKey(),
+  role: text('role').notNull(),
+  addedBy: text('added_by').notNull(),
+  addedAt: integer('added_at').notNull(),
+  removedAt: integer('removed_at'),
+});
+
+// Append-only: triggers audit_log_no_update / audit_log_no_delete abort any change.
+export const auditLog = sqliteTable(
+  'audit_log',
+  {
+    id: text('id').primaryKey(),
+    at: integer('at').notNull(),
+    actorEmail: text('actor_email').notNull(),
+    actorRole: text('actor_role').notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    reason: text('reason'),
+    detailsJson: text('details_json'),
+  },
+  (t) => [index('audit_log_at_idx').on(t.at)],
+);
+
+export const platformSetting = sqliteTable('platform_setting', {
+  key: text('key').primaryKey(),
+  valueJson: text('value_json').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+  updatedBy: text('updated_by'),
+});
+
+export const flagReview = sqliteTable('flag_review', {
+  flagId: text('flag_id').primaryKey(),
+  status: text('status').notNull(),
+  note: text('note'),
+  reviewedBy: text('reviewed_by'),
+  reviewedAt: integer('reviewed_at'),
+});
+
+export const planGrant = sqliteTable(
+  'plan_grant',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull(),
+    startsAt: integer('starts_at').notNull(),
+    endsAt: integer('ends_at').notNull(),
+    reason: text('reason').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: integer('created_at').notNull(),
+    revokedAt: integer('revoked_at'),
+  },
+  (t) => [index('plan_grant_family_idx').on(t.familyId)],
+);
+
+export const creditGuardMonth = sqliteTable('credit_guard_month', {
+  month: text('month').primaryKey(), // 'YYYY-MM'
+  spentUsd: real('spent_usd').notNull().default(0),
+  capUsd: real('cap_usd'),
+});
+
+export const opsEvent = sqliteTable(
+  'ops_event',
+  {
+    id: text('id').primaryKey(),
+    at: integer('at').notNull(),
+    source: text('source').notNull(),
+    kind: text('kind').notNull(),
+    statusCode: integer('status_code'),
+    route: text('route'),
+    detail: text('detail'),
+  },
+  (t) => [index('ops_event_source_at_idx').on(t.source, t.at)],
+);
+
+export const cronRun = sqliteTable('cron_run', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  startedAt: integer('started_at').notNull(),
+  finishedAt: integer('finished_at'),
+  ok: integer('ok'),
+  countsJson: text('counts_json'),
+});
+
+export const deletionRequest = sqliteTable('deletion_request', {
+  id: text('id').primaryKey(),
+  receivedAt: integer('received_at').notNull(),
+  channel: text('channel').notNull(),
+  requesterEmail: text('requester_email'),
+  familyId: text('family_id'),
+  status: text('status').notNull(),
+  dueAt: integer('due_at'),
+  completedAt: integer('completed_at'),
+  note: text('note'),
+});
+
+export const cleanupCandidate = sqliteTable('cleanup_candidate', {
+  r2Key: text('r2_key').primaryKey(),
+  reason: text('reason').notNull(),
+  size: integer('size'),
+  foundAt: integer('found_at').notNull(),
+  deletedAt: integer('deleted_at'),
+});
+
+export const familyInvite = sqliteTable(
+  'family_invite',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id').notNull(),
+    classroomId: text('classroom_id'),
+    childName: text('child_name').notNull(),
+    emailLc: text('email_lc').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    status: text('status').notNull(),
+    sentAt: integer('sent_at').notNull(),
+    openedAt: integer('opened_at'),
+    joinedAt: integer('joined_at'),
+    familyId: text('family_id'),
+    childId: text('child_id'),
+    expiresAt: integer('expires_at').notNull(),
+    resendCount: integer('resend_count').notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex('family_invite_token_hash_unique').on(t.tokenHash),
+    index('family_invite_email_idx').on(t.emailLc),
+    index('family_invite_org_idx').on(t.orgId),
+  ],
+);
+
+export const daycareReferral = sqliteTable('daycare_referral', {
+  familyId: text('family_id').primaryKey(),
+  orgId: text('org_id').notNull(),
+  inviteId: text('invite_id'),
+  joinedAt: integer('joined_at').notNull(),
+  eligible: integer('eligible').notNull().default(1),
+  ineligibleReason: text('ineligible_reason'),
+  firstPaidAt: integer('first_paid_at'),
+  realCalls: integer('real_calls').notNull().default(0),
+  paidMonths: integer('paid_months').notNull().default(0),
+  status: text('status').notNull(),
+  amountCents: integer('amount_cents'),
+});
+
+export const daycareLedger = sqliteTable('daycare_ledger', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull(),
+  familyId: text('family_id'),
+  kind: text('kind').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  createdAt: integer('created_at').notNull(),
+  statementId: text('statement_id'),
+});
+
+export const daycareStatement = sqliteTable('daycare_statement', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull(),
+  periodMonth: text('period_month').notNull(),
+  totalCents: integer('total_cents').notNull(),
+  status: text('status').notNull(),
+  paidAt: integer('paid_at'),
+  paidReference: text('paid_reference'),
+  paidBy: text('paid_by'),
+});
+
+export const demoAvatar = sqliteTable('demo_avatar', {
+  id: text('id').primaryKey(),
+  sourceAvatarId: text('source_avatar_id'),
+  napsterAgentId: text('napster_agent_id'),
+  napsterCompanionId: text('napster_companion_id'),
+  photoKey: text('photo_key'),
+  parentTitle: text('parent_title').notNull(),
+  addedAt: integer('added_at').notNull(),
+  removedAt: integer('removed_at'),
+});
 
 export type UserRow = typeof user.$inferSelect;

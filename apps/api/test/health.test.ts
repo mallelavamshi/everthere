@@ -72,6 +72,6 @@ describe('error handler', () => {
   it('credit_guard is seeded with $120 cap', async () => {
     const { env } = makeApp();
     const row = await env.DB.prepare('SELECT * FROM credit_guard').first();
-    expect(row).toEqual({ id: 1, cap_usd: 120, spent_usd: 0 });
+    expect(row).toEqual({ id: 1, cap_usd: 120, spent_usd: 0, period_start: null });
   });
 });
