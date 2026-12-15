@@ -1,29 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { OVERVIEW_DAYS, type AvatarQueueItem, type CallHistoryView, type LiveCallView } from '@everthere/shared';
 import { api, useMe } from '../api';
-import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { DemoAvatarButton } from '../ui/DemoAvatarButton';
+import { CopyButton } from '../ui/CopyButton';
 import { QueryState } from '../ui/QueryState';
 import { Stat } from '../ui/Stat';
 import { Table } from '../ui/Table';
 import { duration, relativeTime } from '../ui/format';
+import { useConfirmedAction } from '../ui/useConfirmedAction';
 import { avatarKind, avatarStatus, callKind, endedReason } from '../ui/words';
 
 const LIVE_REFRESH_MS = 15_000;
 const DAY_MS = 86_400_000;
 /** What the server says when it can't rebuild an avatar from its recordings. */
 const RECORDINGS_GONE = 'The recordings are gone. The parent needs to make a new avatar.';
-
-type Confirmed = { reason: string; confirm?: string };
-type Pending = {
-  title: string;
-  description: string;
-  confirmText?: string;
-  danger?: boolean;
-  run: (v: Confirmed) => Promise<string>;
-};
 
 const when = (ms: number) => relativeTime(ms);
 
@@ -35,14 +26,14 @@ function LiveCalls({ owner, tell }: { owner: boolean; tell: (m: string) => void 
     // Pauses by itself while the tab is hidden.
     refetchInterval: LIVE_REFRESH_MS,
   });
-  const [pending, setPending] = useState<Pending | null>(null);
+  const { ask, dialog } = useConfirmedAction({ tell, refresh: () => qc.invalidateQueries({ queryKey: ['live-calls'] }) });
+  // One clock for the whole list, so every "Running for" counts up together.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
   const items = query.data?.items ?? [];
-  const now = Date.now();
-  const refresh = () => qc.invalidateQueries({ queryKey: ['live-calls'] });
-  const ask = (p: Pending) => {
-    tell('');
-    setPending(p);
-  };
   return (
     <section className="section">
       <h2>Calls happening now</h2>
@@ -109,21 +100,7 @@ function LiveCalls({ owner, tell }: { owner: boolean; tell: (m: string) => void 
           ) : null}
         </>
       ) : null}
-      {pending ? (
-        <ConfirmDialog
-          open
-          title={pending.title}
-          description={pending.description}
-          confirmText={pending.confirmText}
-          danger={pending.danger}
-          onClose={() => setPending(null)}
-          onConfirm={async (v) => {
-            const message = await pending.run(v);
-            tell(message);
-            await refresh();
-          }}
-        />
-      ) : null}
+      {dialog}
     </section>
   );
 }
@@ -131,15 +108,11 @@ function LiveCalls({ owner, tell }: { owner: boolean; tell: (m: string) => void 
 function BuildQueue({ owner, tell }: { owner: boolean; tell: (m: string) => void }) {
   const qc = useQueryClient();
   const query = useQuery({ queryKey: ['avatar-queue'], queryFn: () => api<{ items: AvatarQueueItem[] }>('/owner-api/owner/avatars/queue') });
-  const [pending, setPending] = useState<Pending | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ['avatar-queue'] });
-  const ask = (p: Pending) => {
-    tell('');
-    setPending(p);
-  };
+  const { ask, dialog } = useConfirmedAction({ tell, refresh: () => qc.invalidateQueries({ queryKey: ['avatar-queue'] }) });
   return (
     <section className="section">
       <h2>Avatars being made</h2>
+      <p className="muted">To add a demo avatar, open the family that made it and use “Use as a demo avatar”.</p>
       <QueryState query={query} />
       {query.data ? (
         <Table
@@ -153,6 +126,16 @@ function BuildQueue({ owner, tell }: { owner: boolean; tell: (m: string) => void
             { header: 'Family', cell: (a) => (a.familyId ? <Link to={`/families/${a.familyId}`}>Open the family</Link> : '—') },
             ...(owner
               ? [{
+                  header: 'Avatar service ids',
+                  cell: (a: AvatarQueueItem) => (
+                    <>
+                      {a.napsterCompanionId ? <div>Companion <code>{a.napsterCompanionId}</code> <CopyButton text={a.napsterCompanionId} label="Copy companion id" /></div> : null}
+                      {a.napsterAgentId ? <div>Agent <code>{a.napsterAgentId}</code> <CopyButton text={a.napsterAgentId} label="Copy agent id" /></div> : null}
+                      {!a.napsterCompanionId && !a.napsterAgentId ? '—' : null}
+                    </>
+                  ),
+                },
+                {
                   header: 'Actions',
                   cell: (a: AvatarQueueItem) => (
                     <div className="actions">
@@ -178,7 +161,6 @@ function BuildQueue({ owner, tell }: { owner: boolean; tell: (m: string) => void
                           {a.canRetry ? null : <span id={`gone-${a.id}`} className="muted">{RECORDINGS_GONE}</span>}
                         </>
                       ) : null}
-                      {a.status === 'approved' ? <DemoAvatarButton avatarId={a.id} onAdded={() => tell('Added to the demo library.')} /> : null}
                       <button
                         type="button"
                         className="danger"
@@ -204,75 +186,85 @@ function BuildQueue({ owner, tell }: { owner: boolean; tell: (m: string) => void
           ]}
         />
       ) : null}
-      {pending ? (
-        <ConfirmDialog
-          open
-          title={pending.title}
-          description={pending.description}
-          confirmText={pending.confirmText}
-          danger={pending.danger}
-          onClose={() => setPending(null)}
-          onConfirm={async (v) => {
-            const message = await pending.run(v);
-            tell(message);
-            await refresh();
-          }}
-        />
-      ) : null}
+      {dialog}
     </section>
   );
 }
+
+type DaycareOption = { id: string; name: string };
 
 function History() {
   const [params, setParams] = useSearchParams();
   const raw = Number(params.get('days'));
   const days = (OVERVIEW_DAYS as readonly number[]).includes(raw) ? raw : 30;
   const family = (params.get('family') ?? '').trim();
-  const [text, setText] = useState(family);
-  const set = (next: { days?: number; family?: string }) => {
-    const d = next.days ?? days;
-    const f = next.family ?? family;
+  const avatar = (params.get('avatar') ?? '').trim();
+  const org = (params.get('org') ?? '').trim();
+  const set = (next: Record<string, string | null>) => {
     setParams((p) => {
       const n = new URLSearchParams(p);
-      n.set('days', String(d));
-      if (f) n.set('family', f);
-      else n.delete('family');
+      for (const [k, v] of Object.entries(next)) {
+        if (v) n.set(k, v);
+        else n.delete(k);
+      }
       return n;
     }, { replace: true });
   };
+  // The start of the range is fixed when a range is chosen, so every page and the totals use the same one.
+  const from = useMemo(() => Date.now() - days * DAY_MS, [days]);
+  const daycares = useQuery({ queryKey: ['daycare-names'], queryFn: () => api<{ daycares: DaycareOption[] }>('/owner-api/owner/daycares') });
   const query = useInfiniteQuery({
-    queryKey: ['call-history', days, family],
+    queryKey: ['call-history', days, from, family, avatar, org],
     initialPageParam: '',
     queryFn: ({ pageParam }) => {
-      const q = new URLSearchParams({ from: String(Date.now() - days * DAY_MS) });
+      const q = new URLSearchParams({ from: String(from) });
       if (family) q.set('familyId', family);
+      if (avatar) q.set('avatarId', avatar);
+      if (org) q.set('orgId', org);
       if (pageParam) q.set('cursor', pageParam);
       return api<CallHistoryView>(`/owner-api/owner/calls?${q}`);
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+  // Arriving from a family page with a filter: bring the history into view.
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (family || avatar) top.current?.scrollIntoView?.();
+    // Only on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const rows = query.data?.pages.flatMap((p) => p.items) ?? [];
   const totals = query.data?.pages[0]?.totals;
+  const short = (id: string) => id.slice(0, 8);
   return (
-    <section className="section">
+    <section className="section" ref={top}>
       <h2>Call history</h2>
       <div role="group" aria-label="Time range" className="segmented">
         {OVERVIEW_DAYS.map((d) => (
-          <button key={d} type="button" aria-pressed={d === days} className={d === days ? 'primary' : undefined} onClick={() => set({ days: d })}>{d} days</button>
+          <button key={d} type="button" aria-pressed={d === days} className={d === days ? 'primary' : undefined} onClick={() => set({ days: String(d) })}>{d} days</button>
         ))}
       </div>
-      <form
-        className="actions"
-        onSubmit={(e) => {
-          e.preventDefault();
-          set({ family: text.trim() });
-        }}
-      >
-        <label htmlFor="history-family">Only this family (paste its id)</label>
-        <input id="history-family" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" />
-        <button type="submit">Show</button>
-        {family ? <button type="button" onClick={() => { setText(''); set({ family: '' }); }}>Show every family</button> : null}
-      </form>
+      <div className="actions">
+        <label htmlFor="history-org">Daycare</label>
+        <select id="history-org" value={org} onChange={(e) => set({ org: e.target.value })}>
+          <option value="">Every daycare</option>
+          {(daycares.data?.daycares ?? []).map((d) => (
+            <option key={d.id} value={d.id}>{d.name}</option>
+          ))}
+        </select>
+        {family ? (
+          <span className="chip">
+            Family {short(family)}
+            <button type="button" aria-label="Stop filtering by this family" onClick={() => set({ family: null })}>×</button>
+          </span>
+        ) : null}
+        {avatar ? (
+          <span className="chip">
+            Avatar {short(avatar)}
+            <button type="button" aria-label="Stop filtering by this avatar" onClick={() => set({ avatar: null })}>×</button>
+          </span>
+        ) : null}
+      </div>
       <QueryState query={query} />
       {totals ? (
         <div className="stat-grid">

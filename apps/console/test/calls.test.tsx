@@ -13,9 +13,8 @@ afterEach(() => {
 const live = { id: 'c1', startedAt: Date.now() - 125_000, caregiverName: 'Nana Jo', childFirstName: 'Mia', avatarId: 'a1', orgName: 'Sunny Daycare', capMs: 600_000 };
 const queue = [
   { id: 'q1', familyId: 'fam1', kind: 'photo_stock', status: 'failed', ageMs: 3_600_000, napsterCompanionId: null, napsterAgentId: null, canRetry: false },
-  { id: 'q2', familyId: 'fam2', kind: 'video', status: 'failed', ageMs: 60_000, napsterCompanionId: null, napsterAgentId: null, canRetry: true },
-  { id: 'q3', familyId: 'fam3', kind: 'video', status: 'approved', ageMs: 60_000, napsterCompanionId: null, napsterAgentId: 'ag', canRetry: false },
-];
+  { id: 'q2', familyId: 'fam2', kind: 'video', status: 'failed', ageMs: 60_000, napsterCompanionId: 'comp-77', napsterAgentId: 'agent-88', canRetry: true },
+  ];
 const history = { items: [{ id: 'h1', startedAt: 1_700_000_000_000, durationS: 300, costUsd: 0.4, kind: 'demo', endedReason: 'cap', hasSummary: true, flagCount: 1, familyId: 'fam1', orgId: null, avatarId: 'a1' }], nextCursor: null, totals: { calls: 12, minutes: 61.5, costUsd: 3.21 } };
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
@@ -30,6 +29,7 @@ function setup(opts: { role?: 'owner' | 'support'; liveItems?: unknown[]; path?:
     if (url === '/owner-api/me') return json({ email: 's@x.test', role: opts.role ?? 'owner' });
     if (url === '/owner-api/owner/calls/live') return json({ items: opts.liveItems ?? [live] });
     if (url === '/owner-api/owner/avatars/queue') return json({ items: queue });
+    if (url === '/owner-api/owner/daycares') return json({ daycares: [{ id: 'org1', name: 'Sunny Daycare' }, { id: 'org2', name: 'Moon Daycare' }] });
     if (url.startsWith('/owner-api/owner/calls?')) return json(history);
     if (url.endsWith('/end-all')) return json({ count: 3 });
     if (url.endsWith('/end')) return json({ ended: true });
@@ -102,7 +102,7 @@ describe('Live calls', () => {
     expect(screen.queryByRole('button', { name: 'End every call' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retire' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Use as a demo avatar' })).not.toBeInTheDocument();
+    expect(screen.queryByText('comp-77')).not.toBeInTheDocument();
   });
 });
 
@@ -134,25 +134,12 @@ describe('Build queue', () => {
     expect(calls.find((c) => c.url === '/owner-api/owner/avatars/q1/retire')?.body).toEqual({ reason: 'Never use again', confirm: 'RETIRE' });
   });
 
-  it('demo avatar is offered only on approved avatars, and a duplicate shows the refusal', async () => {
-    const user = userEvent.setup();
-    setup({
-      route: (c) => (c.url === '/owner-api/owner/demo-avatars' ? new Response(JSON.stringify({ error: { code: 'INVALID', message: 'That avatar is already in the demo library.' } }), { status: 400, headers: { 'content-type': 'application/json' } }) : undefined),
-    });
-    const buttons = await screen.findAllByRole('button', { name: 'Use as a demo avatar' });
-    expect(buttons).toHaveLength(1);
-    await user.click(buttons[0]!);
-    await fillDialog(user, 'Great for demos');
-    expect(await screen.findByRole('alert')).toHaveTextContent('That avatar is already in the demo library.');
-  });
-
-  it('adding a demo avatar says so', async () => {
-    const user = userEvent.setup();
-    const { calls } = setup();
-    await user.click(await screen.findByRole('button', { name: 'Use as a demo avatar' }));
-    await fillDialog(user, 'Great for demos');
-    expect(await screen.findByText('Added to the demo library.')).toBeInTheDocument();
-    expect(calls.find((c) => c.url === '/owner-api/owner/demo-avatars')?.body).toEqual({ avatarId: 'q3', reason: 'Great for demos' });
+  it('owners see the avatar service ids and a hint about demo avatars', async () => {
+    setup();
+    expect(await screen.findByText('comp-77')).toBeInTheDocument();
+    expect(screen.getByText('agent-88')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy agent id' })).toBeInTheDocument();
+    expect(screen.getByText(/open the family that made it/)).toBeInTheDocument();
   });
 });
 
@@ -172,5 +159,48 @@ describe('Call history', () => {
     const from = Number(new URL(urls.at(-1)!, 'http://x').searchParams.get('from'));
     expect(Date.now() - from).toBeLessThan(7 * 86_400_000 + 60_000);
     expect(Date.now() - from).toBeGreaterThan(6 * 86_400_000);
+  });
+
+  const lastHistoryUrl = (calls: { url: string }[]) => new URL(calls.filter((c) => c.url.startsWith('/owner-api/owner/calls?')).at(-1)!.url, 'http://x').searchParams;
+
+  it('the daycare select sends orgId', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup();
+    await screen.findByText('Daycare demo');
+    await user.selectOptions(await screen.findByLabelText('Daycare'), 'Moon Daycare');
+    await screen.findByText('Daycare demo');
+    expect(lastHistoryUrl(calls).get('orgId')).toBe('org2');
+  });
+
+  it('family and avatar chips send their filters and clearing removes them', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup({ path: '/calls?family=fam12345-aaaa&avatar=av123456-bbbb' });
+    await screen.findByText('Daycare demo');
+    const q = lastHistoryUrl(calls);
+    expect(q.get('familyId')).toBe('fam12345-aaaa');
+    expect(q.get('avatarId')).toBe('av123456-bbbb');
+    expect(screen.getByText(/Family fam12345/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Stop filtering by this family' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop filtering by this avatar' }));
+    await screen.findByText('Daycare demo');
+    await vi.waitFor(() => {
+      const u = lastHistoryUrl(calls);
+      expect(u.get('familyId')).toBeNull();
+      expect(u.get('avatarId')).toBeNull();
+    });
+    expect(screen.queryByText(/Family fam12345/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Running for', () => {
+  it('ticks every second', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    setup();
+    await screen.findByText('Nana Jo');
+    const before = screen.getByText(/of 10 min/).textContent;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.getByText(/of 10 min/).textContent).not.toBe(before);
   });
 });

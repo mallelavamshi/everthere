@@ -1,27 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import type { CallHistoryView, FamilyBillingView, FamilyView, PlanStatus } from '@everthere/shared';
 import { api, apiDownload, useMe } from '../api';
-import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { CopyButton } from '../ui/CopyButton';
 import { DemoAvatarButton } from '../ui/DemoAvatarButton';
+import { useConfirmedAction, type Pending } from '../ui/useConfirmedAction';
 import { QueryState } from '../ui/QueryState';
 import { Table } from '../ui/Table';
 import { duration, money, relativeTime, shortDate } from '../ui/format';
 import { avatarKind, avatarStatus, callKind, callStatus, daycareStatus, endedReason, flagCategory, productName, severity, timelineLabel } from '../ui/words';
-
-type Confirmed = { reason: string; confirm?: string };
-
-/** One thing staff are about to do: the words on the dialog, what it asks for, and how to send it. */
-type Pending = {
-  title: string;
-  description: string;
-  confirmText?: string;
-  danger?: boolean;
-  field?: { label: string; max: number; /** Staff must type the number again to confirm. */ confirmAgain?: boolean };
-  run: (v: Confirmed, n: number) => Promise<void>;
-  success: string;
-};
 
 const PLAN_WORDS: Record<PlanStatus, string> = {
   none: 'No plan',
@@ -34,20 +22,6 @@ const PLAN_WORDS: Record<PlanStatus, string> = {
 
 const when = (ms: number) => `${shortDate(ms)} (${relativeTime(ms)})`;
 const mins = (seconds: number) => Math.round(seconds / 60);
-
-function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => setDone(true), () => undefined);
-      }}
-    >
-      {done ? 'Copied' : label}
-    </button>
-  );
-}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -71,8 +45,6 @@ function FamilyDetail({ id }: { id: string }) {
   const familyQuery = useQuery({ queryKey: ['family', id], queryFn: () => api<FamilyView>(`/owner-api/owner/families/${id}`) });
   const billingQuery = useQuery({ queryKey: ['family-billing', id], queryFn: () => api<FamilyBillingView>(`/owner-api/owner/families/${id}/billing`) });
   const callsQuery = useQuery({ queryKey: ['family-calls', id], queryFn: () => api<CallHistoryView>(`/owner-api/owner/calls?familyId=${encodeURIComponent(id)}`) });
-  const [pending, setPending] = useState<Pending | null>(null);
-  const [num, setNum] = useState('');
   const [notice, setNotice] = useState('');
   // The temporary password lives only here: never in the address, the query cache, storage or the console.
   const [secret, setSecret] = useState<{ who: string; password: string; signedOut: boolean } | null>(null);
@@ -82,16 +54,10 @@ function FamilyDetail({ id }: { id: string }) {
   const base = `/owner-api/owner/families/${id}`;
   const post = (path: string, body: unknown, method = 'POST') => api<unknown>(path, { method, body });
 
-  const ask = (p: Pending) => {
-    setNum('');
-    setNotice('');
-    setPending(p);
-  };
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['family', id] }), qc.invalidateQueries({ queryKey: ['family-billing', id] }), qc.invalidateQueries({ queryKey: ['family-calls', id] })]);
 
   const parentEmail = f?.parents[0]?.email.trim() ?? '';
-  const parsed = Number(num);
-  const numOk = pending?.field ? /^\d+$/.test(num.trim()) && parsed >= 1 && parsed <= pending.field.max : true;
+  const { ask, dialog } = useConfirmedAction({ tell: setNotice, refresh });
 
   const btn = (label: string, p: Pending, danger = false) => (
     <button type="button" className={danger ? 'danger' : undefined} onClick={() => ask(p)}>{label}</button>
@@ -160,6 +126,7 @@ function FamilyDetail({ id }: { id: string }) {
         Family <span className="short-id">{id.slice(0, 8)}</span>
       </h1>
       <p className="muted">Joined {shortDate(f.createdAt)}</p>
+      <p><Link to={`/calls?family=${encodeURIComponent(id)}`}>See this family’s calls</Link></p>
       <div role="status" className="notice">{notice}</div>
       {f.suspendedAt !== null ? <p className="banner-warn">This family is paused (since {when(f.suspendedAt)}). Nobody in it can sign in.</p> : null}
       {f.callsPausedAt !== null ? <p className="banner-warn">Calls are turned off for this family (since {when(f.callsPausedAt)}).</p> : null}
@@ -249,14 +216,13 @@ function FamilyDetail({ id }: { id: string }) {
             {
               header: 'Actions',
               cell: (a) =>
-                !owner || a.status === 'retired' ? null : (
-                  <div className="actions">
-                    {a.disabledAt === null
+                <div className="actions">
+                  <Link to={`/calls?avatar=${encodeURIComponent(a.id)}`}>See calls</Link>
+                  {!owner || a.status === 'retired' ? null : a.disabledAt === null
                       ? btn('Turn this avatar off', { title: 'Turn this avatar off', description: 'It will not take any calls until you turn it back on.', confirmText: 'OFF', danger: true, success: 'Avatar turned off.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/disable`, v).then(() => undefined) }, true)
                       : btn('Turn this avatar back on', { title: 'Turn this avatar back on', description: 'It can take calls again.', success: 'Avatar turned back on.', run: (v) => post(`/owner-api/owner/avatars/${a.id}/enable`, v).then(() => undefined) })}
-                    {a.status === 'approved' && a.disabledAt === null ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
-                  </div>
-                ),
+                  {owner && a.status === 'approved' && a.disabledAt === null ? <DemoAvatarButton avatarId={a.id} onAdded={() => setNotice('Added to the demo library.')} /> : null}
+                </div>,
             },
           ]}
         />
@@ -386,29 +352,7 @@ function FamilyDetail({ id }: { id: string }) {
         )}
       </Section>
 
-      {pending ? (
-        <ConfirmDialog
-          open
-          title={pending.title}
-          description={pending.description}
-          confirmText={pending.field?.confirmAgain ? (numOk && num.trim() ? num.trim() : undefined) : pending.confirmText}
-          danger={pending.danger}
-          canSubmit={numOk && (!pending.field || num.trim() !== '')}
-          onClose={() => setPending(null)}
-          onConfirm={async (v) => {
-            await pending.run(v, parsed);
-            setNotice(pending.success);
-            await refresh();
-          }}
-        >
-          {pending.field ? (
-            <>
-              <label htmlFor="dialog-number">{pending.field.label}</label>
-              <input id="dialog-number" inputMode="numeric" value={num} onChange={(e) => setNum(e.target.value)} autoComplete="off" />
-            </>
-          ) : null}
-        </ConfirmDialog>
-      ) : null}
+      {dialog}
     </>
   );
 }

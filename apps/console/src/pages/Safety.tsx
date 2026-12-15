@@ -33,12 +33,15 @@ function Highlighted({ text, quote }: { text: string; quote: string | null }) {
 }
 
 function Turns({ turns, quote }: { turns: Turn[]; quote: string | null }) {
+  // The server picks the first turn that holds the quote, so only that one is marked.
+  const q = quote?.trim().toLowerCase();
+  const hit = q ? turns.findIndex((t) => t.text.toLowerCase().includes(q)) : -1;
   return (
     <ol className="turns">
       {turns.map((t, i) => (
         <li key={i}>
           <strong>{speakerLabel(t.speaker)}</strong>
-          <p><Highlighted text={t.text} quote={quote} /></p>
+          <p>{i === hit ? <Highlighted text={t.text} quote={quote} /> : t.text}</p>
         </li>
       ))}
     </ol>

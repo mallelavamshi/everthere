@@ -325,4 +325,10 @@ describe('Family page', () => {
     await screen.findByText('Avatars');
     expect(screen.queryByRole('button', { name: 'Use as a demo avatar' })).not.toBeInTheDocument();
   });
+
+  it('links to the family’s calls and each avatar’s calls', async () => {
+    setup();
+    expect(await screen.findByRole('link', { name: 'See this family’s calls' })).toHaveAttribute('href', `/calls?family=${FID}`);
+    expect(screen.getByRole('link', { name: 'See calls' })).toHaveAttribute('href', '/calls?avatar=a1');
+  });
 });

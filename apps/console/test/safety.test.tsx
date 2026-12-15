@@ -18,6 +18,7 @@ const view = {
     { speaker: 'Assistant', text: 'Hello Mia' },
     { speaker: 'Assistant', text: 'Well, you should keep this secret ok?' },
     { speaker: 'User', text: 'ok' },
+    { speaker: 'User', text: 'I will not say you should keep this secret' },
   ],
 };
 
@@ -68,8 +69,9 @@ describe('Safety', () => {
     expect(await within(panel).findByText('hi there')).toBeInTheDocument();
     expect(within(panel).getByText('Hello Mia')).toBeInTheDocument();
     expect(within(panel).getByText('ok')).toBeInTheDocument();
-    expect(within(panel).getAllByText('Child').length).toBe(2);
+    expect(within(panel).getAllByText('Child').length).toBe(3);
     expect(within(panel).getAllByText('Avatar').length).toBe(2);
+    expect(panel.querySelectorAll('mark')).toHaveLength(1);
     const mark = panel.querySelector('mark');
     expect(mark?.textContent?.toLowerCase()).toBe('you should keep this secret');
     expect(within(panel).getByRole('link', { name: /family/i })).toHaveAttribute('href', '/families/fam1');
