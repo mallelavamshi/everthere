@@ -125,6 +125,7 @@ CREATE TABLE `cron_run` (
   `ok` integer,
   `counts_json` text
 );
+CREATE INDEX `cron_run_name_started_idx` ON `cron_run` (`name`, `started_at`);
 
 CREATE TABLE `deletion_request` (
   `id` text PRIMARY KEY NOT NULL,

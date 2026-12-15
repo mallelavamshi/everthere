@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { Hono } from 'hono';
 import type { AppEnv } from '../src/env';
@@ -28,8 +28,9 @@ describe('recording', () => {
     const res = await app.request('/boom', {}, env);
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: { code: 'INTERNAL', message: 'Something went wrong' } });
+    // Without an ExecutionContext the insert is not awaited, so wait for it (bounded).
+    await vi.waitFor(async () => expect(await events()).toHaveLength(1));
     const rows = await events();
-    expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ source: 'api', kind: 'unhandled', status_code: 500, route: '/boom' });
     expect(rows[0]!.detail ?? '').not.toContain('abc');
   });
@@ -53,7 +54,7 @@ describe('recording', () => {
       ['good', 1, '{"done":3}'],
     ]);
     expect(runs[0]!.finished_at).toBeGreaterThan(0);
-    expect(await events()).toMatchObject([{ source: 'cron', kind: 'bad', detail: 'nope' }]);
+    expect(await events()).toMatchObject([{ source: 'cron', kind: 'bad', detail: 'Error' }]);
   });
 
   it('recordPushCounts adds up per hour', async () => {
@@ -105,6 +106,7 @@ describe('GET /owner/health', () => {
         { id: 'a', at: now - 30 * 60_000, source: 'napster', kind: 'e' },
         { id: 'b', at: now - 5 * HOUR, source: 'clerk', kind: 'e' },
         { id: 'c', at: now - 2 * DAY, source: 'email', kind: 'e' },
+        { id: 'push_failed:1', at: now - 10 * 60_000, source: 'fcm', kind: 'push_failed', status_code: 2 },
         { id: 'push_sent:1', at: now - 60_000, source: 'fcm', kind: 'push_sent', status_code: 4 },
       ],
     });

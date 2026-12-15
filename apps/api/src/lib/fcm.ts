@@ -7,7 +7,12 @@ import type { Env } from '../env';
  */
 
 export type PushPayload = { title: string; body: string; data?: Record<string, string> };
-export type FcmDeps = { fetch?: typeof fetch; now?: () => number };
+export type FcmDeps = {
+  fetch?: typeof fetch;
+  now?: () => number;
+  /** Called once per token with whether that send succeeded (for counting). */
+  onResult?: (ok: boolean) => void;
+};
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
@@ -150,7 +155,11 @@ export async function sendPush(
             },
           }),
         });
-        if (res.ok) return;
+        if (res.ok) {
+          deps.onResult?.(true);
+          return;
+        }
+        deps.onResult?.(false);
         let body: FcmErrorBody | null = null;
         try {
           body = (await res.json()) as FcmErrorBody;
@@ -165,6 +174,7 @@ export async function sendPush(
         if (res.status === 401) cached = null;
         console.warn('fcm: send failed', res.status, body?.error?.status ?? '');
       } catch (e) {
+        deps.onResult?.(false);
         console.warn('fcm: send error', e instanceof Error ? e.name : 'error');
       }
     }),

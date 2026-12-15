@@ -404,6 +404,25 @@ describe('notifyUsers', () => {
   });
 });
 
+describe('push counters', () => {
+  it('notifyUsers counts one ok and one failed send into push_sent / push_failed', async () => {
+    await env.DB.prepare("DELETE FROM ops_event WHERE source = 'fcm'").run();
+    await seedRows(env, {
+      push_token: [
+        { token: 'tok-pc-ok', user_id: 'pc1', platform: 'android', updated_at: 1 },
+        { token: 'tok-pc-bad', user_id: 'pc1', platform: 'android', updated_at: 1 },
+      ],
+    });
+    const sa = await testServiceAccount();
+    const { fetch } = fcmFetch((t) => (t === 'tok-pc-ok' ? Response.json({ name: 'm' }) : Response.json({ error: { code: 500, status: 'INTERNAL' } }, { status: 500 })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await notifyUsers({ ...(env as Env), FCM_SERVICE_ACCOUNT: sa.json } as Env, ['pc1'], { title: 't', body: 'b' }, { fetch });
+    warn.mockRestore();
+    const rows = (await env.DB.prepare("SELECT kind, status_code FROM ops_event WHERE source = 'fcm' ORDER BY kind").all<{ kind: string; status_code: number }>()).results;
+    expect(rows).toEqual([{ kind: 'push_failed', status_code: 1 }, { kind: 'push_sent', status_code: 1 }]);
+  });
+});
+
 describe('fcm.sendPush', () => {
   it("fcm.sendPush builds a JWT with the service account's client_email as iss", async () => {
     const sa = await testServiceAccount('sender@test-project.iam.gserviceaccount.com');

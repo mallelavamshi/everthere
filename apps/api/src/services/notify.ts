@@ -39,22 +39,9 @@ export async function notifyUsers(env: PushEnv, userIds: string[], msg: PushMess
       .all<{ token: string }>();
     const tokens = results.map((r) => r.token);
     if (!tokens.length) return;
-    // Count each per-device send for the health page, without changing what sendPush returns.
     let sent = 0;
     let failed = 0;
-    const real = deps.fetch ?? fetch;
-    const counting: typeof fetch = async (input, init) => {
-      const isSend = String(input instanceof Request ? input.url : input).includes('messages:send');
-      try {
-        const res = await real(input, init);
-        if (isSend) res.ok ? sent++ : failed++;
-        return res;
-      } catch (e) {
-        if (isSend) failed++;
-        throw e;
-      }
-    };
-    const { invalid } = await sendPush(env, tokens, msg, { ...deps, fetch: counting });
+    const { invalid } = await sendPush(env, tokens, msg, { ...deps, onResult: (ok) => (ok ? sent++ : failed++) });
     await recordPushCounts(env, sent, failed);
     if (invalid.length) {
       await env.DB

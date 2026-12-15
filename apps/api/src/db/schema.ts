@@ -552,14 +552,18 @@ export const opsEvent = sqliteTable(
   (t) => [index('ops_event_source_at_idx').on(t.source, t.at)],
 );
 
-export const cronRun = sqliteTable('cron_run', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  startedAt: integer('started_at').notNull(),
-  finishedAt: integer('finished_at'),
-  ok: integer('ok'),
-  countsJson: text('counts_json'),
-});
+export const cronRun = sqliteTable(
+  'cron_run',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    startedAt: integer('started_at').notNull(),
+    finishedAt: integer('finished_at'),
+    ok: integer('ok'),
+    countsJson: text('counts_json'),
+  },
+  (t) => [index('cron_run_name_started_idx').on(t.name, t.startedAt)],
+);
 
 export const deletionRequest = sqliteTable('deletion_request', {
   id: text('id').primaryKey(),

@@ -54,7 +54,7 @@ export async function runCron<T extends Record<string, number>>(env: E, name: st
   }
   if (failure !== null) {
     console.error(`cron: ${name} failed`, failure);
-    await recordOps(env, { source: 'cron', kind: name, detail: failure instanceof Error ? failure.message : 'error' });
+    await recordOps(env, { source: 'cron', kind: name, detail: failure instanceof Error ? failure.name : 'error' });
     return null;
   }
   return result;
@@ -97,8 +97,8 @@ export type SourceColour = 'green' | 'amber' | 'red';
 /** Red for any event in the last hour, amber for the last 24 hours, else green. Push counters are not errors. */
 export async function sourceColours(env: E, now = Date.now()): Promise<Record<OpsSource, SourceColour>> {
   const { results } = await env.DB
-    .prepare('SELECT source, MAX(at) AS last FROM ops_event WHERE at >= ? AND kind != ? GROUP BY source')
-    .bind(now - DAY_MS, PUSH_SENT)
+    .prepare('SELECT source, MAX(at) AS last FROM ops_event WHERE at >= ? AND kind NOT IN (?, ?) GROUP BY source')
+    .bind(now - DAY_MS, PUSH_SENT, PUSH_FAILED)
     .all<{ source: OpsSource; last: number }>();
   const out = Object.fromEntries(OPS_SOURCES.map((s) => [s, 'green'])) as Record<OpsSource, SourceColour>;
   for (const r of results) {
