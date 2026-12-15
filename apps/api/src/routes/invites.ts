@@ -8,7 +8,6 @@ import { forbidNanny, isParentOf } from '../auth/access';
 import { assertPinFormat, hashPin } from '../auth/acting';
 import { createInvite, loadLiveInvite, newId, normalizeCode, peekInvite } from '../lib/invites';
 import { hitRateLimit } from '../services/demo';
-import { hasActivePlan } from '../services/billing';
 
 export const inviteRoutes = new Hono<AppEnv>();
 
@@ -256,12 +255,16 @@ async function prepareLink(env: Env, a: LinkArgs, guard: LinkGuard): Promise<Lin
 
   const stmts: D1PreparedStatement[] = [];
   let familyId = fam?.family_id;
-  const familyIsNew = !familyId;
+  let familyIsNew = !familyId;
   let childId: string;
 
   if (a.existingChildId) {
     if (!(await isParentOf(env, a.userId, a.existingChildId))) throw apiError('FORBIDDEN', 'Not a parent of this child');
     childId = a.existingChildId;
+    // The child's own family is the one that joins the daycare (and is checked for a plan below).
+    const own = await env.DB.prepare('SELECT family_id FROM child WHERE id = ?').bind(childId).first<{ family_id: string }>();
+    familyId = own?.family_id ?? familyId;
+    familyIsNew = false;
   } else {
     childId = newId();
   }
@@ -289,21 +292,36 @@ async function prepareLink(env: Env, a: LinkArgs, guard: LinkGuard): Promise<Lin
     ),
     P(`INSERT OR IGNORE INTO classroom_child (classroom_id, child_id) SELECT ?, ? WHERE ${G}`, a.classroomId, childId, ...g),
   );
-  const hadPlan = familyIsNew ? false : await hasActivePlan(env, familyId, a.now);
+  const hadPlan = familyIsNew ? false : await isExistingCustomer(env, familyId);
   return { familyId, childId, familyIsNew, hadPlan, stmts };
 }
 
 /**
- * Links the parent's child to the daycare in one batch, optionally under a guard and with a closing statement
- * (`finish`, given the ids) that runs last in the same batch. `finishChanges` is that statement's row count.
+ * "Already a customer": the family has any subscription row (even a lapsed one) or any bought minute pack. A comp or
+ * a granted pack (store_txn_id 'grant:...') does not count.
+ */
+async function isExistingCustomer(env: Env, familyId: string): Promise<boolean> {
+  const row = await env.DB
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM family_subscription WHERE family_id = ?)
+           OR EXISTS (SELECT 1 FROM minute_pack WHERE family_id = ? AND store_txn_id NOT LIKE 'grant:%') AS customer`,
+    )
+    .bind(familyId, familyId)
+    .first<{ customer: number }>();
+  return row?.customer === 1;
+}
+
+/**
+ * Links the parent's child to the daycare in one batch, optionally under a guard and with closing statements
+ * (`finish`, given the ids) that run last in the same batch. `finishChanges` is the first closing statement's row count.
  */
 export async function linkChildToDaycare(
   env: Env,
   a: LinkArgs,
-  opts: { guard?: LinkGuard; finish?: (r: LinkResult) => D1PreparedStatement } = {},
+  opts: { guard?: LinkGuard; finish?: (r: LinkResult) => D1PreparedStatement[] } = {},
 ): Promise<LinkResult & { finishChanges: number }> {
   const { stmts, ...r } = await prepareLink(env, a, opts.guard ?? { sql: '1 = 1', binds: [] });
-  const all = opts.finish ? [...stmts, opts.finish(r)] : stmts;
-  const results = await env.DB.batch(all);
-  return { ...r, finishChanges: opts.finish ? (results[results.length - 1]?.meta.changes ?? 0) : 0 };
+  const closing = opts.finish ? opts.finish(r) : [];
+  const results = await env.DB.batch([...stmts, ...closing]);
+  return { ...r, finishChanges: closing.length ? (results[stmts.length]?.meta.changes ?? 0) : 0 };
 }

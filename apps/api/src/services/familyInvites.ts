@@ -17,13 +17,14 @@ export const MAX_INVITES_PER_DAY = 50;
 export const MAX_RESENDS = 5;
 const DAY_MS = 86_400_000;
 
-export type FamilyInviteStatus = 'sent' | 'opened' | 'joined' | 'cancelled';
+/** 'cancelled' is the daycare's doing; 'declined' is the recipient saying "this wasn't meant for me". */
+export type FamilyInviteStatus = 'sent' | 'opened' | 'joined' | 'cancelled' | 'declined';
 export type FamilyInviteView = {
   id: string;
   emailMasked: string;
   childName: string;
   classroomId: string | null;
-  status: 'sent' | 'opened' | 'joined' | 'cancelled' | 'expired';
+  status: 'sent' | 'opened' | 'joined' | 'cancelled' | 'declined' | 'expired';
   sentAt: number;
   expiresAt: number;
 };
@@ -208,16 +209,17 @@ export async function resendFamilyInvite(env: Env, email: EmailSender, userId: s
   const { token, hash } = await newInviteToken();
   const message = familyInviteEmail(env, { to: row.email_lc, orgName: await loadOrgName(env, row.org_id), childName: row.child_name, token });
   const expiresAt = now + FAMILY_INVITE_TTL_MS;
+  // The new link goes out first; the old one keeps working until the email is on its way.
+  await sendOrThrow(email, message);
   const r = await env.DB
     .prepare(
-      `UPDATE family_invite SET token_hash = ?, resend_count = resend_count + 1, expires_at = ?, status = 'sent'
+      `UPDATE family_invite SET token_hash = ?, resend_count = resend_count + 1, expires_at = ?
        WHERE id = ? AND status IN ('sent', 'opened') AND resend_count = ?`,
     )
     .bind(hash, expiresAt, row.id, row.resend_count)
     .run();
   if (r.meta.changes !== 1) throw apiError('INVALID', "This invite can't be sent again.");
-  await sendOrThrow(email, message);
-  return view({ ...row, token_hash: hash, resend_count: row.resend_count + 1, expires_at: expiresAt, status: 'sent' }, now);
+  return view({ ...row, token_hash: hash, resend_count: row.resend_count + 1, expires_at: expiresAt }, now);
 }
 
 /** Fixing the email: the old invite is cancelled and a new one (same child and classroom) goes to the new address. */
@@ -232,6 +234,8 @@ export async function changeFamilyInviteEmail(
   const old = await loadForAdmin(env, userId, inviteId);
   if (old.status !== 'sent' && old.status !== 'opened') throw apiError('INVALID', "This invite can't be changed.");
   await requireApproved(env, old.org_id);
+  const room = old.classroom_id ? await env.DB.prepare('SELECT 1 FROM classroom WHERE id = ? AND org_id = ?').bind(old.classroom_id, old.org_id).first() : null;
+  if (!room) throw apiError('INVALID', 'That classroom no longer exists.');
   const fresh = await createAndSend(env, email, {
     orgId: old.org_id,
     email: newEmail,
@@ -255,9 +259,8 @@ export async function changeFamilyInviteEmail(
 export async function cancelFamilyInvite(env: Env, userId: string, inviteId: string, now: number): Promise<FamilyInviteView> {
   const row = await loadForAdmin(env, userId, inviteId);
   if (row.status === 'joined') throw apiError('INVALID', 'This family has already joined.');
-  if (row.status !== 'cancelled') {
-    await env.DB.prepare(`UPDATE family_invite SET status = 'cancelled' WHERE id = ? AND status IN ('sent', 'opened')`).bind(row.id).run();
-  }
+  if (row.status !== 'sent' && row.status !== 'opened') return view(row, now);
+  await env.DB.prepare(`UPDATE family_invite SET status = 'cancelled' WHERE id = ? AND status IN ('sent', 'opened')`).bind(row.id).run();
   return view({ ...row, status: 'cancelled' }, now);
 }
 
@@ -328,14 +331,16 @@ export async function acceptFamilyInvite(
     { userId, orgId: row.org_id, classroomId: row.classroom_id!, childName: row.child_name, existingChildId: a.existingChildId, timezone: org.timezone, now },
     {
       guard: { sql: `EXISTS (SELECT 1 FROM family_invite WHERE id = ? AND ${open})`, binds: [row.id, now] },
-      finish: (r) =>
+      // The invite closes first, then the referral (written only if this request just closed it), all in one batch.
+      finish: (r) => [
         env.DB
           .prepare(`UPDATE family_invite SET status = 'joined', joined_at = ?, family_id = ?, child_id = ? WHERE id = ? AND ${open}`)
           .bind(now, r.familyId, r.childId, row.id, now),
+        onFamilyJoined(env, { familyId: r.familyId, orgId: row.org_id, inviteId: row.id, hadPlan: r.hadPlan, now }),
+      ],
     },
   );
   if (linked.finishChanges !== 1) throw apiError('INVITE_INVALID', INVALID_INVITE);
-  await onFamilyJoined(env, { familyId: linked.familyId, orgId: row.org_id, inviteId: row.id, hadPlan: linked.hadPlan, now });
   return { familyId: linked.familyId, childId: linked.childId, orgId: row.org_id, orgName: org.name };
 }
 
@@ -354,13 +359,19 @@ export async function openFamilyInvite(env: E, token: string, now: number): Prom
   return { kind: 'open' };
 }
 
-/** "This wasn't meant for me": cancels a still-open invite. */
-export async function cancelFamilyInviteByToken(env: E, token: string, now: number): Promise<LinkOutcome> {
+/** "This wasn't meant for me" (confirmed by the recipient): declines a still-open invite. */
+export async function declineFamilyInviteByToken(env: E, token: string, now: number): Promise<LinkOutcome> {
   const r = await env.DB
-    .prepare(`UPDATE family_invite SET status = 'cancelled' WHERE token_hash = ? AND status IN ('sent', 'opened') AND expires_at > ?`)
+    .prepare(`UPDATE family_invite SET status = 'declined' WHERE token_hash = ? AND status IN ('sent', 'opened') AND expires_at > ?`)
     .bind(await sha256Hex(token), now)
     .run();
   return { kind: r.meta.changes === 1 ? 'cancelled' : 'expired' };
+}
+
+/** True when the token is a live (sent or opened, unexpired) family invite. Changes nothing. */
+export async function isLiveFamilyInviteToken(env: E, token: string, now: number): Promise<boolean> {
+  const row = await env.DB.prepare('SELECT status, expires_at FROM family_invite WHERE token_hash = ?').bind(await sha256Hex(token)).first<Pick<InviteRow, 'status' | 'expires_at'>>();
+  return row != null && isLive(row, now);
 }
 
 /** A director link's token is live when it has an unused, unexpired director invite. */

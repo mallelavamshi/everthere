@@ -8,6 +8,7 @@ import type { EmailMessage, EmailSender } from '../src/services/email';
 import { authAs, makeAppFor, seedRows } from './helpers';
 
 const NOW = Date.now();
+let n = 0;
 const FP = 'AA:BB:CC';
 const prod: Env = { ...env, DEMO_ENABLED: '0', APP_LINK_HOST: 'app.everthere.test', ANDROID_CERT_SHA256: FP };
 
@@ -317,20 +318,59 @@ describe('parent accepts', () => {
     expect(await q('SELECT 1 FROM child WHERE family_id = ?', 'fa7f')).toHaveLength(1);
   });
 
-  it('existing paying family accepting gets an ineligible referral', async () => {
-    const o = await seedOrg('fa8');
-    const { token } = await invite(o, 'mum@x.co');
-    await users('fa8p');
-    verified.fa8p = 'mum@x.co';
+  it.each([
+    ['a lapsed subscriber', { family_subscription: { status: 'expired', is_trial: 0, product_id: 'everthere_family:monthly', updated_at: NOW } }, false],
+    ['a cancelled subscriber', { family_subscription: { status: 'cancelled', is_trial: 0, product_id: 'everthere_family:monthly', updated_at: NOW } }, false],
+    ['a minute pack buyer with no subscription', { minute_pack: { id: 'mp', minutes: 60, purchased_at: NOW, store_txn_id: 'GPA.1' } }, false],
+    ['a family with only a granted pack', { minute_pack: { id: 'mp', minutes: 60, purchased_at: NOW, store_txn_id: 'grant:abc' } }, true],
+  ])('%s: eligible is %s', async (_name, rows, eligible) => {
+    const p = `fb${++n}`;
+    const o = await seedOrg(p);
+    const { token } = await invite(o, `${p}@x.co`);
+    await users(`${p}p`);
+    verified[`${p}p`] = `${p}@x.co`;
+    const [table, row] = Object.entries(rows)[0]!;
     await seedRows(env, {
-      family: [{ id: 'fa8f', created_at: NOW }],
-      family_member: [{ family_id: 'fa8f', user_id: 'fa8p', role: 'parent' }],
-      family_subscription: [{ family_id: 'fa8f', status: 'active', is_trial: 0, product_id: 'everthere_family:monthly', updated_at: NOW }],
+      family: [{ id: `${p}f`, created_at: NOW }],
+      family_member: [{ family_id: `${p}f`, user_id: `${p}p`, role: 'parent' }],
+      [table]: [{ ...row, family_id: `${p}f`, ...(table === 'minute_pack' ? { id: `mp${p}`, store_txn_id: `${(row as any).store_txn_id}${p}` } : {}) }],
     });
-    expect((await accept('fa8p', { token })).status).toBe(200);
-    expect(await q('SELECT eligible, ineligible_reason, status FROM daycare_referral WHERE family_id = ?', 'fa8f')).toEqual([
-      { eligible: 0, ineligible_reason: 'already a customer', status: 'ineligible' },
+    expect((await accept(`${p}p`, { token })).status).toBe(200);
+    expect(await q('SELECT eligible, ineligible_reason, status FROM daycare_referral WHERE family_id = ?', `${p}f`)).toEqual([
+      eligible ? { eligible: 1, ineligible_reason: null, status: 'waiting' } : { eligible: 0, ineligible_reason: 'already a customer', status: 'ineligible' },
     ]);
+  });
+
+  it('a comp alone does not make a family a customer, and a brand-new family is eligible', async () => {
+    const o = await seedOrg('fc1');
+    const { token } = await invite(o, 'fc1@x.co');
+    await users('fc1p');
+    verified.fc1p = 'fc1@x.co';
+    await seedRows(env, {
+      family: [{ id: 'fc1f', created_at: NOW }],
+      family_member: [{ family_id: 'fc1f', user_id: 'fc1p', role: 'parent' }],
+    });
+    await seedRows(env, { plan_grant: [{ id: 'fc1g', family_id: 'fc1f', starts_at: NOW - 1000, ends_at: NOW + 86_400_000, reason: 'test comp', created_by: 'owner', created_at: NOW }] });
+    expect((await accept('fc1p', { token })).status).toBe(200);
+    expect(await q('SELECT eligible, status FROM daycare_referral WHERE family_id = ?', 'fc1f')).toEqual([{ eligible: 1, status: 'waiting' }]);
+    // (the brand-new family case is covered by 'accept with matching verified email ...')
+  });
+
+  it('with an existing child, that child family is the one that joins and is checked', async () => {
+    const o = await seedOrg('fd1');
+    const { token } = await invite(o, 'fd1@x.co', 'Mia');
+    await users('fd1p', 'fd1q');
+    verified.fd1p = 'fd1@x.co';
+    // fd1p is in two families; the child lives in the later one, which is a customer.
+    await seedRows(env, {
+      family: [{ id: 'fd1a', created_at: NOW }, { id: 'fd1b', created_at: NOW }],
+      family_member: [{ family_id: 'fd1a', user_id: 'fd1p', role: 'parent' }, { family_id: 'fd1b', user_id: 'fd1p', role: 'parent' }],
+      child: [{ id: 'fd1c', family_id: 'fd1b', name: 'Mia', timezone: 'UTC' }],
+      family_subscription: [{ family_id: 'fd1b', status: 'active', is_trial: 0, product_id: 'everthere_family:monthly', updated_at: NOW }],
+    });
+    const out = await json(await accept('fd1p', { token, existingChildId: 'fd1c' }));
+    expect(out.familyId).toBe('fd1b');
+    expect(await q('SELECT family_id, eligible FROM daycare_referral WHERE invite_id IN (SELECT id FROM family_invite WHERE token_hash = ?)', await sha256Hex(token))).toEqual([{ family_id: 'fd1b', eligible: 0 }]);
   });
 
   it('second daycare does not take an already referred family', async () => {
@@ -454,20 +494,37 @@ describe('the emailed link', () => {
     expect(html).not.toContain(token);
   });
 
-  it('not-me cancels', async () => {
+  it('not-me asks first: GET and HEAD leave the invite open, POST declines it', async () => {
     const o = await seedOrg('fl4');
     const { id, token } = await invite(o, 'mum@x.co');
     const res = await page(`/i/${token}?not-me=1`, ANDROID);
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('Thanks. We won&#39;t use this email again for this invite.');
-    expect(await q('SELECT status FROM family_invite WHERE id = ?', id)).toEqual([{ status: 'cancelled' }]);
+    const html = await res.text();
+    expect(html).toContain('Was this invite not meant for you?');
+    expect(html).toContain(`<form method="post" action="/i/${token}/not-me">`);
+    expect(html).not.toContain('<script');
+    const head = await makeAppFor(prod, `/i/${token}?not-me=1`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(await q('SELECT status FROM family_invite WHERE id = ?', id)).toEqual([{ status: 'sent' }]);
+
+    const post = await makeAppFor(prod, `/i/${token}/not-me`, { method: 'POST' });
+    expect(post.status).toBe(200);
+    expect(await post.text()).toContain('Thanks. We won&#39;t use this email again for this invite.');
+    expect(await q('SELECT status FROM family_invite WHERE id = ?', id)).toEqual([{ status: 'declined' }]);
     expect((await page(`/i/${token}`, ANDROID)).status).toBe(410);
+    // The daycare still sees it, as declined; and the confirm page for a dead invite is the expired page.
+    const list = await json(await api('GET', `/api/orgs/${o.org}/family-invites`, o.admin));
+    expect(list.map((i: Json) => [i.id, i.status])).toEqual([[id, 'declined']]);
+    expect((await page(`/i/${token}?not-me=1`)).status).toBe(410);
+    expect((await makeAppFor(prod, `/i/${token}/not-me`, { method: 'POST' })).status).toBe(410);
+    expect(await code(await api('POST', `/api/family-invites/${id}/resend`, o.admin))).toBe('INVALID');
+
     // Not-me on a joined invite changes nothing.
     const j = await invite(o, 'mum@x.co');
     await users('fl4p');
     verified.fl4p = 'mum@x.co';
     await accept('fl4p', { token: j.token });
-    expect((await page(`/i/${j.token}?not-me=1`)).status).toBe(410);
+    expect((await makeAppFor(prod, `/i/${j.token}/not-me`, { method: 'POST' })).status).toBe(410);
     expect(await q('SELECT status FROM family_invite WHERE id = ?', j.id)).toEqual([{ status: 'joined' }]);
   });
 
