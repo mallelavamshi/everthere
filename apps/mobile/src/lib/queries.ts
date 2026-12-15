@@ -1,6 +1,6 @@
 import { QueryClient, focusManager, useInfiniteQuery, useQuery, type QueryKey } from '@tanstack/react-query';
 import type {
-  AlertView, AvatarView, CaregiverChild, CaregiversView, NannyListResponse, ClassroomView, EnrollmentView, MyClassroom, OrgView, StaffMember, StaffSwitchEntry, ChildProfileView, ChildView, DashboardView, MeResponse, PlanView, RosterTile, SessionItem, SessionsPage, UsageView,
+  AlertView, AvatarView, CaregiverChild, CaregiversView, NannyListResponse, ClassroomView, EnrollmentView, FamilyInviteView, MyClassroom, OrgView, StaffMember, StaffSwitchEntry, ChildProfileView, ChildView, DashboardView, MeResponse, PlanView, RosterTile, SessionItem, SessionsPage, UsageView,
 } from '@everthere/shared';
 import { api, ApiError } from './api';
 import { onAppEvent } from './native';
@@ -66,6 +66,7 @@ export const qk = {
   orgClassrooms: (orgId: string) => [u(), 'orgClassrooms', orgId] as const,
   orgStaff: (orgId: string) => [u(), 'orgStaff', orgId] as const,
   enrollments: (orgId: string) => [u(), 'enrollments', orgId] as const,
+  familyInvites: (orgId: string) => [u(), 'familyInvites', orgId] as const,
 };
 
 const get = <T>(path: string, signal?: AbortSignal) => api<T>(path, { signal });
@@ -189,6 +190,13 @@ export const useOrgStaff = (orgId?: string) =>
   useQuery({
     queryKey: qk.orgStaff(orgId ?? ''),
     queryFn: ({ signal }) => get<{ staff: StaffMember[] }>(`/orgs/${enc(orgId!)}/staff`, signal).then((r) => r.staff),
+    enabled: !!orgId,
+  });
+
+export const useFamilyInvites = (orgId?: string) =>
+  useQuery({
+    queryKey: qk.familyInvites(orgId ?? ''),
+    queryFn: ({ signal }) => get<FamilyInviteView[]>(`/orgs/${enc(orgId!)}/family-invites`, signal),
     enabled: !!orgId,
   });
 

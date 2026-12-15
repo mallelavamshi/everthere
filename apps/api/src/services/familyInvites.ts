@@ -1,3 +1,4 @@
+import type { FamilyInviteView } from '@everthere/shared';
 import type { Env } from '../env';
 import { apiError } from '../http';
 import { isParentOf, requireAdminOf } from '../auth/access';
@@ -6,6 +7,7 @@ import { newId } from '../lib/ids';
 import { linkChildToDaycare } from '../routes/invites';
 import { escapeHtml, type EmailMessage, type EmailSender } from './email';
 import { requireApproved } from './daycares';
+import { familyClassSql } from './daycareGate';
 import { onFamilyJoined } from './referrals';
 
 type E = Pick<Env, 'DB'>;
@@ -19,15 +21,7 @@ const DAY_MS = 86_400_000;
 
 /** 'cancelled' is the daycare's doing; 'declined' is the recipient saying "this wasn't meant for me". */
 export type FamilyInviteStatus = 'sent' | 'opened' | 'joined' | 'cancelled' | 'declined';
-export type FamilyInviteView = {
-  id: string;
-  emailMasked: string;
-  childName: string;
-  classroomId: string | null;
-  status: 'sent' | 'opened' | 'joined' | 'cancelled' | 'declined' | 'expired';
-  sentAt: number;
-  expiresAt: number;
-};
+export type { FamilyInviteView };
 
 type InviteRow = {
   id: string;
@@ -185,7 +179,16 @@ export async function listFamilyInvites(env: Env, userId: string, orgId: string,
     .prepare(`SELECT ${COLS} FROM family_invite WHERE org_id = ? AND status != 'cancelled' ORDER BY sent_at DESC, id`)
     .bind(orgId)
     .all<InviteRow>();
-  return results.map((r) => view(r, now));
+  // A joined family is "paying" on a paid plan that isn't a trial (or a current comp): the same rule as the roster.
+  const { results: payingRows } = await env.DB
+    .prepare(
+      `SELECT gc.fid AS fid FROM ${familyClassSql('?1', '?2')} gc
+       WHERE gc.cls = 'paying' AND gc.fid IN (SELECT family_id FROM family_invite WHERE org_id = ?2 AND status = 'joined' AND family_id IS NOT NULL)`,
+    )
+    .bind(now, orgId)
+    .all<{ fid: string }>();
+  const paying = new Set(payingRows.map((p) => p.fid));
+  return results.map((r) => ({ ...view(r, now), ...(r.status === 'joined' ? { paying: r.family_id != null && paying.has(r.family_id) } : {}) }));
 }
 
 /** The invite, for a daycare admin of its org. Anyone else gets NOT_FOUND so ids don't leak. */

@@ -256,6 +256,19 @@ export interface OrgView {
   role: 'admin' | 'teacher';
 }
 
+/** One emailed family invite (admin). Cancelled ones are not listed. `paying` is only set for a joined family. */
+export interface FamilyInviteView {
+  id: string;
+  /** `p•••@gmail.com`: the daycare never sees the full address again. */
+  emailMasked: string;
+  childName: string;
+  classroomId: string | null;
+  status: 'sent' | 'opened' | 'joined' | 'cancelled' | 'declined' | 'expired';
+  sentAt: number;
+  expiresAt: number;
+  paying?: boolean;
+}
+
 /** GET /api/orgs/:id/classrooms (admin). */
 export interface ClassroomView {
   id: string;

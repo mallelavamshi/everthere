@@ -240,6 +240,26 @@ describe('parent accepts', () => {
     expect(await q('SELECT 1 FROM child WHERE family_id = ?', out.familyId)).toHaveLength(1);
   });
 
+  it('the list says whether a joined family is paying', async () => {
+    const o = await seedOrg('fa1b');
+    const { token } = await invite(o, 'mum@x.co', 'Mia');
+    await invite(o, 'dad@x.co', 'Leo');
+    await users('fa1bp');
+    verified.fa1bp = 'mum@x.co';
+    const out = await json(await accept('fa1bp', { token }));
+    const list = async () => (await json(await api('GET', `/api/orgs/${o.org}/family-invites`, o.admin))) as unknown as Json[];
+    const joined = async () => (await list()).find((i) => i.status === 'joined')!;
+    // Joined, no plan yet; the open invite carries no flag.
+    expect((await joined()).paying).toBe(false);
+    expect((await list()).find((i) => i.status === 'sent')!.paying).toBeUndefined();
+    // A trial is not paying.
+    await seedRows(env, { family_subscription: [{ family_id: out.familyId, status: 'active', is_trial: 1, updated_at: NOW }] });
+    expect((await joined()).paying).toBe(false);
+    // A paid plan is.
+    await env.DB.prepare('UPDATE family_subscription SET is_trial = 0 WHERE family_id = ?').bind(out.familyId).run();
+    expect((await joined()).paying).toBe(true);
+  });
+
   it('unverified matching email is refused', async () => {
     const o = await seedOrg('fa2');
     const { token, id } = await invite(o, 'mum@x.co');

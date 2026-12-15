@@ -5,6 +5,8 @@ import { Avatar, Badge, Button, EmptyState, ErrorState, Skeleton, type BadgeTone
 import { AdminScreen } from './AdminScreen';
 import { canInviteFamilies, DaycareStatusCard } from './DaycareStatus';
 import { EnrollSheet, type EnrollSheetProps } from './EnrollSheet';
+import { FamilyInvites } from './FamilyInvites';
+import { InviteFamilySheet } from './InviteFamilySheet';
 import { useAdminOrg } from './useAdminOrg';
 
 type Stage = RosterTile['status'];
@@ -22,12 +24,16 @@ export const stageOf = (e: EnrollmentView, tiles: Map<string, RosterTile>): Stag
 /** An invite code lives LIMITS.inviteTtlMs from the moment the enrollment was made. */
 export const inviteLive = (e: EnrollmentView, now = Date.now()) => e.status === 'invited' && e.createdAt + LIMITS.inviteTtlMs > now;
 
+/** The daycare says how it invites ('email' on production, 'code' on the hackathon build); the build flag is the fallback. */
+export const invitesByEmail = (mode: 'email' | 'code' | undefined) => (mode ? mode === 'email' : import.meta.env.VITE_DEMO_ENABLED === '0');
+
 type Opening = { key: number } & Pick<EnrollSheetProps, 'prefill' | 'existing'>;
 
 /** Enrollments tab: every child with a status chip, re-share for live invites, and "Enroll a child". */
 export function Enrollments() {
   const { orgId, orgName, org } = useAdminOrg();
   const canInvite = canInviteFamilies(org.data?.status);
+  const byEmail = invitesByEmail(org.data?.inviteMode);
   const enrollments = useEnrollments(orgId);
   const rooms = useOrgClassrooms(orgId);
   const roster = useRoster(orgId);
@@ -51,7 +57,7 @@ export function Enrollments() {
       actions={
         orgId && canInvite ? (
           <Button size="sm" variant="sun" onClick={() => show()}>
-            Enroll a child
+            {byEmail ? 'Invite a family' : 'Enroll a child'}
           </Button>
         ) : null
       }
@@ -61,7 +67,7 @@ export function Enrollments() {
         <Skeleton shape="card" count={4} />
       ) : enrollments.isError ? (
         <ErrorState onRetry={() => void enrollments.refetch()} retrying={enrollments.isFetching} />
-      ) : list.length === 0 ? (
+      ) : list.length === 0 && byEmail ? null : list.length === 0 ? (
         <EmptyState
           asset="empty.noChildren"
           title="No children enrolled yet"
@@ -86,7 +92,7 @@ export function Enrollments() {
                     {waiting && !live ? <span className="text-[12px] text-mutedText">Invite expired</span> : null}
                   </div>
                 </div>
-                {waiting && canInvite ? (
+                {waiting && canInvite && !byEmail ? (
                   live ? (
                     <Button
                       size="sm"
@@ -113,7 +119,14 @@ export function Enrollments() {
         </ul>
       )}
 
-      {orgId && sheet ? (
+      {orgId && byEmail ? (
+        <>
+          <FamilyInvites orgId={orgId} classrooms={rooms.data ?? []} canManage={canInvite} />
+          {sheet ? <InviteFamilySheet key={sheet.key} open={open} onClose={() => setOpen(false)} orgId={orgId} classrooms={rooms.data ?? []} /> : null}
+        </>
+      ) : null}
+
+      {orgId && sheet && !byEmail ? (
         <EnrollSheet
           key={sheet.key}
           open={open}
