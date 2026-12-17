@@ -57,7 +57,8 @@ describe('the daycare offering', () => {
     expect(await offerings('daycare')).toEqual({});
     expect(await offerings('daycare')).toEqual({});
     await vi.waitFor(() => expect(calls().length).toBeGreaterThan(0));
-    expect(calls().filter((c) => c.endsWith('/billing/offering-missing'))).toEqual(['POST /api/billing/offering-missing']);
+    // The API base comes from the local .env (empty or a full host), so match the method and path only.
+    expect(calls().filter((c) => c.endsWith('/api/billing/offering-missing')).map((c) => c.split(' ')[0])).toEqual(['POST']);
   });
 
   it('the default offering never reports anything', async () => {
