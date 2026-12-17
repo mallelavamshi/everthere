@@ -38,15 +38,23 @@ NAPSTER_KNOWLEDGE_BASE_ID = "175aa4c2-ed4f-4c4e-9cf9-261c765abb7b"
 # ---------------------------------------------------------------------------------------------------------------------
 # Production (`wrangler deploy --env production`). Wrangler environments do not inherit bindings, vars or triggers, so
 # everything is repeated here. The top-level config above stays the hackathon deployment (demo on).
-# Placeholders (REPLACE_WITH_*) are filled in at the production-deploy task (Task 21); never deploy with them.
+# Still to fill in: ACCESS_TEAM_DOMAIN and ACCESS_AUD (the Access step) and ANDROID_CERT_SHA256 (from Play Console).
 # ---------------------------------------------------------------------------------------------------------------------
 [env.production]
 name = "everthere-api-prod"
+# api.everthereapp.com is the API. Invite links (/i/, /n/) and the Android App Links file live on the main domain, whose
+# other paths are the website Worker (everthere-web-prod): a more specific route wins, so these three go to the API.
+routes = [
+  { pattern = "api.everthereapp.com", custom_domain = true },
+  { pattern = "everthereapp.com/i/*", zone_name = "everthereapp.com" },
+  { pattern = "everthereapp.com/n/*", zone_name = "everthereapp.com" },
+  { pattern = "everthereapp.com/.well-known/assetlinks.json", zone_name = "everthereapp.com" },
+]
 
 [[env.production.d1_databases]]
 binding = "DB"
 database_name = "everthere-prod"
-database_id = "REPLACE_WITH_PROD_D1_ID" # Task 21 creates the database and pastes its id here
+database_id = "70620d17-52d7-4f66-9215-8942f05adafd"
 migrations_dir = "migrations"
 
 [[env.production.r2_buckets]]
@@ -56,6 +64,10 @@ bucket_name = "everthere-media-prod"
 [env.production.ai]
 binding = "AI"
 
+# Cloudflare Email Service: sends the director, approval and family invite emails (Workers Paid; no API key).
+[[env.production.send_email]]
+name = "EMAIL"
+
 [env.production.triggers]
 crons = ["*/2 * * * *", "0 8 * * *"]
 
@@ -64,10 +76,10 @@ enabled = true
 head_sampling_rate = 1
 
 [env.production.vars]
-PUBLIC_API_BASE = "https://REPLACE_WITH_PROD_API_HOST"
+PUBLIC_API_BASE = "https://api.everthereapp.com"
 NAPSTER_FLAG_FUNCTION_ID = "flag_concern"
-APP_ORIGINS = "https://localhost,capacitor://localhost,https://REPLACE_WITH_DOMAIN"
-CLERK_AUTHORIZED_PARTIES = "https://localhost,capacitor://localhost,https://REPLACE_WITH_DOMAIN"
+APP_ORIGINS = "https://localhost,capacitor://localhost,https://everthereapp.com"
+CLERK_AUTHORIZED_PARTIES = "https://localhost,capacitor://localhost,https://everthereapp.com"
 DEV_ROUTES = "0"
 DEMO_ENABLED = "0"
 # Calls need a plan and minutes; test calls are capped. Never set at the top level: the hackathon demo has no plans.
@@ -79,16 +91,18 @@ CREDIT_GUARD_PERIOD = "monthly"
 # Production Napster resources are created later; empty means "not attached".
 NAPSTER_FAQ_COLLECTION_ID = ""
 NAPSTER_KNOWLEDGE_BASE_ID = ""
-# Owner console sign-in (Cloudflare Access). Fill in at the production-deploy task; empty values refuse every request.
-ACCESS_TEAM_DOMAIN = "REPLACE_WITH_TEAM.cloudflareaccess.com"
-ACCESS_AUD = "REPLACE_WITH_AUD"
+# Owner console sign-in (Cloudflare Access): the team domain (<team>.cloudflareaccess.com) and the console application's
+# AUD tag. Filled in at the Access step; while empty the API refuses every console request.
+ACCESS_TEAM_DOMAIN = ""
+ACCESS_AUD = ""
 # OWNER_EMAILS (the always-owner addresses) is a Worker secret, never a var here: an email address must not be committed,
 # and a var of the same name would block the secret. Set it with: npx wrangler secret put OWNER_EMAILS --env production
 # Emailed invite links (https://<APP_LINK_HOST>/i/<token>) and the Android App Links file are served on this host (host name only, no https://). Also set it as -PAPP_LINK_HOST for the Android build.
-APP_LINK_HOST = "REPLACE_WITH_INVITE_HOST"
-# Where owner emails come from, and the support address shown in the daycare director's approval email. The email provider key is the secret EMAIL_API_KEY (never put it here).
-EMAIL_FROM = "REPLACE_WITH_SENDER"
-SUPPORT_EMAIL = "REPLACE_WITH_SUPPORT_ADDRESS"
+APP_LINK_HOST = "everthereapp.com"
+# Where invite and approval emails come from (sent by Cloudflare Email Service through the EMAIL binding below; the domain
+# is onboarded under Email Sending), and the support address shown in the daycare director's approval email.
+EMAIL_FROM = "EverThere <hello@everthereapp.com>"
+SUPPORT_EMAIL = "support@everthereapp.com"
 # SHA-256 fingerprint of the Android app signing certificate (for Android App Links). The owner fills this in; empty: the
 # /.well-known/assetlinks.json file is not served.
 ANDROID_CERT_SHA256 = ""

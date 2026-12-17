@@ -4,7 +4,7 @@ import { createOwnerApp } from '../src/owner/app';
 import { canReadTranscript, canSeeSummary, canViewChild } from '../src/auth/access';
 import { resolveActing, signActingToken } from '../src/auth/acting';
 import { clerkVerifiedEmail } from '../src/auth/clerkAdmin';
-import { resendSender, type EmailMessage, type EmailSender } from '../src/services/email';
+import { cloudflareSender, type EmailMessage, type EmailSender } from '../src/services/email';
 import { sha256Hex } from '../src/lib/crypto';
 import type { Env } from '../src/env';
 import { authAs, makeApp, makeAppFor, seedRows } from './helpers';
@@ -400,18 +400,21 @@ describe('suspend', () => {
 
 describe('email sender', () => {
   const msg: EmailMessage = { to: 'a@b.test', subject: 'Hi', text: 't', html: '<p>t</p>' };
-  it('posts to Resend with the key and the from-address', async () => {
-    const f = vi.fn(async () => new Response('{}', { status: 200 }));
-    await resendSender({ EMAIL_API_KEY: 're_test', EMAIL_FROM: 'EverThere <hi@everthere.test>' }, f as never).send(msg);
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://api.resend.com/emails');
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer re_test');
-    expect(JSON.parse(init.body as string)).toEqual({ from: 'EverThere <hi@everthere.test>', to: ['a@b.test'], subject: 'Hi', text: 't', html: '<p>t</p>' });
+  it('sends through the Cloudflare email binding with the named from-address', async () => {
+    const send = vi.fn(async () => ({ messageId: 'm1' }));
+    await cloudflareSender({ EMAIL: { send }, EMAIL_FROM: 'EverThere <hi@everthere.test>' } as never).send(msg);
+    expect(send).toHaveBeenCalledWith({ from: { name: 'EverThere', email: 'hi@everthere.test' }, to: 'a@b.test', subject: 'Hi', text: 't', html: '<p>t</p>' });
   });
-  it("throws \"Email isn't set up\" without a key and on a failed send", async () => {
-    await expect(resendSender({}, vi.fn() as never).send(msg)).rejects.toThrow("Email isn't set up");
-    const bad = vi.fn(async () => new Response('secret body', { status: 422 }));
-    await expect(resendSender({ EMAIL_API_KEY: 'k', EMAIL_FROM: 'f' }, bad as never).send(msg)).rejects.toThrow(/^Email send failed \(422\)$/);
+  it('a bare from-address is sent as is', async () => {
+    const send = vi.fn(async (_m: unknown) => ({ messageId: 'm1' }));
+    await cloudflareSender({ EMAIL: { send }, EMAIL_FROM: 'hi@everthere.test' } as never).send(msg);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ from: 'hi@everthere.test' });
+  });
+  it("throws \"Email isn't set up\" without the binding or a from-address, and only the error code on a failed send", async () => {
+    await expect(cloudflareSender({ EMAIL_FROM: 'f@x.test' } as never).send(msg)).rejects.toThrow("Email isn't set up");
+    await expect(cloudflareSender({ EMAIL: { send: vi.fn() } } as never).send(msg)).rejects.toThrow("Email isn't set up");
+    const failing = { send: vi.fn(async () => { throw Object.assign(new Error('a@b.test is not allowed'), { code: 'E_RECIPIENT_NOT_ALLOWED' }); }) };
+    await expect(cloudflareSender({ EMAIL: failing, EMAIL_FROM: 'f@x.test' } as never).send(msg)).rejects.toThrow(/^Email send failed \(E_RECIPIENT_NOT_ALLOWED\)$/);
   });
 });
 

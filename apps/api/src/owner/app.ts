@@ -35,7 +35,7 @@ export type OwnerAppOptions = {
   clerkAdmin?: ClerkAdmin;
   napster?: NapsterClient;
   push?: PushSender;
-  /** Sends the director invite and approval emails; defaults to Resend (EMAIL_API_KEY). */
+  /** Sends the director invite and approval emails; defaults to Cloudflare Email Service (the EMAIL binding). */
   email?: EmailSender;
   /** The verified email of a user (Clerk): the "approved" email to a self-signed-up daycare's admins goes only there. */
   fetchVerifiedEmail?: VerifiedEmailFetcher;

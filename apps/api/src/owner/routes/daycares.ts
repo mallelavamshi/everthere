@@ -18,7 +18,7 @@ import {
   suspendDaycare,
   unsuspendDaycare,
 } from '../../services/daycares';
-import { resendSender, type EmailSender } from '../../services/email';
+import { cloudflareSender, type EmailSender } from '../../services/email';
 import { auditedBatch, auditStmtIf } from '../audit';
 import { clerkVerifiedEmail, type VerifiedEmailFetcher } from '../../auth/clerkAdmin';
 import { isStaffUser } from '../staff';
@@ -76,7 +76,7 @@ export function daycareRoutes(opts: { email?: EmailSender; push?: PushSender; de
   const r = new Hono<OwnerAppEnv>();
   const ownerOnly = requireRole('owner');
   const readers = requireRole('owner', 'support');
-  const email = (env: Env): EmailSender => opts.email ?? resendSender(env);
+  const email = (env: Env): EmailSender => opts.email ?? cloudflareSender(env);
   const push: PushSender = opts.push ?? notifyUsers;
   const makeDemo = (env: Env) => opts.demo ?? (async (orgId: string) => void (await createDaycareDemo(env, orgId, Date.now())));
 

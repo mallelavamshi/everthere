@@ -5,7 +5,7 @@ import { clerkVerifiedEmail, type VerifiedEmailFetcher } from '../auth/clerkAdmi
 import { forbidNanny } from '../auth/access';
 import { apiError, readJson } from '../http';
 import { hitRateLimit } from '../services/demo';
-import { resendSender, type EmailSender } from '../services/email';
+import { cloudflareSender, type EmailSender } from '../services/email';
 import {
   acceptFamilyInvite,
   cancelFamilyInvite,
@@ -54,19 +54,19 @@ export function familyInviteRoutes(opts: { email?: EmailSender; fetchVerifiedEma
 
   r.post('/orgs/:id/family-invites', forbidNanny, async (c) => {
     const body = FamilyInviteBody.parse(await readJson(c));
-    const invite = await createFamilyInvite(c.env, opts.email ?? resendSender(c.env), c.var.userId, c.req.param('id'), body, Date.now());
+    const invite = await createFamilyInvite(c.env, opts.email ?? cloudflareSender(c.env), c.var.userId, c.req.param('id'), body, Date.now());
     return c.json({ invite }, 201);
   });
 
   r.get('/orgs/:id/family-invites', async (c) => c.json(await listFamilyInvites(c.env, c.var.userId, c.req.param('id'), Date.now())));
 
   r.post('/family-invites/:id/resend', forbidNanny, async (c) =>
-    c.json({ invite: await resendFamilyInvite(c.env, opts.email ?? resendSender(c.env), c.var.userId, c.req.param('id'), Date.now()) }),
+    c.json({ invite: await resendFamilyInvite(c.env, opts.email ?? cloudflareSender(c.env), c.var.userId, c.req.param('id'), Date.now()) }),
   );
 
   r.put('/family-invites/:id/email', forbidNanny, async (c) => {
     const { email } = FamilyInviteEmailBody.parse(await readJson(c));
-    return c.json({ invite: await changeFamilyInviteEmail(c.env, opts.email ?? resendSender(c.env), c.var.userId, c.req.param('id'), email, Date.now()) });
+    return c.json({ invite: await changeFamilyInviteEmail(c.env, opts.email ?? cloudflareSender(c.env), c.var.userId, c.req.param('id'), email, Date.now()) });
   });
 
   r.post('/family-invites/:id/cancel', forbidNanny, async (c) =>
