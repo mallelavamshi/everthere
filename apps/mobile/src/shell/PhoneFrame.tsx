@@ -11,8 +11,9 @@ export const PHONE_H = 844;
 const BEZEL = 12;
 const MIN_WIDTH = 700;
 
-export function shouldFrame(o: { native: boolean; isTop: boolean; width: number; search: string }): boolean {
-  if (o.native || !o.isTop || o.width < MIN_WIDTH) return false;
+/** `demo: false` is the production website (VITE_DEMO_ENABLED=0): no judges' frame there, only the app. */
+export function shouldFrame(o: { native: boolean; isTop: boolean; width: number; search: string; demo?: boolean }): boolean {
+  if (o.demo === false || o.native || !o.isTop || o.width < MIN_WIDTH) return false;
   return new URLSearchParams(o.search).get('frame') !== '0';
 }
 

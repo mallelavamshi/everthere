@@ -9,6 +9,7 @@ import { availableRoles, type Role } from '../lib/role';
 import { signOutAndClear } from '../lib/session';
 import { api, ApiError, friendlyMessage } from '../lib/api';
 import type { DeviceRegistration } from '../lib/storage';
+import { PRIVACY_URL } from '../features/billing/links';
 
 const LABELS: Record<Role, string> = { parent: 'Parent', admin: 'Daycare admin', caregiver: 'Caregiver' };
 
@@ -151,7 +152,7 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
         </button>
       )}
       <a
-        href="https://everthere-web.m-vamshikrishna22.workers.dev/privacy"
+        href={PRIVACY_URL}
         target="_blank"
         rel="noreferrer"
         className="mx-auto mt-1 block w-fit min-h-[44px] px-3 py-3 text-[13px] text-mutedText underline underline-offset-4"

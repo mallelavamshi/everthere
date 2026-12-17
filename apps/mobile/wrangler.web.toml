@@ -7,3 +7,17 @@ compatibility_date = "2026-11-01"
 [assets]
 directory = "./dist"
 not_found_handling = "single-page-application"
+
+# Production website on https://everthereapp.com (privacy, terms, delete-account and the web app). Invite links (/i/, /n/)
+# and /.well-known/assetlinks.json on the same host go to the API Worker: its routes are more specific, so they win.
+# Build with the production env first (see docs/play-store/launch-checklist.md), then:
+#   npx wrangler deploy -c wrangler.web.toml --env production
+[env.production]
+name = "everthere-web-prod"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "everthereapp.com/*", zone_name = "everthereapp.com" }]
+
+[env.production.assets]
+directory = "./dist"
+not_found_handling = "single-page-application"

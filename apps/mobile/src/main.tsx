@@ -12,7 +12,13 @@ import { PhoneFrame, shouldFrame } from './shell/PhoneFrame';
 import { noteWebVisit } from './lib/webSession';
 
 // On a wide browser (the hosted web build), show the app inside a phone; the app itself then boots in the iframe.
-const framed = shouldFrame({ native: Capacitor.isNativePlatform(), isTop: window.self === window.top, width: window.innerWidth, search: window.location.search });
+const framed = shouldFrame({
+  native: Capacitor.isNativePlatform(),
+  isTop: window.self === window.top,
+  width: window.innerWidth,
+  search: window.location.search,
+  demo: import.meta.env.VITE_DEMO_ENABLED !== '0',
+});
 
 // Only the frame that runs the app marks the tab (the phone frame's outer page must not, or the app inside it would
 // never see a new visit).

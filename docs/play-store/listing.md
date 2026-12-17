@@ -10,12 +10,12 @@ Everything to paste into Play Console. Graphics are in this folder (rebuild with
 | App bundle | `V:\everthere-release\EverThere-2.0.aab` (after you sign it; see "Sign the bundle") |
 | App name | EverThere |
 | Category | Parenting |
-| Contact email | [support email] |
+| Contact email | support@everthereapp.com |
 | Countries | United States only (Play Console > Release > Countries/regions) |
 | Audience | Adults 18 and over (parents and caregivers) |
-| Website | https://[domain] |
-| Privacy policy | https://[domain]/privacy |
-| Account deletion URL | https://[domain]/delete-account |
+| Website | https://everthereapp.com |
+| Privacy policy | https://everthereapp.com/privacy |
+| Account deletion URL | https://everthereapp.com/delete-account |
 | App icon | `icon-512.png` (512 x 512) |
 | Feature graphic | `feature-graphic.png` (1024 x 500) |
 | Phone screenshots | `screenshots/01-welcome.png` ... `06-avatar.png` (1080 x 1920, in this order) |
@@ -87,7 +87,7 @@ Subscription description (Play shows it on the purchase sheet):
 Live avatar calls with your child's parent avatar. 200 call minutes every month. Start with a 7-day free trial that includes 30 minutes. Renews automatically; cancel any time in Google Play.
 ```
 
-Terms of use: https://[domain]/terms. Set the app's countries to United States only before the first release.
+Terms of use: https://everthereapp.com/terms. Set the app's countries to United States only before the first release.
 
 ## App access (Policy > App content > App access)
 

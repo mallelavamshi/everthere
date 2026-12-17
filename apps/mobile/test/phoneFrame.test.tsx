@@ -30,6 +30,9 @@ describe('shouldFrame (the web build on a wide screen shows the app inside a pho
     expect(shouldFrame({ ...base, search: '?frame=0' })).toBe(false);
     expect(shouldFrame({ ...base, search: '?x=1&frame=0' })).toBe(false);
   });
+  it('the production website (demo off) never shows the judges\' frame', () => {
+    expect(shouldFrame({ ...base, demo: false })).toBe(false);
+  });
 });
 
 describe('phoneScale', () => {
