@@ -22,6 +22,8 @@ name = "everthere-console-prod"
 # The console must only be reachable on the Access-protected custom hostname.
 workers_dev = false
 preview_urls = false
+# Protected by the Cloudflare Access application "EverThere console" on this same host.
+routes = [{ pattern = "console.everthereapp.com", custom_domain = true }]
 
 [env.production.assets]
 directory = "dist"

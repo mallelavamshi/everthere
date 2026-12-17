@@ -38,7 +38,7 @@ NAPSTER_KNOWLEDGE_BASE_ID = "175aa4c2-ed4f-4c4e-9cf9-261c765abb7b"
 # ---------------------------------------------------------------------------------------------------------------------
 # Production (`wrangler deploy --env production`). Wrangler environments do not inherit bindings, vars or triggers, so
 # everything is repeated here. The top-level config above stays the hackathon deployment (demo on).
-# Still to fill in: ACCESS_TEAM_DOMAIN and ACCESS_AUD (the Access step) and ANDROID_CERT_SHA256 (from Play Console).
+# Still to fill in: ANDROID_CERT_SHA256 (from Play Console).
 # ---------------------------------------------------------------------------------------------------------------------
 [env.production]
 name = "everthere-api-prod"
@@ -93,8 +93,8 @@ NAPSTER_FAQ_COLLECTION_ID = ""
 NAPSTER_KNOWLEDGE_BASE_ID = ""
 # Owner console sign-in (Cloudflare Access): the team domain (<team>.cloudflareaccess.com) and the console application's
 # AUD tag. Filled in at the Access step; while empty the API refuses every console request.
-ACCESS_TEAM_DOMAIN = ""
-ACCESS_AUD = ""
+ACCESS_TEAM_DOMAIN = "m-vamshikrishna22.cloudflareaccess.com"
+ACCESS_AUD = "2ef272ec7f8c1f84acc6f4db9fd56715c940b9addf3515c4e12e278f263ce37a"
 # OWNER_EMAILS (the always-owner addresses) is a Worker secret, never a var here: an email address must not be committed,
 # and a var of the same name would block the secret. Set it with: npx wrangler secret put OWNER_EMAILS --env production
 # Emailed invite links (https://<APP_LINK_HOST>/i/<token>) and the Android App Links file are served on this host (host name only, no https://). Also set it as -PAPP_LINK_HOST for the Android build.

@@ -10,6 +10,8 @@ Names of secrets only; never paste a value into the repo or a chat.
 - **Email.** Sending works through Cloudflare Email Service; the domain is onboarded under Email Sending.
 - **Secrets.** These production secrets are set: `NAPSTER_API_KEY` and `META_API_KEY` (copied from the hackathon), and `MEDIA_SIGNING_KEY`, `ADMIN_TOKEN` and `ACTING_TOKEN_KEY` (new random values that nobody has seen).
   - The production `ADMIN_TOKEN` is unknown. Set a new one with `wrangler secret put ADMIN_TOKEN --env production` before using the credit-guard `curl`.
+- **Owner console (Cloudflare Access).** Zero Trust Free is active. The team domain is `m-vamshikrishna22.cloudflareaccess.com`. The Access application "EverThere console" protects `console.everthereapp.com`. Its policy "Console owners" allows only the owner's address. Sign-in is by emailed code (one-time PIN), and the cookie is HTTP-only with SameSite Lax. `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are filled in, the `OWNER_EMAILS` secret is set, and `everthere-console-prod` is deployed on that host. Anyone not signed in is sent to the Access login page. The owner routes are not reachable on `api.everthereapp.com`.
+  - The Access login page shows the Zero Trust org name, currently a leftover "shieldops-ai". Rename it under Zero Trust, Settings, Team name and domain, then Team name.
 - **Temporary Clerk keys.** Until Clerk production exists, the production API and website use the **hackathon (development) Clerk instance**. That is the `CLERK_SECRET_KEY` secret and the website build's publishable key. Replace both at the Clerk step in section 2, then clear the test users from `everthere-prod`.
 
 ## 0. Fill the legal placeholders (once the company details and domain exist)
@@ -85,11 +87,11 @@ Do **not** create a repo-root `.env.production`: Vite would load it into every l
 
 ## 7. Owner console and daycare program
 
-The owner console is the staff-only web page where you approve daycares, see calls and money, and use the switches. The daycare program lets daycares invite families by emailed link. Do these in order. Steps marked **(your account)** need you to sign in yourself; nobody else can do them for you. Nothing here has been run yet, and nothing here is done without your OK.
+The owner console is the staff-only web page where you approve daycares, see calls and money, and use the switches. The daycare program lets daycares invite families by emailed link. Do these in order. Steps marked **(your account)** need you to sign in yourself; nobody else can do them for you. Steps 1 to 5 and 13 to 15 were done on 2026-12-17 (see the top of this file); steps 6 to 12 are the daycare program and the remaining items.
 
 Names only below: never paste a key, password or email address into the repo or a chat. In `apps/api/wrangler.toml`, the production section (`[env.production.vars]`) holds the placeholders you replace.
 
-1. **(your account) Cloudflare Zero Trust, the sign-in gate.** In the Cloudflare dashboard open Zero Trust. If it asks, create your team (the free plan is enough) and pick a team name. Under Settings, then Authentication, add **Google** as a sign-in method. Your team domain looks like `<team name>.cloudflareaccess.com`.
+1. **(your account) Cloudflare Zero Trust, the sign-in gate.** In the Cloudflare dashboard open Zero Trust. If it asks, create your team (the free plan is enough) and pick a team name. Sign-in uses the built-in emailed code (one-time PIN); Google can be added later under Settings, then Authentication. Your team domain looks like `<team name>.cloudflareaccess.com`.
 2. **(your account) Pick the console address.** Choose a host name on your domain for the console, for example `console.<your domain>`. It must be a custom hostname: the console Worker is built so it has no public `workers.dev` address.
 3. **(your account) Create the Access application.** In Zero Trust, go to Access, then Applications, then Add an application, then Self-hosted. Enter the console host name from step 2. Add a policy (Action: Allow) that includes **Emails** and list yours and your support staff's addresses. Nobody who isn't on that list can get past Cloudflare, even if they are in the console's staff list. Then, in the application's settings under **Cookie settings**, set **SameSite** to **Lax** (or **Strict**); the default lets other websites send your console sign-in along with their own requests. Save, then open the application and copy its **Application Audience (AUD) tag**.
 4. **Put the Access details in the API config.** In `apps/api/wrangler.toml`, under `[env.production.vars]`, set `ACCESS_TEAM_DOMAIN` (from step 1) and `ACCESS_AUD` (from step 3); both are empty strings now. While either is empty or still a placeholder, the API refuses every console request, which is the safe default.
@@ -119,4 +121,4 @@ An invite link carries a one-time token. The token can show up in Cloudflare Wor
 
 ## Placeholders still in the repo
 
-`[Company legal name]`, `[Company address]`, `[effective date]` (privacy.html, terms.html); the empty `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ANDROID_CERT_SHA256` in `apps/api/wrangler.toml`; the `OWNER_EMAILS` secret (section 7 step 5); `VITE_SUPPORT_EMAIL=support@everthereapp.com` in your store build env (section 5).
+`[Company legal name]`, `[Company address]`, `[effective date]` (privacy.html, terms.html); the empty `ANDROID_CERT_SHA256` in `apps/api/wrangler.toml`; `VITE_SUPPORT_EMAIL=support@everthereapp.com` in your store build env (section 5).

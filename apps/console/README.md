@@ -2,7 +2,7 @@
 
 The staff-only web page for running EverThere: approving daycares, seeing calls and money, safety reports, the switches (pause calls, spending cap, banner) and the audit log. It is a React app (`src/`) plus a very small Worker (`src/worker.ts`) that serves the built files and passes `/owner-api/*` to the API through a private link (the `OWNER_API` service binding).
 
-In production nobody reaches it without passing Cloudflare Access (Google sign-in plus an allow-list); see section 7 of `docs/play-store/launch-checklist.md` for the owner's setup steps.
+In production nobody reaches it without passing Cloudflare Access (an emailed sign-in code plus an allow-list); see section 7 of `docs/play-store/launch-checklist.md` for the owner's setup steps.
 
 ## Run it on your computer
 
