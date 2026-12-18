@@ -11,7 +11,7 @@ Names of secrets only; never paste a value into the repo or a chat.
 - **Secrets.** These production secrets are set: `NAPSTER_API_KEY` and `META_API_KEY` (copied from the hackathon), and `MEDIA_SIGNING_KEY`, `ADMIN_TOKEN` and `ACTING_TOKEN_KEY` (new random values that nobody has seen).
   - The production `ADMIN_TOKEN` is unknown. Set a new one with `wrangler secret put ADMIN_TOKEN --env production` before using the credit-guard `curl`.
 - **Owner console (Cloudflare Access).** Zero Trust Free is active. The team domain is `m-vamshikrishna22.cloudflareaccess.com`. The Access application "EverThere console" protects `console.everthereapp.com`. Its policy "Console owners" allows only the owner's address. Sign-in is by emailed code (one-time PIN), and the cookie is HTTP-only with SameSite Lax. `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are filled in, the `OWNER_EMAILS` secret is set, and `everthere-console-prod` is deployed on that host. Anyone not signed in is sent to the Access login page. The owner routes are not reachable on `api.everthereapp.com`.
-  - The Access login page shows the Zero Trust org name, currently a leftover "shieldops-ai". Rename it under Zero Trust, Settings, Team name and domain, then Team name.
+  - The Access login page shows the organization name "EverThere" (Zero Trust, Reusable components, Custom pages, Access login page).
 - **Temporary Clerk keys.** Until Clerk production exists, the production API and website use the **hackathon (development) Clerk instance**. That is the `CLERK_SECRET_KEY` secret and the website build's publishable key. Replace both at the Clerk step in section 2, then clear the test users from `everthere-prod`.
 
 ## 0. Fill the legal placeholders (once the company details and domain exist)
