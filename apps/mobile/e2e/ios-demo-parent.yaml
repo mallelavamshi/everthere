@@ -6,10 +6,10 @@ appId: app.everthere
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Try the demo.*"
+    visible: ".*Try the demo.*"
     timeout: 60000
 - takeScreenshot: 01-welcome
-- tapOn: "Try the demo.*"
+- tapOn: ".*Try the demo.*"
 - extendedWaitUntil:
     visible: "Peek as a Parent.*"
     timeout: 15000

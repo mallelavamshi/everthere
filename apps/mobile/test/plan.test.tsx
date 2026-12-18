@@ -20,7 +20,7 @@ const me: MeResponse = {
   roles: { parent: true, adminOrgs: [], teacherOrgs: [], homeCaregiverFamilies: [] },
 };
 const avatar = (over: Partial<AvatarView> = {}): AvatarView => ({
-  id: 'av1', status: 'approved', voiceId: 'coral', photoKey: 'k', photoUrl: 'https://m/1.jpg', parentTitle: 'Mom',
+  id: 'av1', kind: 'photo_stock', status: 'approved', voiceId: 'coral', photoKey: 'k', photoUrl: 'https://m/1.jpg', parentTitle: 'Mom',
   consentName: 'Sarah Lee', consentAt: 1, approvedAt: 2, createdAt: 1, hasAgent: true, ...over,
 });
 const child = (over: Partial<ChildView> = {}): ChildView =>
@@ -109,7 +109,7 @@ function renderHome() {
 const save = () => screen.getByRole('button', { name: /^save$/i });
 const addTo = (label: RegExp) => screen.getByRole('textbox', { name: label });
 const toasts = () => toastStore.getSnapshot().map((t) => t.message);
-const ready = () => screen.findByText('How do you comfort Mia?');
+const ready = () => screen.findByText('You and Mia');
 
 beforeEach(() => toast.clear());
 afterEach(() => {
@@ -128,11 +128,11 @@ describe('ComfortPlan', () => {
     renderPlan();
     expect((await screen.findAllByText('Loading')).length).toBeGreaterThan(0);
     await ready();
-    for (const name of [/Mia calls me/, /I call Mia/, /^Tone$/, /Favorite things/, /Comfort phrases/, /Our song/, /Never talk about/]) {
+    for (const name of [/Mia calls me/, /I call Mia/, /^Tone$/, /Comfort phrases/, /Our song/]) {
       expect(screen.getAllByText(name).length).toBeGreaterThan(0);
     }
     expect(screen.getByText(/Always on/)).toBeInTheDocument();
-    for (const rule of [/pickup times/i, /no secrets/i, /never scolds/i, /medical advice/i]) expect(screen.getByText(rule)).toBeInTheDocument();
+    for (const rule of [/pick them up/i, /keep a secret/i, /never scolds/i, /medical advice/i]) expect(screen.getByText(rule)).toBeInTheDocument();
   });
 
   it('Save is disabled while the form is clean and enables on the first change', async () => {
@@ -170,18 +170,18 @@ describe('ComfortPlan', () => {
     await ready();
     await user.click(screen.getByRole('radio', { name: /Soothing/ }));
     await user.type(addTo(/add to i call mia/i), 'Sunshine,Mia-bear,');
-    await user.click(screen.getByRole('button', { name: 'Bunny' }));
     await user.type(addTo(/add to comfort phrases/i), 'You are safe{Enter}');
     await user.type(screen.getByLabelText(/song title/i), 'Twinkle Twinkle');
     await user.type(screen.getByLabelText(/lyrics/i), 'Twinkle twinkle little star');
-    await user.type(addTo(/add to never talk about/i), "Grandpa's hospital stay{Enter}");
     await user.click(save());
     await waitFor(() => expect(calls.puts).toHaveLength(1));
     expect(calls.puts[0]!.url).toContain('/children/c1/plans/av1');
     expect(calls.puts[0]!.body).toMatchObject({
-      parentTitle: 'Mommy', tone: 'soothing', nicknames: ['Sunshine', 'Mia-bear'], favorites: ['Bunny'], phrases: ['You are safe'],
-      songTitle: 'Twinkle Twinkle', songLyrics: 'Twinkle twinkle little star', neverTopics: ["Grandpa's hospital stay"],
+      parentTitle: 'Mommy', tone: 'soothing', nicknames: ['Sunshine', 'Mia-bear'], phrases: ['You are safe'],
+      songTitle: 'Twinkle Twinkle', songLyrics: 'Twinkle twinkle little star',
     });
+    expect(calls.puts[0]!.body).not.toHaveProperty('favorites');
+    expect(calls.puts[0]!.body).not.toHaveProperty('neverTopics');
     await waitFor(() => expect(toasts()).toContain("Saved — Mommy's avatar will remember 💛"));
     expect(save()).toBeDisabled();
   });
@@ -427,11 +427,19 @@ describe('ParentHome wiring', () => {
     expect(await screen.findByRole('button', { name: "Today's note: Pajama day!" })).toBeInTheDocument();
   });
 
-  it('the child card links to the comfort plan', async () => {
+  it('the child card links to {child} & me and About {child}', async () => {
     const user = userEvent.setup();
     stub();
     renderHome();
-    await user.click(await screen.findByRole('button', { name: /comfort plan/i }));
+    await user.click(await screen.findByRole('button', { name: 'Mia & me' }));
     expect(await screen.findByTestId('where')).toHaveTextContent('/parent/children/c1/plan/av1');
+  });
+
+  it('the child card links to About Mia', async () => {
+    const user = userEvent.setup();
+    stub();
+    renderHome();
+    await user.click(await screen.findByRole('button', { name: 'About Mia' }));
+    expect(await screen.findByTestId('where')).toHaveTextContent('/parent/children/c1/about');
   });
 });

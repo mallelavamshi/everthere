@@ -33,3 +33,8 @@ export async function childClientId(childId: string): Promise<string> {
 export async function testClientId(avatarId: string): Promise<string> {
   return assertClientId(`t_${(await sha256B64url(`avatar:${avatarId}`)).slice(0, 30)}`);
 }
+
+/** externalClientId for the parent's own digital twin: first 32 chars of base64url(SHA-256("twin:" + avatarId)). */
+export async function twinClientId(avatarId: string): Promise<string> {
+  return assertClientId((await sha256B64url(`twin:${avatarId}`)).slice(0, 32));
+}

@@ -62,18 +62,43 @@ describe('invite redemption', () => {
     await seedUsers('i3a', 'i3b');
     await seedRows(env, {
       family: [{ id: 'i3fam', created_at: NOW }],
-      family_member: [
-        { family_id: 'i3fam', user_id: 'i3a' },
-        { family_id: 'i3fam', user_id: 'i3b' },
-      ],
+      family_member: [{ family_id: 'i3fam', user_id: 'i3a' }],
     });
     const { code: c } = await createInvite(env, { type: 'co_parent', payload: { familyId: 'i3fam' }, createdBy: 'i3a' });
     expect((await redeem('i3b', { code: c })).status).toBe(200);
-    expect(await q('SELECT 1 FROM family_member WHERE family_id=?', 'i3fam')).toHaveLength(2);
-    await seedUsers('i3c');
+    expect(await q('SELECT 1 FROM family_member WHERE family_id=? AND user_id=?', 'i3fam', 'i3b')).toHaveLength(1);
+    // Already a parent (and the family is full): redeeming again is a no-op, not a refusal.
     const r2 = await createInvite(env, { type: 'co_parent', payload: { familyId: 'i3fam' }, createdBy: 'i3a' });
-    expect((await redeem('i3c', { code: r2.code })).status).toBe(200);
-    expect(await q('SELECT 1 FROM family_member WHERE family_id=? AND user_id=?', 'i3fam', 'i3c')).toHaveLength(1);
+    expect((await redeem('i3b', { code: r2.code })).status).toBe(200);
+    expect(await q('SELECT 1 FROM family_member WHERE family_id=?', 'i3fam')).toHaveLength(2);
+  });
+
+  it('co_parent redeem is refused when the family already has 2 parents', async () => {
+    await seedUsers('i3x', 'i3y', 'i3z');
+    await seedRows(env, {
+      family: [{ id: 'i3full', created_at: NOW }],
+      family_member: [
+        { family_id: 'i3full', user_id: 'i3x' },
+        { family_id: 'i3full', user_id: 'i3y' },
+      ],
+    });
+    const { code: c } = await createInvite(env, { type: 'co_parent', payload: { familyId: 'i3full' }, createdBy: 'i3x' });
+    const res = await redeem('i3z', { code: c });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: 'INVITE_INVALID', message: 'This family already has two parents' } });
+    expect(await q('SELECT 1 FROM family_member WHERE family_id=?', 'i3full')).toHaveLength(2);
+    // The code is not spent, so it still works once a seat is free.
+    expect((await q('SELECT used_at FROM invite_code WHERE code=?', c))[0]).toEqual({ used_at: null });
+  });
+
+  it('two people racing for the last parent seat: exactly one joins', async () => {
+    await seedUsers('i3p', 'i3q', 'i3r');
+    await seedRows(env, { family: [{ id: 'i3race', created_at: NOW }], family_member: [{ family_id: 'i3race', user_id: 'i3p' }] });
+    const a = await createInvite(env, { type: 'co_parent', payload: { familyId: 'i3race' }, createdBy: 'i3p' });
+    const b = await createInvite(env, { type: 'co_parent', payload: { familyId: 'i3race' }, createdBy: 'i3p' });
+    const rs = await Promise.all([redeem('i3q', { code: a.code }), redeem('i3r', { code: b.code })]);
+    expect(rs.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(await q('SELECT 1 FROM family_member WHERE family_id=?', 'i3race')).toHaveLength(2);
   });
 
   it('home_caregiver creates home connections, transcript_access 0', async () => {

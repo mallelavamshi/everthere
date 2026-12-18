@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion as fm } from 'framer-motion';
 import clsx from 'clsx';
 import type { Reason } from '@everthere/shared';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import { markAvatarUnavailable } from '../lib/platformState';
 import { haptics, useStatusBar } from '../lib/native';
 import { gradients } from '../theme/tokens';
 import { Button, Spinner, toast } from '../ui';
 import { Captions } from './parts/Captions';
 import { Control, Pill } from './parts/Controls';
 import { EndCard, FullScreen, LiveError } from './parts/FullScreens';
-import { FlagSheet, VolumeSheet } from './parts/Sheets';
+import { FlagSheet, StorySheet, VolumeSheet } from './parts/Sheets';
 import type { LiveSdk } from './sdk';
 import { useNapsterSession, type LiveRequest, type StartResult, type UseNapsterSessionOptions } from './useNapsterSession';
 import { PHONE_FRAME, cropAspect, usePortraitPhone } from './frameMode';
@@ -31,6 +32,8 @@ export interface LiveSessionProps {
   parentTitle: string;
   /** The parent's own photo (signed URL): shown in the frame while dialing, until the avatar video plays (task 31). */
   parentPhotoUrl?: string;
+  /** Child calls: 'parent' when a parent of the child is calling (they get the plan fixes on a refusal). */
+  audience?: 'parent' | 'nanny';
   /**
    * "Our song" for the DEV fake. Real calls get the song from the server's session context (GET /context), which
    * wins over these; the button shows only when one of them has a title.
@@ -77,21 +80,27 @@ function useNow(on: boolean, every = 1000): number {
  * Shared by parent test calls and caregiver sessions; mount it at /live/:mode or embed it.
  */
 export function LiveSession(props: LiveSessionProps) {
-  const { mode, avatarId, childId, reason, childName, caregiverName, parentTitle, parentPhotoUrl, songTitle, songLyrics } = props;
+  const { mode, avatarId, childId, reason, childName, caregiverName, parentTitle, parentPhotoUrl, songTitle, songLyrics, audience } = props;
   useStatusBar('sunset');
 
   const startRef = useRef<() => Promise<StartResult>>(() => Promise.reject(new Error('unset')));
-  startRef.current =
+  const begin =
     props.start ??
     (() =>
       mode === 'child'
         ? (api('/sessions', { method: 'POST', json: { childId, avatarId, reason } }) as Promise<StartResult>)
         : (api(`/avatars/${encodeURIComponent(avatarId)}/test-session`, { method: 'POST' }) as Promise<StartResult>));
+  startRef.current = () =>
+    begin().catch((e: unknown) => {
+      // The avatar was switched off: the roster shows it as "Not available right now" until it next refreshes.
+      if (e instanceof ApiError && e.code === 'AVATAR_DISABLED') markAvatarUnavailable(avatarId);
+      throw e;
+    });
 
-  const s = useNapsterSession({ start: () => startRef.current(), sdk: props.sdk, request: props.request, limits: props.limits, micCheck: props.micCheck });
+  const s = useNapsterSession({ start: () => startRef.current(), sdk: props.sdk, request: props.request, limits: props.limits, micCheck: props.micCheck, childName });
   const { state, ctx } = s;
   const song = s.song ?? (songTitle ? { title: songTitle, lyrics: songLyrics } : undefined);
-  const [sheet, setSheet] = useState<'volume' | 'flag' | null>(null);
+  const [sheet, setSheet] = useState<'volume' | 'flag' | 'story' | null>(null);
 
   // Begin on mount. begin() ignores a second call while connecting, so StrictMode's double effect is harmless.
   const beginRef = useRef(s.begin);
@@ -143,6 +152,12 @@ export function LiveSession(props: LiveSessionProps) {
   const onEnd = () => {
     haptics.light();
     void s.end('user');
+  };
+  const onStory = (st: { title: string; body: string }) => {
+    setSheet(null);
+    haptics.light();
+    s.sayStory(st.title, st.body, parentTitle);
+    toast.info(`Telling "${st.title}"`, { icon: '📖' });
   };
   const onSong = () => {
     if (!song) return;
@@ -319,17 +334,19 @@ export function LiveSession(props: LiveSessionProps) {
           <Control icon={s.muted ? '🔇' : '🎙️'} label={s.muted ? 'Unmute' : 'Mute'} ariaLabel={s.muted ? 'Unmute microphone' : 'Mute microphone'} pressed={s.muted} disabled={!active} onClick={() => (s.muted ? s.unmute() : s.mute())} />
           <Control icon="🔊" label="Volume" onClick={() => setSheet('volume')} disabled={!active} />
           {song ? <Control icon="🎵" label="Song" ariaLabel="Our song" tone="sun" onClick={onSong} disabled={state !== 'live'} /> : null}
+          {s.stories.length ? <Control icon="📖" label="Story" ariaLabel="Tell a story" tone="sun" onClick={() => setSheet('story')} disabled={state !== 'live'} /> : null}
           <Control icon="👋" label="End" tone="coral" ariaLabel="End call" onClick={onEnd} disabled={!active} />
           <Control icon="⚑" label="Flag" ariaLabel="Flag a concern" onClick={() => setSheet('flag')} disabled={!active || !ctx.sessionId} />
         </div>
       </nav>
 
       <VolumeSheet open={sheet === 'volume'} onClose={() => setSheet(null)} volume={s.volume} onChange={s.setVolume} />
+      <StorySheet open={sheet === 'story'} onClose={() => setSheet(null)} stories={s.stories} onPick={onStory} />
       <FlagSheet open={sheet === 'flag'} onClose={() => setSheet(null)} parentTitle={parentTitle} onSubmit={s.flagManually} />
 
       {state === 'failed' ? (
         <FullScreen>
-          <LiveError code={ctx.error} mode={mode} childName={childName} parentTitle={parentTitle} onRetry={s.begin} onBack={() => finish(undefined)} />
+          <LiveError code={ctx.error} message={s.failMessage} mode={mode} audience={audience} childName={childName} parentTitle={parentTitle} onRetry={s.begin} onBack={() => finish(undefined)} />
         </FullScreen>
       ) : null}
 

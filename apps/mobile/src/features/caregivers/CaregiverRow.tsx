@@ -49,6 +49,7 @@ export function CaregiverRow({ caregiverId, name, transcriptAccess, onToggle, on
         </span>
         <Switch checked={transcriptAccess} onChange={onToggle} labelledBy={labelId} disabled={disabled} />
       </div>
+      <p className="text-[13px] leading-snug text-mutedText">Your nanny can read what was said in each call.</p>
     </li>
   );
 }

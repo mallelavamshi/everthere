@@ -14,6 +14,7 @@ const CATEGORY: Record<FlagCategory, string> = {
   hurt_by_someone: 'Someone may have hurt them',
   scared_of_person: 'Scared of someone',
   unsafe: 'Something felt unsafe',
+  reported: 'You reported this reply',
   other: 'Something worth a look',
 };
 
@@ -22,7 +23,32 @@ export function flagQuoteLead(source: SessionFlagView['source'], childName: stri
   return source === 'manual' ? `${caregiverName || 'Your caregiver'} noted` : `${childName} said`;
 }
 
-function FlagCard({ flag, childName, caregiverName }: { flag: SessionFlagView; childName: string; caregiverName: string }) {
+/** The server keeps a parent's note after the avatar's line in a report: split it back out. */
+const NOTE_MARK = "\n\nParent's note: ";
+function splitReport(quote: string): { line: string; note?: string } {
+  const i = quote.indexOf(NOTE_MARK);
+  return i < 0 ? { line: quote } : { line: quote.slice(0, i), note: quote.slice(i + NOTE_MARK.length) };
+}
+
+function FlagCard({ flag, childName, caregiverName, parentTitle }: { flag: SessionFlagView; childName: string; caregiverName: string; parentTitle?: string }) {
+  if (flag.category === 'reported') {
+    // The viewer's own (or their co-parent's) "Report this reply": a line the avatar said, never the child's words.
+    const { line, note } = splitReport(flag.quote ?? '');
+    return (
+      <Card tone="flag" data-testid="flag-card">
+        <p className="text-[15px] font-semibold text-danger">
+          <span aria-hidden="true">⚑ </span>
+          {CATEGORY.reported}
+        </p>
+        {line ? (
+          <p className="mt-1.5 text-[16px] leading-snug">
+            {parentTitle ? `${parentTitle}'s avatar` : 'The avatar'} said: <span className="font-medium">&ldquo;{line}&rdquo;</span>
+          </p>
+        ) : null}
+        {note ? <p className="mt-1 text-[15px] leading-snug text-mutedText">Your note: {note}</p> : null}
+      </Card>
+    );
+  }
   return (
     <Card tone="flag" data-testid="flag-card">
       <p className="text-[15px] font-semibold text-danger">
@@ -51,7 +77,7 @@ function Body({ s }: { s: SessionDetailView }) {
   return (
     <div className="flex flex-col gap-3 pt-1">
       {s.flags.map((f) => (
-        <FlagCard key={f.id} flag={f} childName={name} caregiverName={s.caregiverName} />
+        <FlagCard key={f.id} flag={f} childName={name} caregiverName={s.caregiverName} parentTitle={parentTitle} />
       ))}
 
       <Card tone={tone}>
@@ -99,7 +125,7 @@ function Body({ s }: { s: SessionDetailView }) {
         transcriptShown ? (
           <section className="flex flex-col gap-2.5 pt-1">
             <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText">Conversation</h2>
-            <Transcript lines={lines} childName={name} avatarName={parentTitle ? `${parentTitle}'s avatar` : 'Your avatar'} />
+            <Transcript lines={lines} sessionId={s.id} childName={name} avatarName={parentTitle ? `${parentTitle}'s avatar` : 'The avatar'} />
           </section>
         ) : (
           <Card tone="white" lift={false}>

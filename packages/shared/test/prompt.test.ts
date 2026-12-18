@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { buildAgentInstructions, buildClientProfile, buildInitialSpeech, buildSessionContext, type CallSituation } from '../src/prompt';
+import { buildAgentInstructions, buildClientProfile, buildInitialSpeech, buildSessionContext, buildStoryMessage, CONTEXT_BUDGET_CHARS, PLATFORM_RULES, type CallSituation, type ChildProfileInput } from '../src/prompt';
 
 const plan = { childName:'Mia', childAgeYears:3, parentTitle:'Mommy', parentFirstName:'Sarah',
-  nicknames:['Sunshine','Mia-bear'], tone:'playful', favorites:['Bunny'], phrases:['remember our bedtime song'],
-  songTitle:'Twinkle Twinkle', neverTopics:["Grandpa's hospital stay"], todayNote:'Grandma picks up today' } as const;
+  nicknames:['Sunshine','Mia-bear'], tone:'playful', phrases:['remember our bedtime song'],
+  songTitle:'Twinkle Twinkle', todayNote:'Grandma picks up today',
+  profile: { loves:['Bunny'], people:[], comfortThings:[], words:[], neverTopics:["Grandpa's hospital stay"], memories:[], storyTitles:[] } satisfies ChildProfileInput } as const;
 const REASONS = ['missing_parent','upset_nap','new_nervous','boo_boo'] as const;
 const daycare = (reason: CallSituation['reason']): CallSituation => ({ reason, caregiverName: 'Ms. Jess', placeName: 'Little Acorns Daycare', setting: 'daycare' });
 
@@ -121,5 +122,73 @@ describe('situation in the profile and the session context', () => {
   });
   test('without a situation (test calls) the context is the plan only', () => {
     expect(buildSessionContext(plan)).not.toContain('Right now:');
+  });
+});
+
+describe('child profile and the 6000-character budget (task 7)', () => {
+  const sit = daycare('missing_parent');
+  const withProfile = (p: Partial<ChildProfileInput>) => ({ ...plan, profile: { ...plan.profile, ...p } });
+  const memories = Array.from({ length: 30 }, (_, i) => `m${String(i).padStart(2, '0')} ` + 'x'.repeat(296));
+
+  test('context never exceeds 6000 chars with 30 memories of 300 chars and 5 story titles', () => {
+    const c = buildSessionContext(withProfile({ memories, storyTitles: ['A', 'B', 'C', 'D', 'E'].map((t) => t.repeat(40)) }), sit);
+    expect(CONTEXT_BUDGET_CHARS).toBe(6000);
+    expect(c.length).toBeLessThanOrEqual(6000);
+  });
+  test('today note and never-talk-about survive when memories overflow', () => {
+    const c = buildSessionContext(withProfile({ memories }), sit);
+    expect(c).toContain('Grandma picks up today');
+    expect(c).toContain("Grandpa's hospital stay");
+    expect(c.length).toBeLessThanOrEqual(6000);
+  });
+  test('memories are trimmed oldest-first', () => {
+    const c = buildSessionContext(withProfile({ memories }), sit);
+    expect(c).toContain('m00 ');
+    expect(c).not.toContain('m29 ');
+    const kept = memories.filter((m) => c.includes(m)).length;
+    expect(kept).toBeGreaterThan(0);
+    expect(kept).toBeLessThan(30);
+    expect(c).toContain(memories[kept - 1]);
+    expect(c).not.toContain(memories[kept]);
+  });
+  test('lower-priority sections drop whole before higher ones', () => {
+    const big = 'y'.repeat(2500);
+    const c = buildSessionContext(withProfile({ hardThings: big, storyTitles: ['Moon story'], memories: ['one memory'] }), sit);
+    expect(c.length).toBeLessThanOrEqual(6000);
+    expect(c).toContain('Right now:');
+    const tiny = buildSessionContext(withProfile({ loves: ['x'.repeat(5000)], hardThings: 'the dog', storyTitles: ['Moon story'] }), sit);
+    expect(tiny.length).toBeLessThanOrEqual(6000);
+    expect(tiny).not.toContain('Moon story');
+  });
+  test('loves, people, comfort things and words appear', () => {
+    const c = buildSessionContext(withProfile({ loves: ['Bluey'], people: ['Grandma Rosa'], comfortThings: ['blue blanket'], words: ['blankie'] }), sit);
+    for (const x of ['Bluey', 'Grandma Rosa', 'blue blanket', 'blankie']) expect(c).toContain(x);
+  });
+  test('hard things appear with the instruction to be gentle only if the child brings it up', () => {
+    const c = buildSessionContext(withProfile({ hardThings: 'a new baby brother' }), sit);
+    expect(c).toContain('Something hard right now: a new baby brother. Only talk about it gently if Mia brings it up.');
+  });
+  test('no hard-things line when there are none', () => {
+    expect(buildSessionContext(plan, sit)).not.toContain('Something hard');
+  });
+  test('story titles are listed', () => {
+    expect(buildSessionContext(withProfile({ storyTitles: ['The Moon Bear'] }), sit)).toContain('The Moon Bear');
+  });
+});
+
+describe('platform rules and stories (task 7)', () => {
+  test('there are seven rules, each with short and plain text', () => {
+    expect(PLATFORM_RULES).toHaveLength(7);
+    for (const r of PLATFORM_RULES) { expect(r.short.length).toBeGreaterThan(5); expect(r.plain.length).toBeGreaterThan(5); }
+  });
+  test("buildAgentInstructions contains every PLATFORM_RULES entry's text", () => {
+    const s = buildAgentInstructions('Sarah', 'Mommy');
+    PLATFORM_RULES.forEach((r, i) => expect(s).toContain(`${i + 1}. ${r.short.replaceAll('{parentTitle}', 'Mommy')}`));
+    expect(s).toContain('a "video helper Mommy made for you"');
+  });
+  test('buildStoryMessage includes the title and body', () => {
+    expect(buildStoryMessage('The Moon Bear', 'Once upon a time...', 'Mommy')).toBe(
+      'Now tell the story "The Moon Bear" in your own warm words, slowly, as Mommy would. Here it is: Once upon a time...',
+    );
   });
 });

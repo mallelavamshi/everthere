@@ -19,6 +19,8 @@ export interface LiveRouteState {
   parentTitle: string;
   /** The parent's photo, shown while dialing (task 31). */
   parentPhotoUrl?: string;
+  /** 'parent' when a parent of the child is calling: a plan refusal then offers the fix (buy minutes, see plans). */
+  audience?: 'parent' | 'nanny';
   songTitle?: string;
   songLyrics?: string;
   returnTo?: string;

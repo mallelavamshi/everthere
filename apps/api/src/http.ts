@@ -2,6 +2,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { ErrorHandler, NotFoundHandler } from 'hono';
 import { ZodError } from 'zod';
 import type { AppEnv } from './env';
+import { recordOps } from './services/ops';
 
 export const ERROR_STATUS = {
   UNAUTHENTICATED: 401,
@@ -17,6 +18,22 @@ export const ERROR_STATUS = {
   /** The shared tablet's device id is not registered to this org (any more): the app must set the tablet up again. */
   DEVICE_UNKNOWN: 403,
   RATE_LIMITED: 429,
+  /** A parent rule (quiet hours, calls per day) says not now. */
+  QUIET_HOURS: 409,
+  DAILY_LIMIT: 409,
+  NO_SUBSCRIPTION: 402,
+  OUT_OF_MINUTES: 402,
+  /** The 3 free test calls for this build of the avatar are used: the parent can approve it now. */
+  TEST_CALLS_USED: 409,
+  CONFIRM_REQUIRED: 400,
+  ACCOUNT_SUSPENDED: 403,
+  CALLS_PAUSED: 503,
+  FAMILY_CALLS_PAUSED: 403,
+  AVATAR_DISABLED: 409,
+  FAMILY_DAILY_CAP: 409,
+  DAYCARE_NOT_APPROVED: 403,
+  DEMO_MINUTES_USED: 402,
+  INVITE_WRONG_EMAIL: 403,
   INTERNAL: 502, // deliberate upstream (Napster) failure; unhandled errors use 500 in onError
 } as const;
 
@@ -45,7 +62,7 @@ export async function readJson(c: { req: { json: () => Promise<unknown> } }): Pr
   }
 }
 
-export const onError: ErrorHandler<AppEnv> = (err) => {
+export const onError: ErrorHandler<AppEnv> = (err, c) => {
   if (err instanceof ZodError) {
     return jsonResponse('INVALID', err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
   }
@@ -56,6 +73,17 @@ export const onError: ErrorHandler<AppEnv> = (err) => {
     return jsonResponse(code, err.message || code);
   }
   console.error(err);
+  // Record the failure (kind and route only: never the message, which may hold request data). Never changes the response.
+  try {
+    const rec = recordOps(c.env, { source: 'api', kind: 'unhandled', statusCode: 500, route: c.req.routePath });
+    try {
+      c.executionCtx.waitUntil(rec);
+    } catch {
+      void rec;
+    }
+  } catch {
+    /* recording never breaks the error response */
+  }
   return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'Something went wrong' } }), {
     status: 500,
     headers: { 'content-type': 'application/json; charset=UTF-8' },

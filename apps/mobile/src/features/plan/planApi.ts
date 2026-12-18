@@ -6,11 +6,9 @@ export interface PlanInput {
   parentTitle?: string;
   tone: Tone;
   nicknames: string[];
-  favorites: string[];
   phrases: string[];
   songTitle?: string;
   songLyrics?: string;
-  neverTopics: string[];
   todayNote?: string;
 }
 
@@ -28,11 +26,9 @@ export function toInput(p: PlanView, over: Partial<PlanInput> = {}): PlanInput {
   return {
     tone: p.tone,
     nicknames: p.nicknames,
-    favorites: p.favorites,
     phrases: p.phrases,
     songTitle: p.songTitle ?? undefined,
     songLyrics: p.songLyrics ?? undefined,
-    neverTopics: p.neverTopics,
     todayNote: p.todayNote ?? undefined,
     ...over,
   };

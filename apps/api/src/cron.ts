@@ -1,10 +1,16 @@
 import { LIMITS } from '@everthere/shared';
 import type { Env } from './env';
 import { napster as makeNapster, type NapsterClient } from './napster/client';
-import { advanceAvatar, type AvatarNapster, type AvatarRow } from './services/avatars';
-import { resetDemoWorld } from './services/demo';
+import { advanceAvatar, deleteDueRawFiles, finishDeferredRetirements, type AvatarNapster, type AvatarRow } from './services/avatars';
+import { pruneRateLimits, resetDemoWorld } from './services/demo';
+import { closeLiveSession } from './services/sessions';
 import { finalizeSession } from './services/finalize';
+import { abortStaleUploads } from './services/uploads';
 import type { SummaryDeps } from './services/summary';
+import { notifier, type PushSender } from './services/notify';
+import { evaluateOpenReferrals } from './services/referrals';
+import { findCleanupCandidates } from './services/cleanup';
+import { pruneOps, runCron as recordCronRun } from './services/ops';
 
 export const CRON_SWEEP = '*/2 * * * *';
 export const CRON_DAILY = '0 8 * * *';
@@ -13,8 +19,8 @@ export const CRON_DAILY = '0 8 * * *';
 export const FINALIZE_AFTER_MS = 2 * 60_000;
 /** ...and given up on after this long (e.g. Napster never reports a cost), so they can't crowd out newer ones. */
 export const FINALIZE_GIVE_UP_MS = 24 * 60 * 60_000;
-/** Live sessions older than this are past Napster's 10-minute cap and get closed. */
-export const CAP_AFTER_MS = 11 * 60_000;
+/** A live session is closed this long after its own call length (the parent's rule, default 10 min) has run out. */
+export const CAP_GRACE_MS = 60_000;
 export const SWEEP_LIMIT = 20;
 const CAP_LIMIT = 50;
 
@@ -22,6 +28,8 @@ export type CronNapster = AvatarNapster & Pick<NapsterClient, 'getSession' | 'de
 export type CronDeps = SummaryDeps & {
   napster?: CronNapster;
   resetDemoWorld?: (env: Env) => Promise<void>;
+  /** Push sender (tests); defaults to FCM. Sends are awaited here, and never throw. */
+  push?: PushSender;
 };
 
 /** (a) Finalize ended, unsummarized sessions (child and test). Each session is isolated. */
@@ -50,40 +58,29 @@ export async function finalizeEnded(env: Env, deps: CronDeps, napster: CronNapst
 export async function capOverdue(env: Env, napster: CronNapster, now: number): Promise<number> {
   const { results } = await env.DB
     .prepare(
-      `SELECT id, napster_session_id FROM comfort_session
-       WHERE status IN ('pending', 'started', 'active') AND ended_at IS NULL AND started_at < ?
+      `SELECT id, napster_session_id, max_call_ms FROM comfort_session
+       WHERE status IN ('pending', 'started', 'active') AND ended_at IS NULL
+         AND started_at + COALESCE(max_call_ms, ${LIMITS.sessionMaxMs}) + ${CAP_GRACE_MS} < ?
        ORDER BY started_at LIMIT ${CAP_LIMIT}`,
     )
-    .bind(now - CAP_AFTER_MS)
-    .all<{ id: string; napster_session_id: string | null }>();
-  const maxS = Math.round(LIMITS.sessionMaxMs / 1000);
+    .bind(now)
+    .all<{ id: string; napster_session_id: string | null; max_call_ms: number | null }>();
   let closed = 0;
   for (const r of results) {
-    if (r.napster_session_id) {
-      await napster.deleteConnection(r.napster_session_id).catch((e) => console.warn('cron: deleteConnection failed', r.id, e));
-    }
-    const res = await env.DB
-      .prepare(
-        `UPDATE comfort_session
-         SET status = 'closed', ended_at = ?, ended_reason = 'cap',
-             duration_s = COALESCE(duration_s, MIN(?, MAX(0, CAST((? - started_at) / 1000 AS INTEGER))))
-         WHERE id = ? AND ended_at IS NULL`,
-      )
-      .bind(now, maxS, now, r.id)
-      .run();
-    closed += res.meta.changes ?? 0;
+    const maxS = Math.round((r.max_call_ms ?? LIMITS.sessionMaxMs) / 1000);
+    if (await closeLiveSession(env, napster, r, 'cap', now, maxS)) closed++;
   }
   return closed;
 }
 
 /** (c) Nudge avatars still generating (and time out stuck ones), like GET /avatars/:id does. */
-export async function advanceCreating(env: Env, napster: CronNapster): Promise<number> {
+export async function advanceCreating(env: Env, napster: CronNapster, push?: PushSender): Promise<number> {
   const { results } = await env.DB
     .prepare(`SELECT * FROM avatar WHERE status = 'creating' ORDER BY created_at LIMIT ${SWEEP_LIMIT}`)
     .all<AvatarRow>();
   for (const a of results) {
     try {
-      await advanceAvatar(env, napster, a);
+      await advanceAvatar(env, napster, a, Date.now(), notifier(env, push));
     } catch (e) {
       console.error('cron: advanceAvatar failed', a.id, e);
     }
@@ -103,18 +100,26 @@ export async function clearExpiredNotes(env: Env, now: number): Promise<number> 
   return res.meta.changes ?? 0;
 }
 
-async function isolated(name: string, fn: () => Promise<unknown>): Promise<void> {
-  try {
-    await fn();
-  } catch (e) {
-    console.error(`cron: ${name} failed`, e);
-  }
+/** One step: its cron_run row is written, and a failure is recorded and swallowed so the next step still runs. */
+async function isolated(env: Env, name: string, fn: () => Promise<number | void>): Promise<void> {
+  await recordCronRun(env, name, async () => {
+    const n = await fn();
+    const counts: Record<string, number> = typeof n === 'number' ? { count: n } : {};
+    return counts;
+  });
 }
 
 /** Runs the job for one cron expression. Every step is isolated: one failing never stops the others. */
 export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Promise<void> {
   if (cron === CRON_DAILY) {
-    await isolated('resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
+    // The demo world exists only where DEMO_ENABLED is "1" (the hackathon stack sets it in wrangler.toml); production never resets it.
+    if (env.DEMO_ENABLED === '1') await isolated(env, 'resetDemoWorld', () => (deps.resetDemoWorld ?? resetDemoWorld)(env));
+    // Finds files nobody uses and lists them for the owner; it never deletes anything.
+    await isolated(env, 'findCleanupCandidates', async () => (await findCleanupCandidates(env, Date.now())).found);
+    // Daycare referrals re-checked against the call and billing history: production too.
+    await isolated(env, 'evaluateOpenReferrals', () => evaluateOpenReferrals(env, Date.now()));
+    // Old rate-limit windows go on every stack (some keys are public and per IP, so the table would only grow).
+    await isolated(env, 'pruneRateLimits', () => pruneRateLimits(env, Date.now()));
     return;
   }
   if (cron !== CRON_SWEEP) {
@@ -123,10 +128,14 @@ export async function runCron(cron: string, env: Env, deps: CronDeps = {}): Prom
   }
   const napster = deps.napster ?? (makeNapster(env.NAPSTER_API_KEY) as CronNapster);
   const now = Date.now();
-  await isolated('finalizeEnded', () => finalizeEnded(env, deps, napster, now));
-  await isolated('capOverdue', () => capOverdue(env, napster, now));
-  await isolated('advanceCreating', () => advanceCreating(env, napster));
-  await isolated('clearExpiredNotes', () => clearExpiredNotes(env, now));
+  await isolated(env, 'finalizeEnded', () => finalizeEnded(env, deps, napster, now));
+  await isolated(env, 'capOverdue', () => capOverdue(env, napster, now));
+  await isolated(env, 'advanceCreating', () => advanceCreating(env, napster, deps.push));
+  await isolated(env, 'clearExpiredNotes', () => clearExpiredNotes(env, now));
+  await isolated(env, 'abortStaleUploads', () => abortStaleUploads(env, now));
+  await isolated(env, 'deleteDueRawFiles', () => deleteDueRawFiles(env, now));
+  await isolated(env, 'finishDeferredRetirements', () => finishDeferredRetirements(env, napster));
+  await isolated(env, 'pruneOps', () => pruneOps(env, now));
 }
 
 /** Workers `scheduled` handler: the work runs under ctx.waitUntil so the invocation stays alive until it's done. */

@@ -8,6 +8,7 @@ vi.mock('@capacitor/app', () => ({
   App: { addListener: vi.fn(async () => ({ remove: async () => {} })), exitApp: vi.fn() },
 }));
 
+import { buildStoryMessage } from '@everthere/shared';
 import { ApiError } from '../src/lib/api';
 import { LiveSession, type LiveSessionProps } from '../src/live/LiveSession';
 import type { LiveCallbacks, LiveSdk } from '../src/live/sdk';
@@ -55,6 +56,43 @@ afterEach(() => {
 });
 
 describe('<LiveSession>', () => {
+
+  describe('Story button', () => {
+    const stories = [
+      { id: 's1', title: 'The Sleepy Bear', body: 'Once upon a time a bear yawned.' },
+      { id: 's2', title: 'Kevin the Crab', body: 'A crab named Kevin.' },
+    ];
+    const mountWith = async (ctx: Record<string, unknown>) => {
+      const t = harness();
+      t.request.mockImplementation(async (path: string) => (path.endsWith('/context') ? { systemMessage: 'CTX', ...ctx } : {}));
+      const start = vi.fn(async () => ({ sessionId: 's1', token: 't1' }));
+      render(<LiveSession mode="child" avatarId="a1" childId="c1" reason="missing_parent" childName="Mia" caregiverName="Ms. Jess" parentTitle="Mom" onDone={vi.fn()} sdk={t.sdk} request={t.request} start={start} />);
+      await act(async () => {});
+      await goLive(t.h);
+      return t;
+    };
+
+    it('lists story titles and sends a system message containing the chosen story body', async () => {
+      const t = await mountWith({ stories });
+      await act(async () => {
+        screen.getByRole('button', { name: 'Tell a story' }).click();
+      });
+      expect(screen.getByRole('button', { name: /The Sleepy Bear/ })).toBeInTheDocument();
+      await act(async () => {
+        screen.getByRole('button', { name: /Kevin the Crab/ }).click();
+      });
+      expect(t.inst.sendCommand).toHaveBeenCalledWith({
+        type: 'send_message',
+        data: { role: 'system', trigger_response: true, text: buildStoryMessage('Kevin the Crab', 'A crab named Kevin.', 'Mom') },
+      });
+      expect(buildStoryMessage('Kevin the Crab', 'A crab named Kevin.', 'Mom')).toContain('A crab named Kevin.');
+    });
+
+    it('is hidden when there are no stories', async () => {
+      await mountWith({ stories: [] });
+      expect(screen.queryByRole('button', { name: 'Tell a story' })).toBeNull();
+    });
+  });
   it('child session: shows who is with the child, the LIVE timer and the controls; no song without a title', async () => {
     const { h } = await mount();
     expect(screen.getByText('Ms. Jess is with Mia')).toBeInTheDocument();
@@ -170,6 +208,17 @@ describe('<LiveSession>', () => {
       screen.getByRole('button', { name: 'Try again' }).click();
     });
     expect(sdk.init).toHaveBeenCalledTimes(2);
+  });
+
+  it("QUIET_HOURS and DAILY_LIMIT show the server's own words, without Try again", async () => {
+    const start = vi.fn(async () => { throw new ApiError('QUIET_HOURS', "It's quiet hours for Mia right now.", 409); });
+    const { h } = await mount({ start });
+    await act(async () => {
+      await h.getToken!().catch(() => {});
+    });
+    expect(screen.getByText("It's quiet hours for Mia right now.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument();
   });
 
   it('SESSION_ACTIVE names the child and offers Go back', async () => {

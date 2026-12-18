@@ -13,8 +13,11 @@ export const STATUS_BADGE: Record<string, { tone: BadgeTone; text: string }> = {
   approved: { tone: 'mint', text: 'Approved ✓' },
   ready: { tone: 'sun', text: 'Ready to approve' },
   creating: { tone: 'sky', text: 'Being made…' },
-  failed: { tone: 'flag', text: 'Needs a new photo' },
+  failed: { tone: 'flag', text: 'Needs another try' },
 };
+
+/** Opens the set-up for a new avatar while this one exists (it stays live until the new one is approved). */
+export const REMAKE_STATE = { remake: true } as const;
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -25,7 +28,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-type Edit = 'photo' | 'voice';
+type Edit = 'photo' | 'voice' | 'new';
 
 /** The My Avatar tab: status, photo, voice and the edit actions (which warn first, and are hidden in the demo). */
 export function MyAvatar() {
@@ -74,10 +77,14 @@ export function MyAvatar() {
           ? { label: 'Retake photo', icon: '📸' }
           : { label: 'Test call', icon: '🎥' };
 
+  // A video or own-voice avatar is made from the parent's own recordings: it can't take a new photo or a stock voice
+  // (that would overwrite the cloned voice). It is made again instead, like a photo avatar moving up to a video.
+  const twin = a.kind === 'video' || a.kind === 'photo_voice';
   const confirm = () => {
-    const to = edit === 'photo' ? '/parent/avatar/retake' : '/parent/avatar/voice';
+    const which = edit;
     setEdit(null);
-    navigate(to);
+    if (which === 'new') navigate('/parent/avatar/setup', { state: REMAKE_STATE });
+    else navigate(which === 'photo' ? '/parent/avatar/retake' : '/parent/avatar/voice');
   };
 
   return (
@@ -103,8 +110,8 @@ export function MyAvatar() {
         </Button>
 
         {kids.data?.length ? (
-          <section aria-label="Comfort plans" className="flex flex-col gap-2">
-            <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText">Comfort plans</h2>
+          <section aria-label="Together" className="flex flex-col gap-2">
+            <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-mutedText">Together</h2>
             <Card className="!p-0">
               {kids.data.map((c) => (
                 <button
@@ -115,7 +122,7 @@ export function MyAvatar() {
                 >
                   <span className="truncate">
                     <span aria-hidden="true">💛 </span>
-                    {c.name}'s comfort plan
+                    {c.name} & me
                   </span>
                   <span aria-hidden="true" className="text-[18px]">
                     ›
@@ -130,11 +137,18 @@ export function MyAvatar() {
           <p className="rounded-card bg-lilac px-4 py-3 text-center text-[14px] leading-snug">You're in a demo account, so photo and voice changes are switched off. Look around as much as you like 💜</p>
         ) : (
           <div className="flex flex-col gap-3">
-            <Button variant="white" fullWidth icon="📸" onClick={() => setEdit('photo')}>
-              Change photo
-            </Button>
-            <Button variant="white" fullWidth icon="🎙️" onClick={() => setEdit('voice')}>
-              Change voice
+            {twin ? null : (
+              <>
+                <Button variant="white" fullWidth icon="📸" onClick={() => setEdit('photo')}>
+                  Change photo
+                </Button>
+                <Button variant="white" fullWidth icon="🎙️" onClick={() => setEdit('voice')}>
+                  Change voice
+                </Button>
+              </>
+            )}
+            <Button variant="white" fullWidth icon="✨" onClick={() => setEdit('new')}>
+              Make a new avatar
             </Button>
           </div>
         )}
@@ -143,7 +157,7 @@ export function MyAvatar() {
       <Sheet
         open={edit !== null}
         onClose={() => setEdit(null)}
-        title={edit === 'photo' ? 'Change your photo?' : 'Change your voice?'}
+        title={edit === 'new' ? 'Make a new avatar?' : edit === 'photo' ? 'Change your photo?' : 'Change your voice?'}
         footer={
           <div className="flex flex-col gap-2">
             <Button size="lg" fullWidth onClick={confirm}>
@@ -155,8 +169,19 @@ export function MyAvatar() {
           </div>
         }
       >
-        <p className="pb-2 text-[16px] leading-relaxed">Changing this means you'll test and approve again.</p>
-        {edit === 'photo' ? <p className="pb-2 text-[14px] leading-snug text-mutedText">A new photo also needs your OK again, so we'll ask for your name and consent.</p> : null}
+        {edit === 'new' ? (
+          <>
+            <p className="pb-2 text-[16px] leading-relaxed">You'll record a video or take a photo again, then test and approve the new one.</p>
+            <p className="pb-2 text-[14px] leading-snug text-mutedText">
+              Your current avatar keeps working until you approve the new one. You can make a new avatar up to 3 times a month.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="pb-2 text-[16px] leading-relaxed">Changing this means you'll test and approve again.</p>
+            {edit === 'photo' ? <p className="pb-2 text-[14px] leading-snug text-mutedText">A new photo also needs your OK again, so we'll ask for your name and consent.</p> : null}
+          </>
+        )}
       </Sheet>
     </ParentScreen>
   );

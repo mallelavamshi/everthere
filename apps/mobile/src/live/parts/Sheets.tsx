@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { FLAG_CATEGORIES, type FlagCategory, type Severity } from '@everthere/shared';
+import { SELECTABLE_FLAG_CATEGORIES, type FlagCategory, type Severity } from '@everthere/shared';
 import { ApiError, friendlyMessage } from '../../lib/api';
 import { haptics } from '../../lib/native';
 import { Button, Field, Segmented, Sheet, toast } from '../../ui';
@@ -11,6 +11,7 @@ export const FLAG_LABELS: Record<FlagCategory, { label: string; icon: string }> 
   hurt_by_someone: { label: 'Hurt by someone', icon: '😢' },
   scared_of_person: { label: 'Scared of someone', icon: '😟' },
   unsafe: { label: 'Feels unsafe', icon: '⚠️' },
+  reported: { label: 'You reported this reply', icon: '🗣️' },
   other: { label: 'Something else', icon: '💬' },
 };
 
@@ -66,7 +67,7 @@ export function FlagSheet({ open, onClose, parentTitle, onSubmit }: { open: bool
     >
       <p className="mb-3 text-[15px] leading-relaxed text-mutedText">Only grown-ups see this. The call keeps going.</p>
       <div role="group" aria-label="What is it about?" className="mb-4 flex flex-wrap gap-x-1.5 gap-y-2.5">
-        {FLAG_CATEGORIES.map((c) => (
+        {SELECTABLE_FLAG_CATEGORIES.map((c) => (
           <button
             key={c}
             type="button"
@@ -117,6 +118,28 @@ export function VolumeSheet({ open, onClose, volume, onChange }: { open: boolean
         <span aria-hidden="true" className="text-[22px]">🔊</span>
       </div>
       <p className="pb-2 text-center text-[15px] font-semibold text-ink">{pct}%</p>
+    </Sheet>
+  );
+}
+
+/** Picks one of the parent's stories for the avatar to tell. */
+export function StorySheet({ open, onClose, stories, onPick }: { open: boolean; onClose: () => void; stories: { id: string; title: string; body: string }[]; onPick: (s: { id: string; title: string; body: string }) => void }) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Tell a story">
+      <ul className="flex flex-col gap-2 pb-2">
+        {stories.map((s) => (
+          <li key={s.id}>
+            <button
+              type="button"
+              onClick={() => onPick(s)}
+              className="flex min-h-[52px] w-full items-center gap-2 rounded-seg border-2 border-ink bg-white px-4 text-left text-[16px] font-medium active:bg-cream"
+            >
+              <span aria-hidden="true">📖</span>
+              <span className="truncate">{s.title}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </Sheet>
   );
 }

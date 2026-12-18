@@ -24,7 +24,17 @@ function sampleLuma(video: HTMLVideoElement | null, canvas: HTMLCanvasElement): 
  * MediaStream; when it is turned off, the component unmounts, or the app goes to the background, EVERY track is
  * stopped so the camera light goes out. Coming back to the foreground restarts it only if still `enabled`.
  */
-export function useCamera(enabled: boolean) {
+export interface CameraOptions {
+  /** Also open the microphone (for recording a video). */
+  audio?: boolean;
+  /** Preferred picture size. The photo step wants 4:3 (1280x960); the video recorder asks for 720p. */
+  size?: { width: number; height: number };
+}
+
+export function useCamera(enabled: boolean, opts: CameraOptions = {}) {
+  const audio = opts.audio ?? false;
+  const width = opts.size?.width ?? 1280;
+  const height = opts.size?.height ?? 960;
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scratch = useRef<HTMLCanvasElement | null>(null);
@@ -49,7 +59,7 @@ export function useCamera(enabled: boolean) {
       try {
         const md = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
         if (!md?.getUserMedia) throw new Error('Camera is not available here');
-        const stream = await md.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+        const stream = await md.getUserMedia({ video: { facingMode: facing, width: { ideal: width }, height: { ideal: height } }, audio });
         // Left the screen while the permission prompt was open: do not keep the camera.
         if (!live) {
           stream.getTracks().forEach((t) => t.stop());
@@ -70,7 +80,7 @@ export function useCamera(enabled: boolean) {
       live = false;
       release();
     };
-  }, [active, facing]);
+  }, [active, facing, audio, width, height]);
 
   useEffect(() => {
     if (status !== 'live') return;
@@ -95,5 +105,5 @@ export function useCamera(enabled: boolean) {
 
   const flip = useCallback(() => setFacing((f) => (f === 'user' ? 'environment' : 'user')), []);
 
-  return { videoRef, status, lighting, facing, capture, flip };
+  return { videoRef, streamRef, status, lighting, facing, capture, flip };
 }

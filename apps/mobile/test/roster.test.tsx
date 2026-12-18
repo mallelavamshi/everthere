@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { MeResponse, RosterTile } from '@everthere/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toaster, toast } from '../src/ui';
+import { toastStore } from '../src/ui/toast';
 import { Roster } from '../src/features/caregiver/Roster';
 import { callLengthLabel, CheckIn } from '../src/features/caregiver/CheckIn';
 import { CaregiverSession } from '../src/features/caregiver/CaregiverSession';
@@ -145,6 +146,29 @@ describe('Roster tiles', () => {
     expect(screen.getByRole('button', { name: /Noah/ })).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it('demo child shows Demo', async () => {
+    stub(roomsOf(ROOMS[0]), rosterOf(tile({ name: 'Dotty', demo: true }), MIA));
+    mount(teacherMe());
+    const dotty = await screen.findByRole('button', { name: /Dotty/ }, { timeout: 8000 });
+    expect(within(dotty).getByText('Demo')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: /Mia/ })).queryByText('Demo')).toBeNull();
+  });
+
+  it('planEnded child shows the plan-ended text and no call button', { timeout: 20_000 }, async () => {
+    stub(roomsOf(ROOMS[0]), rosterOf(tile({ name: 'Ada', planEnded: true })));
+    const user = userEvent.setup();
+    mount(teacherMe());
+    const ada = await screen.findByRole('button', { name: /Ada/ }, { timeout: 8000 });
+    expect(within(ada).getByText('Plan ended, calls paused')).toBeInTheDocument();
+    expect(ada).toHaveAttribute('aria-disabled', 'true');
+    expect(ada).toHaveAccessibleDescription('Plan ended, calls paused');
+    // The ready badge is gone, and tapping does nothing: no sheet, no toast.
+    expect(within(ada).queryByText(/Mommy/)).toBeNull();
+    await user.click(ada);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toastStore.getSnapshot()).toEqual([]);
+  });
+
   it('shows the status badge with the parent titles', async () => {
     stub(roomsOf(ROOMS[0]), rosterOf(MIA, LEO, NOAH));
     mount(teacherMe());
@@ -229,6 +253,32 @@ describe('Roster tiles', () => {
       parentTitle: 'Mommy',
       returnTo: '/caregiver/done',
     });
+  });
+
+  it('a parent calling their own child from their phone is the parent audience (plan fixes); a nanny is not', async () => {
+    const parentNanny: MeResponse = {
+      user: { id: 'p1', name: 'Sarah Kim', email: 's@x.com', isDemo: false },
+      roles: { parent: true, adminOrgs: [], teacherOrgs: [], homeCaregiverFamilies: [{ id: 'f1', label: 'Kim family' }] },
+    };
+    const kid = (id: string, name: string) => ({ id, name, familyLabel: 'Kim family', readyAvatars: [{ avatarId: `a-${id}`, parentTitle: 'Mommy', parentName: 'Sarah' }] });
+    stub(
+      on('GET', /\/caregiver\/children/, { children: [kid('c-own', 'Mia'), kid('c-other', 'Leo')] }),
+      on('GET', /\/children$/, { children: [{ id: 'c-own', name: 'Mia', familyId: 'f1', familyAvatars: [] }, { id: 'c-other', name: 'Leo' }] }),
+    );
+    const user = userEvent.setup();
+    const go = async (name: string) => {
+      await user.click(await screen.findByRole('button', { name: new RegExp(name) }));
+      const sheet = await screen.findByRole('dialog', { name: new RegExp(`What's going on with ${name}`) });
+      await user.click(within(sheet).getByRole('button', { name: /Upset at nap/ }));
+      await user.click(within(sheet).getByRole('button', { name: "💛 Call Mommy's avatar" }));
+      expect(await screen.findByTestId('where')).toHaveTextContent('/live/child');
+      return JSON.parse(screen.getByTestId('state').textContent!);
+    };
+    const a = mount(parentNanny);
+    expect(await go('Mia')).toMatchObject({ audience: 'parent' });
+    a.unmount();
+    mount(parentNanny);
+    expect((await go('Leo')).audience).toBe('nanny');
   });
 
   it("the call carries the parent's face for the dialing screen (task 31)", async () => {

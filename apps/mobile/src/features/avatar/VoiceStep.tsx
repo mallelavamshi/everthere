@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { VOICES, type Voice } from '@everthere/shared';
-import { Button, Illustration } from '../../ui';
+import { Button } from '../../ui';
 import { Step } from '../onboarding/Step';
 import { CLIPS, VOICE_INFO, type VoiceClips } from './voices';
 
@@ -13,6 +13,8 @@ export interface VoiceStepProps {
   steps?: { total: number; current: number } | null;
   /** Preview clips by voice id. Defaults to whatever is bundled in src/assets/voices (currently none). */
   clips?: VoiceClips;
+  /** When given, the step first offers "Record my voice" or "Pick a voice". Without it the list shows straight away. */
+  onRecord?: () => void;
   ctaLabel?: string;
   busy?: boolean;
   error?: string | null;
@@ -35,7 +37,8 @@ function PlayButton({ voice, src, playing, onToggle }: { voice: Voice; src: stri
 }
 
 /** Ten voices as little personalities. Previews play only for voices that have a bundled clip. */
-export function VoiceStep({ value, onChange, onNext, onBack, steps = { total: 3, current: 2 }, clips = CLIPS, ctaLabel = 'Continue', busy, error }: VoiceStepProps) {
+export function VoiceStep({ value, onChange, onNext, onBack, steps = { total: 3, current: 2 }, clips = CLIPS, onRecord, ctaLabel = 'Continue', busy, error }: VoiceStepProps) {
+  const [picking, setPicking] = useState(!onRecord || value !== null);
   const [playing, setPlaying] = useState<Voice | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
 
@@ -57,6 +60,37 @@ export function VoiceStep({ value, onChange, onNext, onBack, steps = { total: 3,
       void a.play().catch(() => setPlaying(null));
     }
   };
+
+  if (!picking) {
+    return (
+      <Step steps={steps ?? undefined} back={onBack} title="Which voice shall we use?" sub="You can use your own voice, or choose a ready-made one.">
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={onRecord}
+            className="flex min-h-[96px] items-center gap-4 rounded-card border-2 border-ink bg-sun px-4 py-3 text-left shadow-chunky active:translate-y-[3px] active:shadow-none"
+          >
+            <span aria-hidden="true" className="text-[32px]">🎙️</span>
+            <span className="flex flex-col">
+              <span className="text-[18px] font-semibold leading-tight">Record my voice</span>
+              <span className="text-[14px]">About a minute. Sounds just like you.</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPicking(true)}
+            className="flex min-h-[96px] items-center gap-4 rounded-card border-2 border-ink bg-lilac px-4 py-3 text-left shadow-chunky active:translate-y-[3px] active:shadow-none"
+          >
+            <span aria-hidden="true" className="text-[32px]">🎧</span>
+            <span className="flex flex-col">
+              <span className="text-[18px] font-semibold leading-tight">Pick a voice</span>
+              <span className="text-[14px]">Choose from ten friendly voices.</span>
+            </span>
+          </button>
+        </div>
+      </Step>
+    );
+  }
 
   return (
     <Step
@@ -110,13 +144,6 @@ export function VoiceStep({ value, onChange, onNext, onBack, steps = { total: 3,
             </div>
           );
         })}
-        <div className="flex min-h-[72px] items-center gap-3 rounded-card bg-lilac px-4 py-3">
-          <Illustration asset="sticker.rainbow" size={48} />
-          <div className="flex flex-col">
-            <span className="text-[16px] font-semibold leading-tight">Record your real voice</span>
-            <span className="text-[13px] text-mutedText">Coming soon, so your avatar can sound exactly like you 💜</span>
-          </div>
-        </div>
       </div>
     </Step>
   );

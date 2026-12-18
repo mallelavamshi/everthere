@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../env';
 import { newId } from '../lib/ids';
+import { forbidNanny } from '../auth/access';
 
 export const familyRoutes = new Hono<AppEnv>();
 
@@ -32,4 +33,4 @@ export async function ensureFamily(env: Pick<Env, 'DB'>, userId: string): Promis
   return (await find())!;
 }
 
-familyRoutes.post('/families', async (c) => c.json(await ensureFamily(c.env, c.var.userId)));
+familyRoutes.post('/families', forbidNanny, async (c) => c.json(await ensureFamily(c.env, c.var.userId)));

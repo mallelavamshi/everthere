@@ -9,6 +9,7 @@ import { setDevice, setRolePref } from '../../lib/storage';
 import { defaultTimezone, scrollIntoViewSoon } from './lib';
 import { EmblemPicker, emblemKey, emblemLabel as label, type Emblem } from './EmblemPicker';
 import { InlineError, Step } from './Step';
+import { checkRegistration, EMPTY_REGISTRATION, RegistrationFields, registrationRequired, type Registration, type RegistrationErrors } from './registration';
 import { TimezonePicker } from './TimezonePicker';
 
 type Stage = 'profile' | 'classroom' | 'tablet';
@@ -21,6 +22,8 @@ export function DaycareStart() {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [timezone, setTimezone] = useState(defaultTimezone);
+  const [reg, setReg] = useState<Registration>(EMPTY_REGISTRATION);
+  const [regErrors, setRegErrors] = useState<RegistrationErrors>({});
   const [emblem, setEmblem] = useState<Emblem>('butterflies');
   const [room, setRoom] = useState(label('butterflies'));
   const [roomTouched, setRoomTouched] = useState(false);
@@ -37,12 +40,21 @@ export function DaycareStart() {
   const saveProfile = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!name.trim() || busy) return;
+    // The registration details only travel with the first save; once the daycare exists, going back just edits the basics.
+    const checked = checkRegistration(reg, registrationRequired());
+    if (!org.current) {
+      setRegErrors(checked.errors);
+      if (Object.keys(checked.errors).length) {
+        haptics.error();
+        return;
+      }
+    }
     setBusy('next');
     setProblem(null);
     try {
       const body = { name: name.trim(), address: address.trim(), timezone };
       if (org.current) await api(`/orgs/${encodeURIComponent(org.current)}`, { method: 'PATCH', json: body });
-      else org.current = (await api<{ id: string }>('/orgs', { method: 'POST', json: body })).id;
+      else org.current = (await api<{ id: string }>('/orgs', { method: 'POST', json: { ...body, ...checked.body } })).id;
       haptics.success();
       setStage('classroom');
     } catch (err) {
@@ -180,6 +192,16 @@ export function DaycareStart() {
           onFocus={(e) => scrollIntoViewSoon(e.currentTarget)}
         />
         <TimezonePicker value={timezone} onChange={setTimezone} />
+        {org.current ? null : (
+          <RegistrationFields
+            value={reg}
+            errors={regErrors}
+            onChange={(patch) => {
+              setReg((r) => ({ ...r, ...patch }));
+              setRegErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !(k in patch))));
+            }}
+          />
+        )}
         {problem ? <InlineError message={problem.message} onRetry={problem.retry} retrying={busy !== null} /> : null}
         <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
       </form>

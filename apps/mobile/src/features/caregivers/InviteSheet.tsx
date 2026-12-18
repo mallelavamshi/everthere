@@ -86,7 +86,7 @@ export function InviteSheet({ open, onClose, variant, kids = NO_KIDS, focusChild
     <Sheet
       open={open}
       onClose={onClose}
-      title={isStaff ? 'Invite a teacher' : isNanny ? 'Invite a nanny or grandparent' : 'Invite a co-parent'}
+      title={isStaff ? 'Invite a teacher' : isNanny ? 'Invite a nanny or grandparent' : `Invite ${focusChild?.name ?? kids[0]?.name ?? 'your little one'}'s other parent`}
       footer={
         invite ? (
           <ShareButtons text={text} />

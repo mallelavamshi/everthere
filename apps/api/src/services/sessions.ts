@@ -3,6 +3,7 @@ import type { Env } from '../env';
 import type { NapsterClient } from '../napster/client';
 import { firstNameOf } from './avatars';
 import { loadPlan } from './plans';
+import { loadProfileInput } from './profile';
 
 type E = Pick<Env, 'DB'>;
 
@@ -43,6 +44,48 @@ export type SessionRow = {
 export const loadSession = (env: E, id: string) => env.DB.prepare('SELECT * FROM comfort_session WHERE id = ?').bind(id).first<SessionRow>();
 
 export const isActive = (s: Pick<SessionRow, 'status' | 'ended_at'>): boolean => s.ended_at == null && LIVE_STATUSES.has(s.status);
+
+/** SQL for "this call is still live": the statuses a call can be in before it ends. */
+export const LIVE_SESSION_SQL = `status IN ('pending', 'started', 'active') AND ended_at IS NULL`;
+
+/**
+ * Drops the Napster connection (errors ignored), then marks the live session closed with `reason`, its duration capped
+ * at `maxS` seconds. True when this call ended it (false when it had already ended).
+ */
+export async function closeLiveSession(
+  env: E,
+  napster: Pick<SessionNapster, 'deleteConnection'>,
+  s: { id: string; napster_session_id: string | null },
+  reason: 'cap' | 'owner',
+  now: number,
+  maxS: number,
+  /** Written in the same batch as the update (the owner audit row). */
+  extra: D1PreparedStatement[] = [],
+): Promise<boolean> {
+  if (s.napster_session_id) {
+    await napster.deleteConnection(s.napster_session_id).catch((e) => console.warn('deleteConnection failed', s.id, e));
+  }
+  // `reason` is a closed union, so it is written as a literal (cron tests match the SQL text).
+  const update = env.DB
+    .prepare(
+      `UPDATE comfort_session
+       SET status = 'closed', ended_at = ?, ended_reason = '${reason}',
+           duration_s = COALESCE(duration_s, MIN(?, MAX(0, CAST((? - started_at) / 1000 AS INTEGER))))
+       WHERE id = ? AND ended_at IS NULL`,
+    )
+    .bind(now, maxS, now, s.id);
+  const [res] = await env.DB.batch([update, ...extra]);
+  return (res!.meta.changes ?? 0) > 0;
+}
+
+/** Staff ending a call that is live right now. False when the call is not live (or does not exist). */
+export async function endLiveCall(env: E, napster: Pick<SessionNapster, 'deleteConnection'>, sessionId: string, now: number, extra: D1PreparedStatement[] = []): Promise<boolean> {
+  const s = await env.DB
+    .prepare(`SELECT id, napster_session_id FROM comfort_session WHERE id = ? AND ${LIVE_SESSION_SQL}`)
+    .bind(sessionId)
+    .first<{ id: string; napster_session_id: string | null }>();
+  return s ? closeLiveSession(env, napster, s, 'owner', now, Math.round(LIMITS.sessionMaxMs / 1000), extra) : false;
+}
 
 /**
  * A pending/started child session older than this can no longer be live (Napster caps sessions at sessionMaxMs),
@@ -86,11 +129,10 @@ export async function loadSessionSetup(env: E, childId: string, avatarId: string
     parentFirstName: firstNameOf(r.owner_name ?? ''),
     nicknames: p.nicknames,
     tone: p.tone,
-    favorites: p.favorites,
     phrases: p.phrases,
     songTitle: p.songTitle ?? undefined,
     songLyrics: p.songLyrics ?? undefined,
-    neverTopics: p.neverTopics,
+    profile: await loadProfileInput(env, childId),
     todayNote: p.todayNote ?? undefined, // planView already dropped an expired note
   };
   return { plan, agentId: r.napster_agent_id };
@@ -135,10 +177,12 @@ type ItemRow = SessionRow & { child_name: string | null; caregiver_name: string 
 
 /**
  * `view_parent_title`: what the child calls the parent whose avatar was in this session (the comfort plan title for
- * (child, avatar), else the avatar's own title, else "Mom"), so a co-parent sees "Daddy" on Dad's sessions.
+ * (child, avatar), else the avatar's own title, else "Mom"), so a co-parent sees "Daddy" on Dad's sessions. A call
+ * whose avatar went with a parent who left the family (avatar_id 'deleted') gets '': the app words it neutrally.
  */
 const ITEM_SELECT = `SELECT s.*, c.name AS child_name, u.name AS caregiver_name,
-    COALESCE(NULLIF(cp.parent_title, ''), NULLIF(a.parent_title, ''), 'Mom') AS view_parent_title
+    CASE WHEN s.avatar_id = 'deleted' THEN ''
+         ELSE COALESCE(NULLIF(cp.parent_title, ''), NULLIF(a.parent_title, ''), 'Mom') END AS view_parent_title
   FROM comfort_session s LEFT JOIN child c ON c.id = s.child_id LEFT JOIN user u ON u.id = s.caregiver_user_id
   LEFT JOIN avatar a ON a.id = s.avatar_id
   LEFT JOIN comfort_plan cp ON cp.child_id = s.child_id AND cp.avatar_id = s.avatar_id`;
@@ -169,21 +213,29 @@ function itemView(r: ItemRow, flags: FlagRow[]) {
   };
 }
 
-async function flagsFor(env: E, ids: string[]): Promise<Map<string, FlagRow[]>> {
+/**
+ * Flags of the sessions. A parent's "Report this reply" ('reported', which may carry their private note) is for the
+ * child's parents only: nannies, teachers and daycare admins never get it.
+ */
+async function flagsFor(env: E, ids: string[], forParent: boolean): Promise<Map<string, FlagRow[]>> {
   const by = new Map<string, FlagRow[]>();
   if (!ids.length) return by;
   const { results } = await env.DB
-    .prepare(`SELECT * FROM session_flag WHERE session_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at, id`)
+    .prepare(
+      `SELECT * FROM session_flag WHERE session_id IN (${ids.map(() => '?').join(',')})${forParent ? '' : " AND category != 'reported'"}
+       ORDER BY created_at, id`,
+    )
     .bind(...ids)
     .all<FlagRow>();
   for (const f of results) by.set(f.session_id, [...(by.get(f.session_id) ?? []), f]);
   return by;
 }
 
-export async function sessionDetail(env: E, id: string) {
+/** `forParent`: the viewer is a parent of the child (only they see the family's own reports). */
+export async function sessionDetail(env: E, id: string, forParent: boolean) {
   const r = await env.DB.prepare(`${ITEM_SELECT} WHERE s.id = ?`).bind(id).first<ItemRow>();
   if (!r) return null;
-  const flags = await flagsFor(env, [id]);
+  const flags = await flagsFor(env, [id], forParent);
   return { view: itemView(r, flags.get(id) ?? []), transcriptJson: r.transcript_json };
 }
 
@@ -210,7 +262,13 @@ export function decodeCursor(cursor: string): { startedAt: number; id: string } 
  * Child sessions for one child, newest first (started_at desc, id desc). Test and failed sessions are excluded.
  * `orgId` (acting on a shared tablet) limits the list to that org's sessions: no home or other-org sessions.
  */
-export async function listForChild(env: E, childId: string, cursor: { startedAt: number; id: string } | null, orgId?: string) {
+export async function listForChild(
+  env: E,
+  childId: string,
+  cursor: { startedAt: number; id: string } | null,
+  orgId: string | undefined,
+  forParent: boolean,
+) {
   const binds: unknown[] = [childId];
   let where = '';
   if (orgId !== undefined) {
@@ -229,7 +287,7 @@ export async function listForChild(env: E, childId: string, cursor: { startedAt:
     .bind(...binds)
     .all<ItemRow>();
   const page = results.slice(0, PAGE_SIZE);
-  const flags = await flagsFor(env, page.map((r) => r.id));
+  const flags = await flagsFor(env, page.map((r) => r.id), forParent);
   const last = page[page.length - 1];
   return {
     items: page.map((r) => itemView(r, flags.get(r.id) ?? [])),

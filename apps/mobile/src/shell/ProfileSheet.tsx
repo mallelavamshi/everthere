@@ -2,11 +2,14 @@ import { useState } from 'react';
 import { useClerk } from '@clerk/react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { MeResponse } from '@everthere/shared';
+import { useNavigate } from 'react-router-dom';
+import { billingEnabled } from '../features/billing/billingApi';
 import { Avatar, Badge, Button, Segmented, Sheet, toast } from '../ui';
 import { availableRoles, type Role } from '../lib/role';
 import { signOutAndClear } from '../lib/session';
 import { api, ApiError, friendlyMessage } from '../lib/api';
 import type { DeviceRegistration } from '../lib/storage';
+import { PRIVACY_URL } from '../features/billing/links';
 
 const LABELS: Record<Role, string> = { parent: 'Parent', admin: 'Daycare admin', caregiver: 'Caregiver' };
 
@@ -19,6 +22,23 @@ export interface ProfileSheetProps {
   /** This device's validated tablet registration (SessionProvider). */
   device?: DeviceRegistration | null;
   onSwitchRole: (role: Role) => void;
+}
+
+function PlanEntry({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant="white"
+      fullWidth
+      className="mb-3"
+      onClick={() => {
+        onClose();
+        navigate('/parent/plan');
+      }}
+    >
+      Plan
+    </Button>
+  );
 }
 
 export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole }: ProfileSheetProps) {
@@ -79,6 +99,8 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
         </div>
       ) : null}
 
+      {billingEnabled() && me.roles.parent && !me.user.isDemo ? <PlanEntry onClose={onClose} /> : null}
+
       <Button variant="white" fullWidth loading={busy} onClick={doSignOut}>
         Sign out
       </Button>
@@ -87,10 +109,19 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
       {me.user.isDemo ? null : confirming ? (
         <div className="mt-5 rounded-[20px] border-2 border-danger/40 bg-danger/5 p-4" data-testid="delete-account-confirm">
           <p className="text-[16px] font-semibold text-ink">Delete your account?</p>
-          <p className="mt-1 text-[14px] leading-snug text-mutedText">
-            This permanently erases your avatar, your children’s profiles and comfort sessions (unless another parent
-            shares them), and any daycare you run alone. It can’t be undone.
-          </p>
+          {me.roles.parent || me.roles.adminOrgs.length ? (
+            <p className="mt-1 text-[14px] leading-snug text-mutedText">
+              This permanently erases your avatar, your children’s profiles and comfort sessions (unless another parent
+              shares them), and any daycare you run alone. It can’t be undone.
+            </p>
+          ) : (
+            <p className="mt-1 text-[14px] leading-snug text-mutedText">This permanently erases your account. It can’t be undone.</p>
+          )}
+          {billingEnabled() && me.roles.parent ? (
+            <p className="mt-3 rounded-[14px] bg-white px-3 py-2 text-[14px] font-semibold leading-snug text-ink" role="note">
+              Cancel your subscription in Google Play first. Deleting your account doesn&apos;t stop billing.
+            </p>
+          ) : null}
           <label className="mt-3 block text-[14px] font-semibold text-ink" htmlFor="delete-confirm">
             Type DELETE to confirm
           </label>
@@ -117,11 +148,11 @@ export function ProfileSheet({ open, onClose, me, current, device, onSwitchRole 
           onClick={() => setConfirming(true)}
           className="mx-auto mt-4 block min-h-[44px] px-3 text-[14px] font-semibold text-danger underline underline-offset-4"
         >
-          Delete account
+          Delete my account
         </button>
       )}
       <a
-        href="https://everthere-web.m-vamshikrishna22.workers.dev/privacy"
+        href={PRIVACY_URL}
         target="_blank"
         rel="noreferrer"
         className="mx-auto mt-1 block w-fit min-h-[44px] px-3 py-3 text-[13px] text-mutedText underline underline-offset-4"

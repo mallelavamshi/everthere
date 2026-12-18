@@ -1,6 +1,6 @@
 import { QueryClient, focusManager, useInfiniteQuery, useQuery, type QueryKey } from '@tanstack/react-query';
 import type {
-  AlertView, AvatarView, CaregiverChild, CaregiversView, ClassroomView, EnrollmentView, MyClassroom, OrgView, StaffMember, StaffSwitchEntry, ChildView, DashboardView, MeResponse, PlanView, RosterTile, SessionItem, SessionsPage,
+  AlertView, AvatarView, CaregiverChild, CaregiversView, NannyListResponse, ClassroomView, EnrollmentView, FamilyInviteView, MyClassroom, OrgView, StaffMember, StaffSwitchEntry, ChildProfileView, ChildView, DashboardView, MeResponse, PlanView, RosterTile, SessionItem, SessionsPage, UsageView,
 } from '@everthere/shared';
 import { api, ApiError } from './api';
 import { onAppEvent } from './native';
@@ -45,6 +45,8 @@ export const qk = {
   children: () => [u(), 'children'] as const,
   avatar: () => [u(), 'avatars', 'mine'] as const,
   plan: (childId: string, avatarId: string) => [u(), 'plan', childId, avatarId] as const,
+  profile: (childId: string) => [u(), 'profile', childId] as const,
+  rules: (childId: string) => [u(), 'rules', childId] as const,
   sessions: (childId: string) => [u(), 'sessions', childId] as const,
   session: (id: string) => [u(), 'session', id] as const,
   alerts: (unreadOnly: boolean) => [u(), 'alerts', unreadOnly] as const,
@@ -58,10 +60,13 @@ export const qk = {
   staffSwitch: (orgId: string, deviceId: string) => [u(), 'staffSwitch', orgId, deviceId] as const,
   dashboard: (orgId: string) => [u(), 'dashboard', orgId] as const,
   caregivers: (childId: string) => [u(), 'caregivers', childId] as const,
+  nannies: (familyId: string) => [u(), 'nannies', familyId] as const,
+  usage: (familyId: string) => [u(), 'usage', familyId] as const,
   org: (orgId: string) => [u(), 'org', orgId] as const,
   orgClassrooms: (orgId: string) => [u(), 'orgClassrooms', orgId] as const,
   orgStaff: (orgId: string) => [u(), 'orgStaff', orgId] as const,
   enrollments: (orgId: string) => [u(), 'enrollments', orgId] as const,
+  familyInvites: (orgId: string) => [u(), 'familyInvites', orgId] as const,
 };
 
 const get = <T>(path: string, signal?: AbortSignal) => api<T>(path, { signal });
@@ -78,8 +83,8 @@ const enc = encodeURIComponent;
 export const useMe = (enabled = true) =>
   useQuery({ queryKey: qk.me(), queryFn: ({ signal }) => get<MeResponse>('/me', signal), enabled, networkMode: 'always' });
 
-export const useChildren = () =>
-  useQuery({ queryKey: qk.children(), queryFn: ({ signal }) => get<{ children: ChildView[] }>('/children', signal).then((r) => r.children) });
+export const useChildren = (enabled = true) =>
+  useQuery({ queryKey: qk.children(), queryFn: ({ signal }) => get<{ children: ChildView[] }>('/children', signal).then((r) => r.children), enabled });
 
 export const useAvatar = () =>
   useQuery({ queryKey: qk.avatar(), queryFn: ({ signal }) => get<AvatarView[]>('/avatars/mine', signal) });
@@ -90,6 +95,9 @@ export const usePlan = (childId?: string, avatarId?: string) =>
     queryFn: ({ signal }) => get<PlanView>(`/children/${enc(childId!)}/plans/${enc(avatarId!)}`, signal),
     enabled: !!childId && !!avatarId,
   });
+
+export const useProfile = (childId?: string) =>
+  useQuery({ queryKey: qk.profile(childId ?? ''), queryFn: ({ signal }) => get<ChildProfileView>(`/children/${enc(childId!)}/profile`, signal), enabled: !!childId });
 
 /** Newest first, cursor-paged. `data.pages[n].items`. */
 export const useSessions = (childId?: string) =>
@@ -162,6 +170,12 @@ export const useDashboard = (orgId?: string) =>
 export const useCaregivers = (childId?: string) =>
   useQuery({ queryKey: qk.caregivers(childId ?? ''), queryFn: ({ signal }) => get<CaregiversView>(`/children/${enc(childId!)}/caregivers`, signal), enabled: !!childId });
 
+export const useNannies = (familyId?: string) =>
+  useQuery({ queryKey: qk.nannies(familyId ?? ''), queryFn: ({ signal }) => get<NannyListResponse>(`/families/${enc(familyId!)}/nannies`, signal), enabled: !!familyId });
+
+export const useUsage = (familyId?: string) =>
+  useQuery({ queryKey: qk.usage(familyId ?? ''), queryFn: ({ signal }) => get<UsageView>(`/families/${enc(familyId!)}/usage`, signal), enabled: !!familyId });
+
 export const useOrg = (orgId?: string) =>
   useQuery({ queryKey: qk.org(orgId ?? ''), queryFn: ({ signal }) => get<OrgView>(`/orgs/${enc(orgId!)}`, signal), enabled: !!orgId });
 
@@ -176,6 +190,13 @@ export const useOrgStaff = (orgId?: string) =>
   useQuery({
     queryKey: qk.orgStaff(orgId ?? ''),
     queryFn: ({ signal }) => get<{ staff: StaffMember[] }>(`/orgs/${enc(orgId!)}/staff`, signal).then((r) => r.staff),
+    enabled: !!orgId,
+  });
+
+export const useFamilyInvites = (orgId?: string) =>
+  useQuery({
+    queryKey: qk.familyInvites(orgId ?? ''),
+    queryFn: ({ signal }) => get<FamilyInviteView[]>(`/orgs/${enc(orgId!)}/family-invites`, signal),
     enabled: !!orgId,
   });
 

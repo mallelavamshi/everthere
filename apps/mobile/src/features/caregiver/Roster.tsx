@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -6,14 +6,15 @@ import type { Reason, ReadyAvatarView } from '@everthere/shared';
 import { img, type AssetKey } from '../../assets/manifest';
 import { ApiError, friendlyMessage } from '../../lib/api';
 import { useKeepAwake } from '../../live/keepAwake';
-import { qk, useCaregiverChildren, useMyClassrooms, useRoster, useStaffSwitch } from '../../lib/queries';
+import { qk, useCaregiverChildren, useChildren, useMyClassrooms, useRoster, useStaffSwitch } from '../../lib/queries';
 import { clearActingToken } from '../../lib/storage';
 import { useSession } from '../../shell/SessionContext';
 import { Avatar, EmptyState, ErrorState, Illustration, Screen, Skeleton, toast } from '../../ui';
 import { useProfileTrigger } from '../../ui/profileContext';
 import { usePullToRefresh } from '../sessions/usePullToRefresh';
 import { AvatarPicker } from './AvatarPicker';
-import { ChildTile, whyNot, type TileModel } from './ChildTile';
+import { ChildTile, isAvatarOff, whyNot, type TileModel } from './ChildTile';
+import { clearUnavailableAvatars, useUnavailableAvatars } from '../../lib/platformState';
 import { rememberCall } from './pendingCall';
 import { ReasonSheet } from './ReasonSheet';
 import { SwitchTeacher } from './SwitchTeacher';
@@ -97,6 +98,10 @@ export function Roster() {
   const room = classrooms.find((c) => c.id === chosenRoom) ?? classrooms[0];
   const roster = useRoster(orgMode && loaded && roomsSettled ? orgId : undefined, room?.id, actingId);
   const nanny = useCaregiverChildren(!orgMode);
+  // A parent who also looks after children (their own among them): their own child's calls are family calls they can
+  // fix themselves (buy minutes, start the plan). Only the parent's own sign-in counts, never a tablet's acting teacher.
+  const own = useChildren(me.roles.parent);
+  const ownChildIds = useMemo(() => new Set((own.data ?? []).filter((c) => !!c.familyId).map((c) => c.id)), [own.data]);
 
   const tiles: TileModel[] = useMemo(() => {
     if (orgMode) {
@@ -121,6 +126,16 @@ export function Roster() {
   };
   const pull = usePullToRefresh(refresh);
 
+  // An avatar a call start refused stays marked "Not available right now" until the roster next refreshes.
+  const refused = useUnavailableAvatars();
+  const seenUpdate = useRef(active.dataUpdatedAt);
+  useEffect(() => {
+    if (active.dataUpdatedAt !== seenUpdate.current) {
+      seenUpdate.current = active.dataUpdatedAt;
+      clearUnavailableAvatars();
+    }
+  }, [active.dataUpdatedAt]);
+
   const afterSwitch = async () => {
     setSwitchOpen(false);
     setChosenRoom(undefined);
@@ -138,8 +153,13 @@ export function Roster() {
   };
 
   const onTap = (t: TileModel) => {
+    if (t.planEnded) return;
     if (t.status !== 'ready' || !t.childId || !t.readyAvatars.length) {
       toast.info(whyNot(t));
+      return;
+    }
+    if (t.readyAvatars.every((a) => isAvatarOff(a, refused))) {
+      toast.info("This avatar isn't available right now.");
       return;
     }
     // One avatar goes straight to the reasons; two ask which parent first.
@@ -159,6 +179,7 @@ export function Roster() {
         caregiverName: acting?.teacherName ?? me.user.name,
         parentTitle: avatar.parentTitle,
         parentPhotoUrl: avatar.photoUrl,
+        audience: !acting && ownChildIds.has(tile.childId!) ? 'parent' : 'nanny',
         returnTo: '/caregiver/done',
       },
     });

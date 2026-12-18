@@ -4,6 +4,7 @@ import { todayNoteExpiry, type DemoFixtureInput } from '@everthere/shared';
 import { createApp } from '../src/index';
 import type { Env } from '../src/env';
 import { resetDemoWorld } from '../src/services/demo';
+import { assertCallAllowed } from '../src/services/gates';
 import { setPin, verifyPin } from '../src/auth/acting';
 import { clerkSignInToken } from '../src/auth/demo';
 import { rateLimitIpKey } from '../src/routes/demo';
@@ -202,14 +203,26 @@ describe('credit guard admin', () => {
     await env.DB.prepare('UPDATE credit_guard SET cap_usd = 120, spent_usd = 0 WHERE id = 1').run();
   });
 
+  it('monthly: GET and PUT show this month only; last month moves to history', async () => {
+    const s = setup({ CREDIT_GUARD_PERIOD: 'monthly' });
+    await env.DB.prepare('UPDATE credit_guard SET spent_usd = 30, period_start = ? WHERE id = 1').bind(Date.UTC(2020, 0, 1)).run();
+    const get = await s.request('/api/admin/credit-guard', admin('GET'));
+    expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 0, period: 'monthly' });
+    expect(await all('SELECT month, spent_usd FROM credit_guard_month')).toEqual([{ month: '2020-01', spent_usd: 30 }]);
+    const put = await s.request('/api/admin/credit-guard', admin('PUT', { capUsd: 90 }));
+    expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 0, period: 'monthly' });
+    await env.DB.prepare('DELETE FROM credit_guard_month').run();
+    await env.DB.prepare('UPDATE credit_guard SET period_start = NULL').run();
+  });
+
   it('GET returns {capUsd, spentUsd}; PUT updates the cap', async () => {
     const s = setup();
     await env.DB.prepare('UPDATE credit_guard SET spent_usd = 12.5 WHERE id = 1').run();
     const get = await s.request('/api/admin/credit-guard', admin('GET'));
-    expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 12.5 });
+    expect(await get.json()).toEqual({ capUsd: 120, spentUsd: 12.5, period: 'lifetime' });
     const put = await s.request('/api/admin/credit-guard', admin('PUT', { capUsd: 90 }));
     expect(put.status).toBe(200);
-    expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 12.5 });
+    expect(await put.json()).toEqual({ capUsd: 90, spentUsd: 12.5, period: 'lifetime' });
     expect((await one<{ cap_usd: number }>('SELECT cap_usd FROM credit_guard WHERE id = 1'))!.cap_usd).toBe(90);
     for (const capUsd of [0, 150]) expect((await s.request('/api/admin/credit-guard', admin('PUT', { capUsd }))).status).toBe(200);
   });
@@ -288,6 +301,14 @@ describe('PUT /api/admin/seed', () => {
     expect(mine[0]).toMatchObject({ voiceId: 'custom:5edcdc24-1ebc-487c-b631-4ac6275aebf1', consentName: expect.stringContaining('self') });
   });
 
+  it('seeds the demo daycare approved, so a demo teacher call is not refused as DAYCARE_NOT_APPROVED', async () => {
+    const s = setup();
+    const f = fixture();
+    await seed(s, f);
+    expect(await one('SELECT status, approved_at FROM org WHERE id = ?', ORG)).toEqual({ status: 'approved', approved_at: f.seededAt });
+    await expect(assertCallAllowed(env, { childId: MIA, avatarId: AV_S, orgId: ORG, familyCall: false, kind: 'child', now: NOW })).resolves.toBeUndefined();
+  });
+
   it('rejects a voice that is neither a stock voice nor custom:<id>', async () => {
     const s = setup();
     const f = fixture();
@@ -336,7 +357,34 @@ describe('PUT /api/admin/seed', () => {
   });
 });
 
+describe('demo child_profile', () => {
+  it("seeds a child_profile from the fixture's favorites and never-topics, and a reset restores it and clears memories and stories", async () => {
+    const s = setup();
+    await seed(s);
+    const prof = await one<{ loves: string; never_topics: string }>('SELECT loves, never_topics FROM child_profile WHERE child_id = ?', MIA);
+    expect(JSON.parse(prof!.loves)).toEqual(['dinosaurs']);
+    expect(JSON.parse(prof!.never_topics)).toEqual(['the dentist']);
+    // A judge edits the profile and adds a memory and a story.
+    expect((await s.request(`/api/children/${MIA}/profile`, as(U.sarah, 'PUT', { loves: ['trucks'] }))).status).toBe(200);
+    expect((await s.request(`/api/children/${MIA}/memories`, as(U.sarah, 'POST', { text: 'A day at the zoo' }))).status).toBe(200);
+    expect((await s.request(`/api/children/${MIA}/stories`, as(U.sarah, 'POST', { title: 'T', body: 'B' }))).status).toBe(200);
+    await resetDemoWorld(s.e);
+    const after = await one<{ loves: string }>('SELECT loves FROM child_profile WHERE child_id = ?', MIA);
+    expect(JSON.parse(after!.loves)).toEqual(['dinosaurs']);
+    expect(await one('SELECT 1 FROM child_memory WHERE child_id = ?', MIA)).toBeNull();
+    expect(await one('SELECT 1 FROM child_story WHERE child_id = ?', MIA)).toBeNull();
+  });
+});
+
 describe('POST /api/demo/sign-in', () => {
+  it('is 404 when DEMO_ENABLED is "0" (production), and mints no ticket', async () => {
+    const s = setup({ DEMO_ENABLED: '0' });
+    await seed(s);
+    const res = await signIn(s, 'parent', '10.0.9.9');
+    expect(res.status).toBe(404);
+    expect(s.signInToken).not.toHaveBeenCalled();
+  });
+
   it('mints a Clerk sign-in ticket for the seeded persona', async () => {
     const s = setup();
     await seed(s);
@@ -838,8 +886,8 @@ describe('fix round 1: demo photos, probing, seed guards, invites, cutoff, IPv6'
     expect(outOfDemo.status).toBe(400);
     expect(await errCode(outOfDemo)).toBe('INVITE_INVALID');
     expect(await one(`SELECT user_id FROM family_member WHERE family_id = 'iv_f' AND user_id = ?`, U.marcus)).toBeNull();
-    // Demo-to-demo still works.
-    const inv = await (await s.request('/api/invites', as(U.sarah, 'POST', { type: 'co_parent', familyId: FAM_J }))).json() as { code: string };
+    // Demo-to-demo still works (the Kims, not the Johnsons, who already have two parents).
+    const inv = await (await s.request('/api/invites', as(U.david, 'POST', { type: 'co_parent', familyId: FAM_K }))).json() as { code: string };
     expect((await s.request('/api/invites/redeem', as(U.jess, 'POST', { code: inv.code }))).status).toBe(200);
     await resetDemoWorld(s.e);
   });

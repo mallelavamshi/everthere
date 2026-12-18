@@ -15,7 +15,17 @@ const ln = vi.hoisted(() => ({
 vi.mock('@capacitor/core', async (orig) => ({ ...(await orig<typeof import('@capacitor/core')>()), Capacitor: { isNativePlatform: () => true } }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: ln }));
 
-import { clearNotifications, notificationPrimer, onNotificationTap, setPrimerAllowed, showAlertNotifications } from '../src/lib/notifications';
+import {
+  clearNotifications,
+  ensureNotificationPermission,
+  notificationPrimer,
+  onNotificationsGranted,
+  onNotificationTap,
+  primerAllowedAt,
+  primerTopic,
+  setPrimerAllowed,
+  showAlertNotifications,
+} from '../src/lib/notifications';
 import { clearSessionStorage } from '../src/lib/storage';
 
 const alert = (id: string): AlertView => ({ id, kind: 'summary', refId: `s-${id}`, title: `Title ${id}`, body: 'Body', readAt: null, createdAt: 1 });
@@ -46,6 +56,28 @@ describe('local notifications', () => {
     expect(ln.schedule).toHaveBeenCalledTimes(1);
     const n = (ln.schedule.mock.calls[0] as unknown as [{ notifications: Array<{ title: string; extra: unknown }> }])[0].notifications;
     expect(n[0]).toMatchObject({ title: 'Title a', extra: { kind: 'summary', refId: 's-a' } });
+  });
+
+  it('tells push the moment the parent allows notifications (and not when they decline)', async () => {
+    const yes = vi.fn();
+    const off = onNotificationsGranted(yes);
+    const p = showAlertNotifications([alert('a')]);
+    await tick();
+    expect(yes).not.toHaveBeenCalled();
+    notificationPrimer.answer(true);
+    await p;
+    expect(yes).toHaveBeenCalledTimes(1);
+    off();
+    notificationPrimer.reset();
+    ln.requestPermissions.mockResolvedValue({ display: 'denied' });
+    const no = vi.fn();
+    const off2 = onNotificationsGranted(no);
+    const q = showAlertNotifications([alert('b')]);
+    await tick();
+    notificationPrimer.answer(true);
+    await q;
+    expect(no).not.toHaveBeenCalled();
+    off2();
   });
 
   it('shows nothing, and does not ask again, when the parent says not now', async () => {
@@ -116,6 +148,26 @@ describe('local notifications', () => {
     notificationPrimer.answer(true);
     await p;
     expect(ln.schedule).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the avatar-ready nudge (final review I5)', () => {
+  it('the Creating screen can ask, with its own topic, and a yes tells push', async () => {
+    const yes = vi.fn();
+    const off = onNotificationsGranted(yes);
+    const p = ensureNotificationPermission('avatar');
+    await tick();
+    expect(notificationPrimer.getSnapshot()).toBe(true);
+    expect(primerTopic()).toBe('avatar');
+    notificationPrimer.answer(true);
+    expect(await p).toBe(true);
+    expect(yes).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it('the calm places are Home, Sessions, Alerts and the "making your avatar" wait, never the set-up steps or a call', () => {
+    for (const ok of ['/parent', '/parent/', '/parent/sessions', '/parent/sessions/s1', '/parent/alerts', '/parent/avatar/creating/av1']) expect(primerAllowedAt(ok), ok).toBe(true);
+    for (const no of ['/parent/avatar/setup/consent', '/parent/avatar/setup', '/live/test', '/parent/avatar', '/onboarding']) expect(primerAllowedAt(no), no).toBe(false);
   });
 });
 

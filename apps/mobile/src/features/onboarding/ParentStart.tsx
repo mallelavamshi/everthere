@@ -1,4 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
+import clsx from 'clsx';
+import type { MeResponse } from '@everthere/shared';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Avatar, Button, Field } from '../../ui';
@@ -6,6 +8,7 @@ import { api, ApiError, friendlyMessage } from '../../lib/api';
 import { haptics } from '../../lib/native';
 import { qk } from '../../lib/queries';
 import { setRolePref } from '../../lib/storage';
+import { pokePendingInvite } from '../invite/pendingInvite';
 import { ageLabel, defaultTimezone, scrollIntoViewSoon } from './lib';
 import { BirthdayField } from './BirthdayField';
 import { InlineError, Step } from './Step';
@@ -17,13 +20,17 @@ export function ParentStart() {
   const [name, setName] = useState('');
   const [birthday, setBirthday] = useState('');
   const [busy, setBusy] = useState(false);
+  // A parent who already agreed (this account, another try) is not asked again.
+  const alreadyAgreed = qc.getQueryData<MeResponse>(qk.me())?.user.parentConsentAt != null;
+  const [agreed, setAgreed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // A retry after a half-finished attempt must not create the family or the child twice.
-  const done = useRef<{ family: boolean; child: boolean }>({ family: false, child: false });
+  const done = useRef<{ family: boolean; consent: boolean; child: boolean }>({ family: false, consent: false, child: false });
 
   const age = ageLabel(birthday);
   const futureOrBad = birthday !== '' && age === null;
-  const ready = name.trim() !== '' && age !== null;
+  const ready = name.trim() !== '' && age !== null && (agreed || alreadyAgreed);
+  const who = name.trim() ? `${name.trim()}'s` : "my child's";
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -35,9 +42,14 @@ export function ParentStart() {
         await api('/families', { method: 'POST' });
         done.current.family = true;
       }
+      if (!alreadyAgreed && !done.current.consent) {
+        await api('/me/consent', { method: 'POST' });
+        done.current.consent = true;
+      }
       if (!done.current.child) {
         await api('/children', { method: 'POST', json: { name: name.trim(), birthday, timezone: defaultTimezone() } });
         done.current.child = true;
+        pokePendingInvite(); // a daycare invite waiting for the parent step goes through now, with this child to choose
       }
       await setRolePref('parent');
       // The parent routes check the roles in /api/me: refresh it BEFORE navigating or they would bounce us back.
@@ -82,6 +94,23 @@ export function ParentStart() {
             <p className="inline-flex min-h-[44px] items-center rounded-full border-2 border-ink bg-mint px-5 text-[18px] font-semibold">{age}</p>
           ) : null}
         </div>
+        {alreadyAgreed ? null : (
+          <label className="flex cursor-pointer items-start gap-3 rounded-card bg-sun/30 px-4 py-3">
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="peer sr-only" />
+            <span
+              aria-hidden="true"
+              className={clsx(
+                'mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg border-2 border-ink text-[18px] font-bold peer-focus-visible:shadow-focus',
+                agreed ? 'bg-sun' : 'bg-white',
+              )}
+            >
+              {agreed ? '✓' : ''}
+            </span>
+            <span className="text-[15px] leading-snug">
+              I'm {who} parent or guardian. I agree that during calls {who} voice is processed so the avatar can respond.
+            </span>
+          </label>
+        )}
         <p className="rounded-card bg-lilac px-4 py-3 text-center text-[14px] leading-snug">
           Next up: a photo and your voice, so {name.trim() || 'your little one'} can see and hear you 🌈
         </p>

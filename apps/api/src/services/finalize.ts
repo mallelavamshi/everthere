@@ -6,9 +6,12 @@ import { napster as makeNapster, type NapsterClient } from '../napster/client';
 import * as creditGuard from './creditGuard';
 import { notifyFlag, notifySummary } from './alerts';
 import { summarize, type SummaryDeps, type SummaryFlag } from './summary';
+import { recordUsage } from './billing';
+import { notifier, type Notify, type PushSender } from './notify';
 
 export type FinalizeNapster = Pick<NapsterClient, 'getSession'>;
-export type FinalizeDeps = SummaryDeps & { napster?: FinalizeNapster };
+/** `push`: the sender for summary, flag and usage pushes (default FCM); awaited here, never throws. */
+export type FinalizeDeps = SummaryDeps & { napster?: FinalizeNapster; push?: PushSender };
 /** done: summarized now; already: someone else summarized it; pending: Napster hasn't closed it; skipped: nothing to do. */
 export type FinalizeOutcome = 'done' | 'already' | 'pending' | 'skipped';
 
@@ -47,7 +50,7 @@ export function markEndedStmt(env: Pick<Env, 'DB'>, sessionId: string, endedAt: 
 export { quotesOverlap };
 
 /** Inserts the model's flags as source 'post', skipping any that repeat an existing flag; alerts for each new one. */
-async function storePostFlags(env: Env, sessionId: string, flags: SummaryFlag[]): Promise<number> {
+async function storePostFlags(env: Env, sessionId: string, flags: SummaryFlag[], notify: Notify): Promise<number> {
   if (!flags.length) return 0;
   const { results } = await env.DB
     .prepare(`SELECT category, quote FROM session_flag WHERE session_id = ?`)
@@ -69,7 +72,7 @@ async function storePostFlags(env: Env, sessionId: string, flags: SummaryFlag[])
         .bind(newId(), sessionId, f.category, f.quote || null, f.severity, now),
     ),
   );
-  for (const f of fresh) await notifyFlag(env, sessionId, { category: f.category, severity: f.severity, quote: f.quote || null });
+  for (const f of fresh) await notifyFlag(env, sessionId, { category: f.category, severity: f.severity, quote: f.quote || null }, notify);
   return fresh.length;
 }
 
@@ -117,9 +120,14 @@ export async function finalizeSession(env: Env, sessionId: string, deps: Finaliz
       )
       .bind(cost, JSON.stringify(normalizeTranscript(ns.items)), Math.max(0, Math.round(((s.ended_at ?? now) - s.started_at) / 1000)), ns.status, s.id),
   ];
+  await creditGuard.rollMonthIfNeeded(env, now);
   const record = creditGuard.recordIfChangedStmt(env, cost);
   if (record) stmts.push(record);
   await env.DB.batch(stmts);
+  // Family calls (no org) count against the family's minutes: once per session (INSERT OR IGNORE), from duration_s as
+  // set above. A failure here throws, so the cron retries the whole finalize instead of losing the minutes.
+  const notify = notifier(env, deps.push);
+  if (s.kind === 'child') await recordUsage(env, s.id, now, notify);
 
   // 3. Summary (never throws; falls back to a friendly placeholder).
   const result = await summarize(env, ns.items, {
@@ -136,9 +144,9 @@ export async function finalizeSession(env: Env, sessionId: string, deps: Finaliz
     .bind(result.summary, result.moodSignal, s.id)
     .run();
   if (!upd.meta.changes) return 'already';
-  if (s.kind === 'child') await storePostFlags(env, s.id, result.flags);
+  if (s.kind === 'child') await storePostFlags(env, s.id, result.flags, notify);
 
   // 5. "Summary ready" (test sessions: the avatar owner only).
-  await notifySummary(env, s.id, result.summary);
+  await notifySummary(env, s.id, result.summary, notify);
   return 'done';
 }

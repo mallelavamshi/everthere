@@ -21,12 +21,10 @@ export interface PhotoStepProps {
   steps?: { total: number; current: number } | null;
 }
 
-/** Mockup 2: a live front camera with a head-and-shoulders guide and a lighting chip, then Use this / Retake. */
+/** Mockup 2: a live front camera with a head-and-shoulders guide and a lighting chip, then Use this / Retake. Camera only: no gallery. */
 export function PhotoStep({ onPhoto, onBack, childName, steps = { total: 3, current: 1 } }: PhotoStepProps) {
   const [shot, setShot] = useState<Blob | null>(null);
   const [shotUrl, setShotUrl] = useState<string | null>(null);
-  // Where the photo came from: a gallery photo is not 'retaken', the secondary button picks another one.
-  const [fromGallery, setFromGallery] = useState(false);
   const { videoRef, status, lighting, facing, capture, flip } = useCamera(shot === null);
 
   // The preview URL lives exactly as long as the photo it shows.
@@ -43,30 +41,13 @@ export function PhotoStep({ onPhoto, onBack, childName, steps = { total: 3, curr
   const snap = async () => {
     haptics.light();
     const b = await capture();
-    if (b) {
-      setFromGallery(false);
-      setShot(b);
-    }
+    if (b) setShot(b);
     else toast.error('The camera is still waking up. Try again in a second 💛');
   };
-  const pick = async (kind: 'camera' | 'gallery') => {
-    const b = await pickPhoto(kind);
-    if (b) {
-      setFromGallery(kind === 'gallery');
-      setShot(b);
-    }
+  const openSystemCamera = async () => {
+    const b = await pickPhoto('camera');
+    if (b) setShot(b);
   };
-
-  const gallery = (
-    <button
-      type="button"
-      aria-label="Choose from your photos"
-      onClick={() => void pick('gallery')}
-      className="grid h-14 w-14 place-items-center rounded-full border-2 border-ink bg-white text-[24px] active:bg-sun/40"
-    >
-      <span aria-hidden="true">🖼️</span>
-    </button>
-  );
 
   // ---- preview -------------------------------------------------------------------------------------------------
   if (shot) {
@@ -81,15 +62,9 @@ export function PhotoStep({ onPhoto, onBack, childName, steps = { total: 3, curr
             <Button size="lg" fullWidth haptic onClick={() => onPhoto(shot)}>
               Use this
             </Button>
-            {fromGallery ? (
-              <Button variant="white" fullWidth onClick={() => void pick('gallery')}>
-                Choose another
-              </Button>
-            ) : (
-              <Button variant="white" fullWidth onClick={() => setShot(null)}>
-                Retake
-              </Button>
-            )}
+            <Button variant="white" fullWidth onClick={() => setShot(null)}>
+              Retake
+            </Button>
           </div>
         }
       >
@@ -111,7 +86,7 @@ export function PhotoStep({ onPhoto, onBack, childName, steps = { total: 3, curr
       footer={
         unavailable ? undefined : (
           <div className="flex items-center justify-center gap-8">
-            {gallery}
+            <span aria-hidden="true" className="h-14 w-14" />
             <button
               type="button"
               aria-label="Take photo"
@@ -138,14 +113,11 @@ export function PhotoStep({ onPhoto, onBack, childName, steps = { total: 3, curr
           <Illustration asset="onboarding.avatarPhoto" size={132} priority />
           <div>
             <p className="text-[18px] font-semibold">Let's use your phone's camera</p>
-            <p className="mt-1 text-[14px] leading-snug text-mutedText">We couldn't open the live camera here. No problem, you can take a photo or pick one you already love.</p>
+            <p className="mt-1 text-[14px] leading-snug text-mutedText">We couldn't open the live camera here. No problem, you can take your photo with your phone's own camera.</p>
           </div>
           <div className="flex w-full flex-col gap-3">
-            <Button fullWidth size="lg" icon="📸" onClick={() => void pick('camera')}>
+            <Button fullWidth size="lg" icon="📸" onClick={() => void openSystemCamera()}>
               Open the camera
-            </Button>
-            <Button fullWidth variant="white" icon="🖼️" onClick={() => void pick('gallery')}>
-              Choose from your photos
             </Button>
           </div>
         </div>

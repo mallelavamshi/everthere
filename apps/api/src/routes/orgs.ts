@@ -2,17 +2,28 @@ import { Hono } from 'hono';
 import { EnrollmentBody, OrgBody, OrgPatchBody, todayNoteExpiry } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
-import { caregiverChildIds, requireAdminOf, requireMemberOf } from '../auth/access';
+import { caregiverChildIds, forbidNanny, requireAdminOf, requireMemberOf } from '../auth/access';
 import { createInvite } from '../lib/invites';
 import { readyAvatarsByChild, type ReadyAvatar } from '../lib/readyAvatars';
 import { newId } from '../lib/ids';
 import { orgDayStart, orgMonthStart } from '../lib/orgTime';
 import { forbidDemo, forbidDemoChange } from '../auth/demo';
+import { billingEnabled } from '../services/billing';
+import { familyClassSql } from '../services/daycareGate';
+import { requireApproved } from '../services/daycares';
 import { MEDIA_URL_TTL_MS, signMediaUrl } from './media';
 
 export const orgRoutes = new Hono<AppEnv>();
 
-type OrgRow = { id: string; name: string; address: string | null; timezone: string; logo_key: string | null };
+type OrgRow = {
+  id: string;
+  name: string;
+  address: string | null;
+  timezone: string;
+  logo_key: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'suspended';
+  rejected_reason: string | null;
+};
 const orgView = async (env: Env, r: OrgRow) => ({
   id: r.id,
   name: r.name,
@@ -21,6 +32,10 @@ const orgView = async (env: Env, r: OrgRow) => ({
   logoKey: r.logo_key,
   /** Signed, 1 hour: the app shows the logo with this and never builds a media URL itself. */
   logoUrl: r.logo_key ? await signMediaUrl(env, r.logo_key, MEDIA_URL_TTL_MS) : null,
+  status: r.status,
+  rejectedReason: r.rejected_reason,
+  /** Families join with an enrollment code on the hackathon stack and by emailed invite in production. */
+  inviteMode: env.DEMO_ENABLED === '0' ? ('email' as const) : ('code' as const),
 });
 
 const KEY_TAIL = /^[A-Za-z0-9_-]{21}\.(jpg|png|webp)$/;
@@ -31,22 +46,54 @@ function assertOwnLogoKey(key: string, orgId: string): void {
 }
 
 async function loadOrg(env: Env, orgId: string): Promise<OrgRow> {
-  const org = await env.DB.prepare('SELECT id, name, address, timezone, logo_key FROM org WHERE id = ?').bind(orgId).first<OrgRow>();
+  const org = await env.DB.prepare('SELECT id, name, address, timezone, logo_key, status, rejected_reason FROM org WHERE id = ?').bind(orgId).first<OrgRow>();
   if (!org) throw apiError('NOT_FOUND', 'Organization not found');
   return org;
 }
 
 // ---- org ------------------------------------------------------------------------------------------------------
 
-orgRoutes.post('/orgs', async (c) => {
+orgRoutes.post('/orgs', forbidNanny, async (c) => {
   const body = OrgBody.parse(await readJson(c));
+  // Production daycares are reviewed by the owner, so the registration details are required there.
+  const production = c.env.DEMO_ENABLED === '0';
+  if (production && !(body.licenceNumber && body.state && body.phone && body.directorName)) {
+    throw apiError('INVALID', 'Please fill in your licence number, state, phone number and the director\'s name.');
+  }
   const id = newId();
+  // The hackathon stack approves a new daycare at once; production starts it pending (the owner console approves it).
+  const now = Date.now();
+  const approved = !production;
   // No logo on create: logo keys are logo/<orgId>/..., so the logo is uploaded and set with PATCH afterwards.
-  const row: OrgRow = { id, name: body.name, address: body.address, timezone: body.timezone, logo_key: null };
+  const row: OrgRow = {
+    id,
+    name: body.name,
+    address: body.address,
+    timezone: body.timezone,
+    logo_key: null,
+    status: approved ? 'approved' : 'pending',
+    rejected_reason: null,
+  };
   await c.env.DB.batch([
     c.env.DB
-      .prepare('INSERT INTO org (id, name, logo_key, address, timezone) VALUES (?, ?, ?, ?, ?)')
-      .bind(row.id, row.name, row.logo_key, row.address, row.timezone),
+      .prepare(
+        `INSERT INTO org (id, name, logo_key, address, timezone, status, approved_at, licence_number, state, phone, website, director_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        row.id,
+        row.name,
+        row.logo_key,
+        row.address,
+        row.timezone,
+        row.status,
+        approved ? now : null,
+        body.licenceNumber ?? null,
+        body.state ?? null,
+        body.phone ?? null,
+        body.website || null,
+        body.directorName ?? null,
+      ),
     c.env.DB.prepare(`INSERT INTO org_member (org_id, user_id, role) VALUES (?, ?, 'admin')`).bind(id, c.var.userId),
   ]);
   return c.json({ ...(await orgView(c.env, row)), role: 'admin' as const }, 201);
@@ -54,7 +101,7 @@ orgRoutes.post('/orgs', async (c) => {
 
 orgRoutes.get('/orgs/:id', async (c) => {
   const id = c.req.param('id');
-  const role = await requireMemberOf(c.env, c.var.userId, id);
+  const role = await requireMemberOf(c.env, c.var.userId, id, { includeSuspended: true }); // so the app can show why
   return c.json({ ...(await orgView(c.env, await loadOrg(c.env, id))), role });
 });
 
@@ -191,6 +238,7 @@ orgRoutes.post('/orgs/:id/enrollments', async (c) => {
   const orgId = c.req.param('id');
   const userId = c.var.userId;
   await requireAdminOf(c.env, userId, orgId);
+  await requireApproved(c.env, orgId); // families can't be invited until the owner approves the daycare
   const body = EnrollmentBody.parse(await readJson(c));
   const cl = await c.env.DB.prepare('SELECT org_id FROM classroom WHERE id = ?').bind(body.classroomId).first<{ org_id: string }>();
   if (!cl || cl.org_id !== orgId) throw apiError('INVALID', 'classroomId is not a classroom of this organization');
@@ -244,6 +292,10 @@ type RosterTile = {
   photoUrl?: string;
   status: 'invite_sent' | 'setup_pending' | 'ready';
   readyAvatars: ReadyAvatar[];
+  /** The family's plan has ended: the child stays on the roster, calls are paused (billing on only). */
+  planEnded?: boolean;
+  /** The daycare's own demo family. */
+  demo?: boolean;
 };
 
 /**
@@ -256,15 +308,21 @@ orgRoutes.get('/orgs/:id/roster', async (c) => {
   const role = await requireMemberOf(c.env, viewer, orgId);
   const classroomId = c.req.query('classroomId') || undefined;
 
-  const { results: rows } = await c.env.DB
+  // Where billing is enforced a daycare only sees children of paying (or comped) families and its demo family; a family
+  // whose plan ended stays, marked (design 7.3). The hackathon stack shows every enrollment as before.
+  const gated = billingEnabled(c.env);
+  const { results: allRows } = await c.env.DB
     .prepare(
-      `SELECT e.id, e.classroom_id, e.child_name, e.child_id, ch.name AS child_display, ch.photo_key AS child_photo
+      `SELECT e.id, e.classroom_id, e.child_name, e.child_id, ch.name AS child_display, ch.photo_key AS child_photo,
+              ${gated ? 'gc.cls' : 'NULL'} AS cls
        FROM enrollment e LEFT JOIN child ch ON ch.id = e.child_id
-       WHERE e.org_id = ? AND (? IS NULL OR e.classroom_id = ?)
+       ${gated ? `LEFT JOIN ${familyClassSql('?3', '?1')} gc ON gc.fid = ch.family_id` : ''}
+       WHERE e.org_id = ?1 AND (?2 IS NULL OR e.classroom_id = ?2)
        ORDER BY e.created_at, e.id`,
     )
-    .bind(orgId, classroomId ?? null, classroomId ?? null)
-    .all<{ id: string; classroom_id: string; child_name: string; child_id: string | null; child_display: string | null; child_photo: string | null }>();
+    .bind(...(gated ? [orgId, classroomId ?? null, Date.now()] : [orgId, classroomId ?? null]))
+    .all<{ id: string; classroom_id: string; child_name: string; child_id: string | null; child_display: string | null; child_photo: string | null; cls: string | null }>();
+  const rows = gated ? allRows.filter((r) => r.child_id === null || r.cls === 'paying' || r.cls === 'ended' || r.cls === 'demo') : allRows;
 
   const visibleChildren = new Set(await caregiverChildIds(c.env, viewer));
   let staffed: Set<string> | null = null; // null = admin, no classroom restriction
@@ -295,6 +353,8 @@ orgRoutes.get('/orgs/:id/roster', async (c) => {
       ...(photos.has(r.child_id) ? { photoUrl: photos.get(r.child_id) } : {}),
       status: readyAvatars.length ? 'ready' : 'setup_pending',
       readyAvatars,
+      ...(r.cls === 'ended' ? { planEnded: true } : {}),
+      ...(r.cls === 'demo' ? { demo: true } : {}),
     };
   });
   return c.json({ tiles });
@@ -314,16 +374,23 @@ orgRoutes.get('/orgs/:id/dashboard', async (c) => {
   const dayEnd = todayNoteExpiry(org.timezone, now);
   const monthStart = orgMonthStart(org.timezone, now);
 
+  // Children of families that aren't paying (or the demo family) are left out of the ready count and the flag list.
+  // The ready count reads the roster's own source (linked enrollments): it is the roster's "ready" tiles that can be
+  // called (a family whose plan ended shows on the roster, marked, but is not counted).
+  const gated = billingEnabled(c.env);
+  const classes = familyClassSql('?2', '?1');
+  const bindOrgNow = gated ? [orgId, now] : [orgId];
   const [ready, today, month, flags] = await c.env.DB.batch([
     c.env.DB
       .prepare(
-        `SELECT COUNT(DISTINCT cn.child_id) AS n
-         FROM connection cn JOIN child ch ON ch.id = cn.child_id
-         WHERE cn.kind = 'daycare' AND cn.org_id = ?
+        `SELECT COUNT(DISTINCT e.child_id) AS n
+         FROM enrollment e JOIN child ch ON ch.id = e.child_id
+         ${gated ? `JOIN ${classes} gc ON gc.fid = ch.family_id AND gc.cls IN ('paying', 'demo')` : ''}
+         WHERE e.org_id = ?1
            AND EXISTS (SELECT 1 FROM family_member fm JOIN avatar a ON a.user_id = fm.user_id AND a.status = 'approved'
                        WHERE fm.family_id = ch.family_id)`,
       )
-      .bind(orgId),
+      .bind(...bindOrgNow),
     c.env.DB
       .prepare(`SELECT COUNT(*) AS n FROM comfort_session WHERE org_id = ? AND started_at >= ? AND started_at < ? AND ${COUNTED}`)
       .bind(orgId, dayStart, dayEnd),
@@ -339,10 +406,12 @@ orgRoutes.get('/orgs/:id/dashboard', async (c) => {
          FROM session_flag f
          JOIN comfort_session s ON s.id = f.session_id
          LEFT JOIN child ch ON ch.id = s.child_id
-         WHERE s.org_id = ? AND f.acknowledged_at IS NULL
+         ${gated ? `LEFT JOIN ${classes} gc ON gc.fid = ch.family_id` : ''}
+         WHERE s.org_id = ?1 AND f.acknowledged_at IS NULL AND f.category != 'reported'
+           ${gated ? `AND (s.child_id IS NULL OR gc.cls IN ('paying', 'ended', 'demo'))` : ''}
          ORDER BY f.created_at DESC, f.id LIMIT 200`,
       )
-      .bind(orgId),
+      .bind(...bindOrgNow),
   ]);
   const one = (r: D1Result | undefined) => (r?.results[0] ?? {}) as { n?: number; cost?: number };
   type FlagRow = { id: string; session_id: string; child_name: string | null; category: string; quote: string | null; severity: string; created_at: number };

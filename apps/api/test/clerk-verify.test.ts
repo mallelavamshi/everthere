@@ -15,6 +15,12 @@ describe('clerkVerify (@clerk/backend 3.x top-level verifyToken: payload or thro
   it('returns claims from the resolved payload', async () => {
     expect(await clerkVerify('good', env, real)).toMatchObject({ sub: 'user_2' });
   });
+  it('passes through iat (seconds) when it is a number, and drops anything else', async () => {
+    const withIat = vi.fn(async () => ({ sub: 'user_3', iat: 1_700_000_000 })) as unknown as typeof verifyToken;
+    expect(await clerkVerify('good', env, withIat)).toMatchObject({ sub: 'user_3', iat: 1_700_000_000 });
+    const badIat = vi.fn(async () => ({ sub: 'user_3', iat: '1700000000' })) as unknown as typeof verifyToken;
+    expect((await clerkVerify('good', env, badIat)).iat).toBeUndefined();
+  });
   it('rejects when verifyToken throws', async () => {
     await expect(clerkVerify('bad', env, real)).rejects.toThrow();
   });

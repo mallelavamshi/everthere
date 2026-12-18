@@ -4,25 +4,12 @@ import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
 import { newId } from '../lib/ids';
 import { hmacHex, timingSafeEqualHex } from '../lib/crypto';
+import { b64, pbkdf2Hash, pbkdf2Verify, unb64 } from '../lib/password';
 import { isMemberOf, requireMemberOf } from './access';
 
 type E = Pick<Env, 'DB'>;
 
-const PBKDF2_ITERATIONS = 100_000;
 const PIN_RE = /^\d{4}$/;
-
-const b64 = (buf: ArrayBuffer | Uint8Array): string => {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s);
-};
-const unb64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
-
-async function derive(pin: string, salt: Uint8Array, iterations: number): Promise<ArrayBuffer> {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
-  return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
-}
 
 export function assertPinFormat(pin: unknown): asserts pin is string {
   if (typeof pin !== 'string' || !PIN_RE.test(pin)) throw apiError('INVALID', 'PIN must be exactly 4 digits');
@@ -31,16 +18,7 @@ export function assertPinFormat(pin: unknown): asserts pin is string {
 /** `pbkdf2$<iterations>$<saltB64>$<hashB64>` */
 export async function hashPin(pin: string): Promise<string> {
   assertPinFormat(pin);
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const hash = await derive(pin, salt, PBKDF2_ITERATIONS);
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64(salt)}$${b64(hash)}`;
-}
-
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  let diff = a.length ^ b.length;
-  const n = Math.max(a.length, b.length);
-  for (let i = 0; i < n; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return diff === 0;
+  return pbkdf2Hash(pin);
 }
 
 export async function setPin(env: E, userId: string, orgId: string, pin: string): Promise<void> {
@@ -60,12 +38,7 @@ export async function verifyPin(env: E, userId: string, orgId: string, pin: stri
     .bind(userId, orgId)
     .first<{ pin_hash: string }>();
   if (!row) return false;
-  const [scheme, iters, salt, hash] = row.pin_hash.split('$');
-  if (scheme !== 'pbkdf2' || !iters || !salt || !hash) return false;
-  const n = Number(iters);
-  if (!Number.isInteger(n) || n < 1) return false;
-  const got = new Uint8Array(await derive(pin, unb64(salt), n));
-  return timingSafeEqual(got, unb64(hash));
+  return pbkdf2Verify(pin, row.pin_hash);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -136,12 +109,13 @@ export async function resolveActing(
     }
     if (target !== t.orgId) return null;
   }
-  // Device belongs to the org, the signed-in user is a member, and the teacher is still a member.
+  // Device belongs to the org (not suspended), the signed-in user is a member, and the teacher is still a member.
   const ok = await env.DB
     .prepare(
       `SELECT 1 FROM device d
        JOIN org_member me ON me.org_id = d.org_id AND me.user_id = ?
        JOIN org_member t ON t.org_id = d.org_id AND t.user_id = ?
+       JOIN org o ON o.id = d.org_id AND o.status != 'suspended'
        WHERE d.id = ? AND d.org_id = ? LIMIT 1`,
     )
     .bind(userId, t.teacherUserId, t.deviceId, t.orgId)

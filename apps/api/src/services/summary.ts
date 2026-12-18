@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FLAG_CATEGORIES, REASONS, SEVERITIES, type FlagCategory, type Reason, type Severity } from '@everthere/shared';
+import { SELECTABLE_FLAG_CATEGORIES, REASONS, SEVERITIES, type FlagCategory, type Reason, type Severity } from '@everthere/shared';
 import type { Env } from '../env';
 import { metaText, TEXT_MODEL, type ChatMessage, type MetaText } from '../meta/client';
 import type { SessionItem } from '../napster/client';
@@ -61,7 +61,7 @@ export function normalizeSummaryText(raw: string): string {
 }
 
 const FlagOut = z.object({
-  category: z.enum(FLAG_CATEGORIES),
+  category: z.enum(SELECTABLE_FLAG_CATEGORIES),
   quote: z
     .string()
     .nullish()
@@ -105,7 +105,7 @@ export function parseSummary(raw: unknown): SummaryResult | null {
 // ---------------------------------------------------------------------------------------------------------------
 // Prompt
 
-const JSON_SHAPE = `{"summary": string, "moodSignal": "better" | "same" | "worse" | "unclear", "flags": [{"category": ${FLAG_CATEGORIES.map((c) => `"${c}"`).join(' | ')}, "quote": string, "severity": ${SEVERITIES.map((s) => `"${s}"`).join(' | ')}}]}`;
+const JSON_SHAPE = `{"summary": string, "moodSignal": "better" | "same" | "worse" | "unclear", "flags": [{"category": ${SELECTABLE_FLAG_CATEGORIES.map((c) => `"${c}"`).join(' | ')}, "quote": string, "severity": ${SEVERITIES.map((s) => `"${s}"`).join(' | ')}}]}`;
 
 const itemText = (i: SessionItem): string => clip(String(i.text ?? '').replace(/\s+/g, ' ').trim(), ITEM_TEXT_MAX);
 

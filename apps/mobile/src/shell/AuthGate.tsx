@@ -3,6 +3,8 @@ import { useAuth, useClerk } from '@clerk/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ApiError, friendlyMessage, setTokenGetter } from '../lib/api';
+import { useSuspended } from '../lib/platformState';
+import { PausedScreen } from '../features/platform/PausedScreen';
 import { queryClient, setQueryUser, useMe } from '../lib/queries';
 import type { Role } from '../lib/role';
 import { clearLocalSession, signOutAndClear } from '../lib/session';
@@ -14,6 +16,7 @@ import { AdminRoutes } from '../features/admin/AdminRoutes';
 import { CaregiverRoutes } from '../features/caregiver/CaregiverRoutes';
 import { SharedTabletPrompt } from '../features/caregiver/SharedTabletPrompt';
 import { ParentRoutes } from '../features/parent/ParentRoutes';
+import { InviteBridge } from '../features/invite/InvitePrompt';
 import { LiveRoute } from '../live/LiveRoute';
 import { AlertsBridge } from './AlertsBridge';
 import { SessionProvider, useSession } from './SessionContext';
@@ -67,6 +70,7 @@ function SignedIn() {
   const me = useMe();
   const { signOut } = useClerk();
   const qc = useQueryClient();
+  const suspended = useSuspended();
   if (me.isPending) return <Splash />;
   if (me.isError) {
     const err = me.error;
@@ -88,9 +92,11 @@ function SignedIn() {
       </Screen>
     );
   }
+  if (suspended) return <PausedScreen me={me.data} />;
   return (
     <SessionProvider me={me.data}>
       <AlertsBridge />
+      <InviteBridge />
       <SignedInRoutes />
       <SharedTabletPrompt />
     </SessionProvider>

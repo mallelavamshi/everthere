@@ -26,8 +26,8 @@ export async function hitRateLimit(env: E, key: string, limit: number, windowMs:
   return (row?.count ?? 1) <= limit;
 }
 
-/** Drops rate-limit windows that ended long ago (run by the nightly cron). */
-export async function pruneRateLimits(env: E, now = Date.now(), keepMs = 10 * 60_000): Promise<void> {
+/** Drops rate-limit windows that ended more than two days ago (run by the nightly cron; some limits use day windows). */
+export async function pruneRateLimits(env: E, now = Date.now(), keepMs = 2 * 86_400_000): Promise<void> {
   await env.DB.prepare('DELETE FROM rate_limit WHERE window_start < ?').bind(now - keepMs).run();
 }
 
@@ -211,6 +211,13 @@ async function applyFixture(env: E, f: DemoFixture, now: number, opts: { seed: b
     P(`DELETE FROM comfort_session WHERE id ${IN}`, DS),
     P(`DELETE FROM invite_code WHERE created_by ${IN} AND code ${NOT_IN}`, U, fx.invites),
     P(`DELETE FROM enrollment WHERE org_id ${IN} AND id ${NOT_IN} AND (created_at > ? OR org_id ${IN})`, O, fx.enrollments, S, XO),
+    // Parent-written memories and stories of demo children go with the nightly reset (the fixture has none); the
+    // profile of a child that goes is dropped here and a fixture child's is re-upserted below.
+    P(`DELETE FROM child_memory WHERE child_id ${IN} OR child_id ${IN}`, C, DC),
+    P(`DELETE FROM child_story WHERE child_id ${IN} OR child_id ${IN}`, C, DC),
+    P(`DELETE FROM child_profile WHERE child_id ${IN}`, DC),
+    // Parent rules are reset to the defaults (the fixture has none).
+    P(`DELETE FROM child_rules WHERE child_id ${IN} OR child_id ${IN}`, C, DC),
     P(`DELETE FROM comfort_plan WHERE child_id ${IN} AND (child_id || '|' || avatar_id) ${NOT_IN}`, C, fx.plans),
     P(
       `DELETE FROM classroom_child WHERE (classroom_id IN ${ROOMS_O} OR child_id ${IN}) AND (classroom_id || '|' || child_id) ${NOT_IN}`,
@@ -235,7 +242,7 @@ async function applyFixture(env: E, f: DemoFixture, now: number, opts: { seed: b
   // ---- upsert phase ----
   const tz = new Map(f.children.map((c) => [c.id, c.timezone]));
   for (const o of f.orgs) {
-    stmts.push(upsert(env, 'org', { id: o.id, name: o.name, logo_key: o.logoKey, address: o.address, timezone: o.timezone }, ['id']));
+    stmts.push(upsert(env, 'org', { id: o.id, name: o.name, logo_key: o.logoKey, address: o.address, timezone: o.timezone, status: 'approved', approved_at: f.seededAt }, ['id']));
   }
   for (const m of f.orgMembers) stmts.push(upsert(env, 'org_member', { org_id: m.orgId, user_id: m.userId, role: m.role }, ['org_id', 'user_id']));
   for (const x of f.families) stmts.push(upsert(env, 'family', { id: x.id, created_at: f.seededAt }, ['id'], 'nothing'));
@@ -268,6 +275,27 @@ async function applyFixture(env: E, f: DemoFixture, now: number, opts: { seed: b
           today_note_expires_at: note ? todayNoteExpiry(tz.get(p.childId) ?? 'UTC', now) : null,
         },
         ['child_id', 'avatar_id'],
+      ),
+    );
+  }
+  // child_profile: loves / never_topics are the distinct union across the child's plans (like the 0007 backfill).
+  const byChild = new Map<string, { loves: string[]; never: string[] }>();
+  for (const p of f.plans) {
+    const e = byChild.get(p.childId) ?? { loves: [], never: [] };
+    for (const v of p.favorites) if (!e.loves.includes(v)) e.loves.push(v);
+    for (const v of p.neverTopics) if (!e.never.includes(v)) e.never.push(v);
+    byChild.set(p.childId, e);
+  }
+  for (const [childId, e] of byChild) {
+    stmts.push(
+      upsert(
+        env,
+        'child_profile',
+        {
+          child_id: childId, loves: JSON.stringify(e.loves), people: '[]', comfort_things: '[]', words: '[]',
+          never_topics: JSON.stringify(e.never), hard_things: '', updated_at: now,
+        },
+        ['child_id'],
       ),
     );
   }

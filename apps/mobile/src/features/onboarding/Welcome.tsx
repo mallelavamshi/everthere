@@ -38,7 +38,7 @@ export function Welcome({ signedIn = false, account }: { signedIn?: boolean; acc
       bg="sunGradient"
       footer={
         <div className="flex flex-col">
-          {signedIn ? null : (
+          {signedIn || import.meta.env.VITE_DEMO_ENABLED === '0' ? null : (
             // The demo comes first, with a finger pointing at it: a visitor (a judge) who skips the instructions
             // should land in the ready-made demo, not in a sign-up form.
             <div className="mb-4 flex flex-col items-center" data-testid="demo-cta">

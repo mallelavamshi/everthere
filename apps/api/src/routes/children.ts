@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { ChildBody } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError } from '../http';
-import { caregiverChildIds, isParentOf, requireParentOf, requireViewChild } from '../auth/access';
+import { caregiverChildIds, forbidNanny, isParentOf, requireParentOf, requireViewChild } from '../auth/access';
 import { newId } from '../lib/ids';
 import { isOwnedKey } from '../lib/mediaKeys';
 import { defaultNapsterDeleteSession, type NapsterSessionDeleter } from '../napster/sessions';
@@ -22,6 +22,7 @@ type FamilyAvatar = {
   isMine: boolean;
   /** The avatar's own face, signed for 1 hour; omitted without a photo. Never the raw key. */
   photoUrl?: string;
+  disabled?: boolean;
 };
 
 const photoUrlOf = async (env: Env, r: ChildRow) => (r.photo_key ? { photoUrl: await signMediaUrl(env, r.photo_key, MEDIA_URL_TTL_MS) } : {});
@@ -30,12 +31,12 @@ const photoUrlOf = async (env: Env, r: ChildRow) => (r.photo_key ? { photoUrl: a
 async function familyAvatarsOf(env: Env, familyId: string, userId: string): Promise<FamilyAvatar[]> {
   const { results } = await env.DB
     .prepare(
-      `SELECT a.id, a.user_id, u.name, a.parent_title, a.status, a.photo_key
+      `SELECT a.id, a.user_id, u.name, a.parent_title, a.status, a.photo_key, a.disabled_at
        FROM avatar a JOIN family_member fm ON fm.user_id = a.user_id JOIN user u ON u.id = a.user_id
-       WHERE fm.family_id = ? ORDER BY a.id`,
+       WHERE fm.family_id = ? AND a.status != 'retired' ORDER BY a.id`,
     )
     .bind(familyId)
-    .all<{ id: string; user_id: string; name: string; parent_title: string; status: string; photo_key: string | null }>();
+    .all<{ id: string; user_id: string; name: string; parent_title: string; status: string; photo_key: string | null; disabled_at: number | null }>();
   return Promise.all(
     results.map(async (a) => ({
       avatarId: a.id,
@@ -44,6 +45,7 @@ async function familyAvatarsOf(env: Env, familyId: string, userId: string): Prom
       parentTitle: a.parent_title,
       status: a.status,
       isMine: a.user_id === userId,
+      ...(a.disabled_at != null ? { disabled: true } : {}),
       ...(a.photo_key ? { photoUrl: await signMediaUrl(env, a.photo_key, MEDIA_URL_TTL_MS) } : {}),
     })),
   );
@@ -112,9 +114,20 @@ export function childRoutes(opts: { napsterDeleteSession?: NapsterSessionDeleter
     });
   });
 
-  r.post('/children', async (c) => {
+  r.post('/children', forbidNanny, async (c) => {
     const userId = c.var.userId;
     const body = ChildBody.parse(await readJson(c));
+    if (c.env.REQUIRE_PARENT_CONSENT === '1') {
+      const me = c.get('me');
+      if (me.parentConsentAt == null) {
+        // Only the first child needs it: a parent who already has a child in one of their families has been through signup.
+        const has = await c.env.DB
+          .prepare('SELECT 1 AS x FROM child c JOIN family_member fm ON fm.family_id = c.family_id WHERE fm.user_id = ? LIMIT 1')
+          .bind(userId)
+          .first();
+        if (!has) throw apiError('INVALID', "Please confirm you're the parent or guardian");
+      }
+    }
     const fam = await ensureFamily(c.env, userId);
     if (body.photoKey) assertOwnPhotoKey(body.photoKey, fam.id);
     const id = newId();

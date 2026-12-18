@@ -1,5 +1,6 @@
 import type { ApiErrorBody, ApiErrorCode } from '@everthere/shared';
 import { networkStatus } from './native';
+import { markSuspended } from './platformState';
 import { getActingToken } from './storage';
 
 export const API_TIMEOUT_MS = 15_000;
@@ -30,6 +31,20 @@ const COPY: Record<ApiCode, string> = {
   PIN_LOCKED: 'Too many tries. Please wait a little while and try again.',
   DEVICE_UNKNOWN: 'This tablet needs to be set up again',
   RATE_LIMITED: "You're going a bit fast. Take a breath and try again in a moment.",
+  QUIET_HOURS: "It's quiet hours right now.",
+  DAILY_LIMIT: "That's the number of calls set for today.",
+  NO_SUBSCRIPTION: 'EverThere needs an active plan for calls.',
+  OUT_OF_MINUTES: 'No call minutes left this month.',
+  TEST_CALLS_USED: "You've used your 3 test calls for this avatar. You can approve it now.",
+  CONFIRM_REQUIRED: 'Please confirm and try again.',
+  ACCOUNT_SUSPENDED: 'This account is paused. Please contact support.',
+  CALLS_PAUSED: 'Calls are paused for a short while. Please try again soon.',
+  FAMILY_CALLS_PAUSED: 'Calls are paused on this account. Please contact support.',
+  AVATAR_DISABLED: "This avatar isn't available right now.",
+  FAMILY_DAILY_CAP: "Today's call time is used up. Calls can start again tomorrow.",
+  DAYCARE_NOT_APPROVED: "This daycare can't start calls yet.",
+  DEMO_MINUTES_USED: "This daycare's demo minutes are used up for this month.",
+  INVITE_WRONG_EMAIL: 'This invite was sent to a different email. Please sign in with the email the invite went to.',
   INTERNAL: 'Something got tangled on our end. Please try again.',
   NETWORK: "We can't reach EverThere right now. Check your connection and try again 💛",
 };
@@ -52,6 +67,8 @@ export interface ApiInit extends Omit<RequestInit, 'body'> {
   /** Sent as a JSON body. */
   json?: unknown;
   body?: BodyInit | null;
+  /** Overrides the default 15 s timeout (a big upload part on a slow connection needs longer). */
+  timeoutMs?: number;
 }
 
 const KNOWN: ReadonlySet<string> = new Set(Object.keys(COPY));
@@ -81,12 +98,12 @@ async function once(path: string, init: ApiInit, token: string | null): Promise<
   }
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? API_TIMEOUT_MS);
   const outer = init.signal;
   const onOuterAbort = () => ctrl.abort();
   outer?.addEventListener('abort', onOuterAbort);
   try {
-    const { json: _json, ...rest } = init;
+    const { json: _json, timeoutMs: _timeoutMs, ...rest } = init;
     return await fetch(urlFor(path), { ...rest, body, headers, signal: ctrl.signal });
   } catch (e) {
     // The caller cancelled (e.g. TanStack Query dropped the request): not a connectivity problem.
@@ -118,7 +135,12 @@ export async function api<T = unknown>(path: string, init: ApiInit = {}): Promis
     res = await once(path, init, await fetchToken({ skipCache: true }));
   }
   networkStatus.reportSuccess();
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) {
+    const err = await toError(res);
+    // A paused account: the whole app gives way to the paused screen.
+    if (err.code === 'ACCOUNT_SUSPENDED') markSuspended();
+    throw err;
+  }
   if (res.status === 204) return undefined as T;
   try {
     return (await res.json()) as T;

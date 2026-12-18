@@ -153,6 +153,16 @@ describe('errorView (friendly full-screen states)', () => {
     expect(t.title).toBe("This test call can't start just yet");
     expect(t.retry).toBe(true);
   });
+  it("TEST_CALLS_USED says the real reason (the server's words), with no Try again (final review I2)", () => {
+    const v = errorView('TEST_CALLS_USED', { mode: 'test', message: "You've used your 3 test calls for this avatar. You can approve it now." });
+    expect(v.body).toBe("You've used your 3 test calls for this avatar. You can approve it now.");
+    expect(v.title).not.toMatch(/getting ready|just yet/i);
+    expect(v.retry).toBe(false);
+    expect(errorView('TEST_CALLS_USED', { mode: 'test' }).body).toMatch(/approve/);
+  });
+  it('a parent without a plan is never promised a free trial on the call screen (final review I6)', () => {
+    expect(errorView('NO_SUBSCRIPTION', { mode: 'test' }).body).not.toMatch(/trial|free/i);
+  });
   it('anything else falls back to the generic tangle with retry', () => {
     const v = errorView('INTERNAL', who);
     expect(v.asset).toBe('empty.error');

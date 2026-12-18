@@ -12,6 +12,7 @@ import { SignIn } from '../src/features/onboarding/SignIn';
 import { TryDemoSheet } from '../src/features/onboarding/TryDemoSheet';
 import { TimezonePicker } from '../src/features/onboarding/TimezonePicker';
 import { setTokenGetter } from '../src/lib/api';
+import { qk } from '../src/lib/queries';
 import { getDevice, clearDevice } from '../src/lib/storage';
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
@@ -31,8 +32,8 @@ function fakeOps(over: Partial<AuthOps> = {}): AuthOps {
     ...over,
   };
 }
-const wrap = (ui: React.ReactNode, ops: AuthOps, at = '/onboarding/signup') => (
-  <QueryClientProvider client={new QueryClient()}>
+const wrap = (ui: React.ReactNode, ops: AuthOps, at = '/onboarding/signup', client = new QueryClient()) => (
+  <QueryClientProvider client={client}>
     <AuthOpsProvider value={ops}>
       <MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter>
     </AuthOpsProvider>
@@ -395,12 +396,44 @@ describe('ParentStart', () => {
     // The native picker sets the whole date at once.
     fireEvent.change(screen.getByLabelText(/birthday/i), { target: { value: `${y}-01-01` } });
     expect(await screen.findByText(/3 years old 🎂|2 years old 🎂/)).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /parent or guardian/i }));
     await user.click(screen.getByRole('button', { name: /continue/i }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/api/children'))).toBe(true));
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(urls.findIndex((u) => u.endsWith('/api/families'))).toBeLessThan(urls.findIndex((u) => u.endsWith('/api/children')));
     const child = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/api/children'))!;
     expect(JSON.parse(child[1].body)).toMatchObject({ name: 'Mia', birthday: `${y}-01-01` });
+  });
+
+  it('needs the parent or guardian checkbox, then records consent before creating the child', async () => {
+    const { ParentStart } = await import('../src/features/onboarding/ParentStart');
+    const user = userEvent.setup();
+    render(wrap(<ParentStart />, fakeOps(), '/onboarding/parent/start'));
+    const box = screen.getByRole('checkbox', { name: "I'm my child's parent or guardian. I agree that during calls my child's voice is processed so the avatar can respond." });
+    await user.type(screen.getByLabelText(/first name/i), 'Mia');
+    fireEvent.change(screen.getByLabelText(/birthday/i), { target: { value: '2022-03-04' } });
+    expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: "I'm Mia's parent or guardian. I agree that during calls Mia's voice is processed so the avatar can respond." })).toBe(box);
+    await user.click(box);
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/api/children'))).toBe(true));
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    const c = urls.findIndex((u) => u.endsWith('/api/me/consent'));
+    expect(c).toBeGreaterThanOrEqual(0);
+    expect(c).toBeLessThan(urls.findIndex((u) => u.endsWith('/api/children')));
+    expect(fetchMock.mock.calls[c]![1].method).toBe('POST');
+  });
+
+  it('skips the checkbox for a parent who already consented', async () => {
+    const { ParentStart } = await import('../src/features/onboarding/ParentStart');
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    client.setQueryData(qk.me(), { user: { id: 'u', name: 'D', email: 'd@e', isDemo: false, parentConsentAt: 123 }, roles: { parent: true, adminOrgs: [], teacherOrgs: [], homeCaregiverFamilies: [] } });
+    render(wrap(<ParentStart />, fakeOps(), '/onboarding/parent/start', client));
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await user.type(screen.getByLabelText(/first name/i), 'Mia');
+    fireEvent.change(screen.getByLabelText(/birthday/i), { target: { value: '2022-03-04' } });
+    expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled();
   });
 
   it('birthday picker: opens about 3 years back, max today, min 12 years ago (device test M-5)', async () => {
@@ -428,6 +461,7 @@ describe('ParentStart', () => {
     render(wrap(<ParentStart />, fakeOps(), '/onboarding/parent/start'));
     await user.type(screen.getByLabelText(/first name/i), 'Mia');
     fireEvent.change(screen.getByLabelText(/birthday/i), { target: { value: '2022-03-04' } });
+    await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: /continue/i }));
     expect(await screen.findByText(/tangled/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
@@ -468,6 +502,90 @@ describe('DaycareStart', () => {
     await waitFor(async () => expect(await getDevice()).toEqual({ orgId: 'org-1', deviceId: 'dev-1' }));
     const org = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/api/orgs'))!;
     expect(JSON.parse(org[1].body)).toMatchObject({ name: 'Little Acorns', address: '1 Oak Way' });
+  });
+});
+
+describe('DaycareStart registration details', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  beforeEach(async () => {
+    setTokenGetter(null);
+    await clearDevice();
+    fetchMock = vi.fn(async (url: string) => (url.endsWith('/api/orgs') ? json({ id: 'org-1' }, 201) : json({})));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+  const orgPosts = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/orgs'));
+
+  async function fill(user: ReturnType<typeof userEvent.setup>, extra: { website?: string; phone?: string } = {}) {
+    await user.type(screen.getByLabelText(/daycare name/i), 'Little Acorns');
+    await user.type(screen.getByLabelText('Licence number'), 'TX-12345');
+    await user.selectOptions(screen.getByLabelText('State'), 'TX');
+    await user.type(screen.getByLabelText('Phone'), extra.phone ?? '(512) 555-0100');
+    if (extra.website) await user.type(screen.getByLabelText(/website/i), extra.website);
+    await user.type(screen.getByLabelText(/director/i), 'Dana Director');
+  }
+
+  it('registration sends licence and state', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await fill(user, { website: 'sunnyacorns.com' });
+    expect(screen.getByRole('option', { name: 'Texas' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'District of Columbia' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByRole('heading', { name: /create your first classroom/i })).toBeInTheDocument();
+    expect(JSON.parse(orgPosts()[0]![1].body)).toMatchObject({
+      name: 'Little Acorns',
+      licenceNumber: 'TX-12345',
+      state: 'TX',
+      phone: '(512) 555-0100',
+      website: 'https://sunnyacorns.com',
+      directorName: 'Dana Director',
+    });
+  });
+
+  it('asks for the missing details in plain words and sends nothing', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await user.type(screen.getByLabelText(/daycare name/i), 'Little Acorns');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByText('Please add your licence number.')).toBeInTheDocument();
+    expect(screen.getByText('Please choose your state.')).toBeInTheDocument();
+    expect(screen.getByText('Please add a phone number.')).toBeInTheDocument();
+    expect(screen.getByText("Please add the director's name.")).toBeInTheDocument();
+    expect(orgPosts()).toHaveLength(0);
+  });
+
+  it('checks the phone number and the website', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await fill(user, { phone: '555-01', website: 'not a site' });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByText('Please check the phone number.')).toBeInTheDocument();
+    expect(screen.getByText('That website address doesn’t look right.')).toBeInTheDocument();
+    expect(orgPosts()).toHaveLength(0);
+  });
+
+  it('on the hackathon stack the details are optional and left out when empty', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '1');
+    const { DaycareStart } = await import('../src/features/onboarding/DaycareStart');
+    const user = userEvent.setup();
+    render(wrap(<DaycareStart />, fakeOps(), '/onboarding/daycare/start'));
+    await user.type(screen.getByLabelText(/daycare name/i), 'Little Acorns');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByRole('heading', { name: /create your first classroom/i })).toBeInTheDocument();
+    const body = JSON.parse(orgPosts()[0]![1].body);
+    expect(body).not.toHaveProperty('licenceNumber');
+    expect(body).not.toHaveProperty('state');
+    expect(body).not.toHaveProperty('website');
   });
 });
 

@@ -41,7 +41,7 @@ meRoutes.get('/me', async (c) => {
   }
 
   return c.json({
-    user: { id: me.id, name: me.name, email: me.email, isDemo: me.isDemo === 1 },
+    user: { id: me.id, name: me.name, email: me.email, isDemo: me.isDemo === 1, parentConsentAt: me.parentConsentAt ?? null },
     roles: {
       parent: fam.length > 0,
       adminOrgs: orgs.filter((o) => o.role === 'admin').map(({ id, name }) => ({ id, name })),
@@ -49,4 +49,13 @@ meRoutes.get('/me', async (c) => {
       homeCaregiverFamilies,
     },
   });
+});
+
+/** The parent or guardian confirmed they agree to their child's voice being processed on calls. Keeps the first time. */
+meRoutes.post('/me/consent', async (c) => {
+  const me = c.get('me');
+  const now = Date.now();
+  await c.env.DB.prepare('UPDATE user SET parent_consent_at = ? WHERE id = ? AND parent_consent_at IS NULL').bind(now, me.id).run();
+  const row = await c.env.DB.prepare('SELECT parent_consent_at FROM user WHERE id = ?').bind(me.id).first<{ parent_consent_at: number | null }>();
+  return c.json({ parentConsentAt: row?.parent_consent_at ?? now });
 });

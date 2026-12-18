@@ -4,6 +4,7 @@ import type { AppEnv } from '../env';
 import { apiError, readJson } from '../http';
 import { requireAdminOf, requireMemberOf } from '../auth/access';
 import { newId } from '../lib/ids';
+import { ensureDaycareDemo } from '../services/daycareDemo';
 
 export const classroomRoutes = new Hono<AppEnv>();
 
@@ -74,6 +75,9 @@ classroomRoutes.post('/orgs/:id/classrooms', async (c) => {
     .prepare('INSERT INTO classroom (id, org_id, name, emoji) VALUES (?, ?, ?, ?)')
     .bind(row.id, row.org_id, row.name, row.emoji)
     .run();
+  // A daycare's first classroom is where its demo child sits: complete the demo now (never fails the request).
+  const rooms = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM classroom WHERE org_id = ?').bind(orgId).first<{ n: number }>();
+  if (rooms?.n === 1) await ensureDaycareDemo(c.env, orgId, Date.now());
   return c.json(view(row, []), 201);
 });
 

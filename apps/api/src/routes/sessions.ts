@@ -5,6 +5,8 @@ import {
   buildSessionContext,
   CheckinBody,
   FlagBody,
+  LIMITS,
+  ReportBody,
   StartSessionBody,
   type PlanInput,
   type SessionContextView,
@@ -12,6 +14,7 @@ import {
 } from '@everthere/shared';
 import type { AppEnv, Env } from '../env';
 import { apiError, readJson } from '../http';
+import { recordOps } from '../services/ops';
 import { newId } from '../lib/ids';
 import { childClientId } from '../lib/clientIds';
 import { napster as makeNapster, NapsterError } from '../napster/client';
@@ -43,6 +46,12 @@ import {
   type SessionNapster,
   type SessionRow,
 } from '../services/sessions';
+import { loadStories } from '../services/profile';
+import { assertRulesAllow } from '../services/rules';
+import { assertCallAllowed } from '../services/gates';
+import { demoAllowanceOfFamily, MIN_DEMO_CALL_MS } from '../services/daycareDemo';
+import { alertCallRefused, assertCanCall, familyOfChild, planRefusalOf } from '../services/billing';
+import { afterResponse, notifier, notifyCallStarted, requestNotifier, type PushSender } from '../services/notify';
 
 type C = Context<AppEnv>;
 
@@ -73,7 +82,7 @@ async function sessionOr404(c: C): Promise<SessionRow> {
   return s;
 }
 
-export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
+export function sessionRoutes(opts: { napster?: SessionNapster; push?: PushSender } = {}) {
   const r = new Hono<AppEnv>();
   const client = (env: Env): SessionNapster => opts.napster ?? makeNapster(env.NAPSTER_API_KEY);
 
@@ -96,23 +105,49 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     const dailyLimit = await creditGuard.dailyLimitFor(env, actor);
     const setup = await loadSessionSetup(env, b.childId, b.avatarId, now);
     if (!setup?.agentId) throw apiError('INVALID', 'Avatar is not ready yet');
+    // The org is recorded on the row (for display and the tablet's scope), but it never decides the rules on its own:
+    // a parent calling their own child is a family call even through a daycare path (an org the parent runs, or a
+    // classroom tablet they act on). Only real teacher and shared-tablet calls by non-parents follow the daycare's.
     const orgId = actingOrg ?? (await daycareOrgOf(env, actor, b.childId));
+    const familyCall = orgId == null || (await isParentOf(env, actor, b.childId));
+    await assertCallAllowed(env, { childId: b.childId, avatarId: b.avatarId, orgId, familyCall, kind: 'child', now });
+    // Parent rules apply to family calls only (parents, nannies); a daycare teacher's calls are the daycare's own.
+    let maxCallMs = familyCall ? (await assertRulesAllow(env, b.childId, now)).maxCallMs : LIMITS.sessionMaxMs;
+    // Every child call needs the family's plan and uses its minutes (BILLING_ENABLED only), daycare teacher calls
+    // included: a daycare has no minutes of its own.
+    {
+      const familyId = await familyOfChild(env, b.childId);
+      if (familyId) {
+        try {
+          await assertCanCall(env, familyId, now);
+          // A demo call can't run past the demo minutes left (never shorter than a minute).
+          const demo = await demoAllowanceOfFamily(env, familyId, now);
+          if (demo) maxCallMs = Math.min(maxCallMs, Math.max(MIN_DEMO_CALL_MS, (demo.included - demo.used) * 1000));
+        } catch (e) {
+          // The parents get a one-tap fix (buy minutes, or start the plan), whoever was refused.
+          const refusal = await planRefusalOf(e);
+          if (refusal) await afterResponse(c, () => alertCallRefused(env, familyId, b.childId, actor, refusal, now, notifier(env, opts.push)));
+          throw e;
+        }
+      }
+    }
     // Never the raw child id (seeded ids contain dots): a stable derived id, asserted against Napster's pattern.
     const externalClientId = await childClientId(b.childId);
     // Task 32: the avatar knows why it was called and who is with the child from its first word.
-    const situation = await loadCallSituation(env, { reason: b.reason, caregiver_user_id: actor, org_id: orgId ?? null });
+    // A parent is never introduced as "their teacher": their call is set at home, by first name.
+    const situation = await loadCallSituation(env, { reason: b.reason, caregiver_user_id: actor, org_id: familyCall ? null : orgId });
 
     // 3. Claim the child's slot atomically (also re-checks the daily limit, so parallel starts can't overshoot it).
     const sessionId = newId();
     const ins = await env.DB
       .prepare(
-        `INSERT INTO comfort_session (id, child_id, avatar_id, caregiver_user_id, org_id, reason, started_at, status, kind)
-         SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', 'child'
+        `INSERT INTO comfort_session (id, child_id, avatar_id, caregiver_user_id, org_id, reason, started_at, status, kind, max_call_ms)
+         SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', 'child', ?
          WHERE NOT EXISTS (${ACTIVE_FOR_CHILD_SQL})
            AND (${creditGuard.DAILY_COUNT_SQL}) < ?`,
       )
       .bind(
-        sessionId, b.childId, b.avatarId, actor, orgId, b.reason, now,
+        sessionId, b.childId, b.avatarId, actor, orgId, b.reason, now, maxCallMs,
         b.childId, now - STALE_SESSION_MS,
         actor, creditGuard.utcDayStart(now), dailyLimit,
       )
@@ -142,6 +177,7 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
         .run();
       if (busy) throw apiError('AVATARS_BUSY', 'All avatars are busy, try again in a moment');
       console.error('createConnection failed', sessionId, e);
+      await recordOps(env, { source: 'napster', kind: 'createConnection_failed', statusCode: e instanceof NapsterError ? e.status : undefined, route: c.req.routePath });
       throw apiError('INTERNAL', 'Could not start the session');
     }
 
@@ -170,7 +206,9 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       await dropConnection();
       throw apiError('INVALID', 'The session was ended while it was starting');
     }
-    return c.json({ sessionId, token: conn.token });
+    // Parents hear that a family call started (after the response; never breaks the start).
+    if (familyCall) await afterResponse(c, () => notifyCallStarted(env, sessionId, notifier(env, opts.push)));
+    return c.json({ sessionId, token: conn.token, maxCallMs });
   });
 
   r.get('/sessions/:id/context', async (c) => {
@@ -184,7 +222,8 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
     // Anyone who may read the context may get the song: the avatar sings it in the call anyway.
     const song = songOf(setup.plan);
     const situation = await loadCallSituation(c.env, s);
-    const view: SessionContextView = { systemMessage: buildSessionContext(setup.plan, situation), ...(song ? { song } : {}) };
+    const stories = await loadStories(c.env, s.child_id);
+    const view: SessionContextView = { systemMessage: buildSessionContext(setup.plan, situation), ...(song ? { song } : {}), stories };
     return c.json(view);
   });
 
@@ -200,7 +239,21 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       .prepare('INSERT INTO session_flag (id, session_id, source, category, quote, severity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, s.id, b.source, b.category, b.quote, b.severity, Date.now())
       .run();
-    if (s.kind === 'child') await notifyFlag(c.env, s.id, { category: b.category, severity: b.severity, quote: b.quote });
+    if (s.kind === 'child') await notifyFlag(c.env, s.id, { category: b.category, severity: b.severity, quote: b.quote }, requestNotifier(c, opts.push));
+    return c.json({ id });
+  });
+
+  // A parent reports something the avatar said: a low-severity flag the family can see; nobody else may.
+  r.post('/sessions/:id/report', async (c) => {
+    const s = await sessionOr404(c);
+    if (!s.child_id || !(await isParentOf(c.env, c.var.userId, s.child_id))) throw notFound();
+    const b = ReportBody.parse(await readJson(c));
+    const id = newId();
+    // session_flag has no note column: a note rides along after the quote.
+    await c.env.DB
+      .prepare("INSERT INTO session_flag (id, session_id, source, category, quote, severity, created_at) VALUES (?, ?, 'manual', 'reported', ?, 'low', ?)")
+      .bind(id, s.id, b.note ? `${b.quote}\n\nParent's note: ${b.note}` : b.quote, Date.now())
+      .run();
     return c.json({ id });
   });
 
@@ -257,14 +310,17 @@ export function sessionRoutes(opts: { napster?: SessionNapster } = {}) {
       ? c.var.actingOrgId != null && (await canViewChildInOrg(c.env, actor, childId, c.var.actingOrgId))
       : await canViewChild(c.env, actor, childId);
     if (!allowed) throw apiError('FORBIDDEN', 'No access to this child');
-    return c.json(await listForChild(c.env, childId, cursor, c.var.actingUserId ? c.var.actingOrgId : undefined));
+    // A parent's own reports show only to the child's parents, on their own sign-in (never on a shared tablet).
+    const forParent = !c.var.actingUserId && (await isParentOf(c.env, c.var.userId, childId));
+    return c.json(await listForChild(c.env, childId, cursor, c.var.actingUserId ? c.var.actingOrgId : undefined, forParent));
   });
 
   r.get('/sessions/:id', async (c) => {
     const s = await sessionOr404(c);
     const actor = actorOf(c);
     if (!inActingScope(c, s) || !(await canSeeSummary(c.env, actor, s.id))) throw notFound();
-    const d = await sessionDetail(c.env, s.id);
+    const forParent = !c.var.actingUserId && s.child_id != null && (await isParentOf(c.env, c.var.userId, s.child_id));
+    const d = await sessionDetail(c.env, s.id, forParent);
     if (!d) throw notFound();
     const view = { ...d.view, caregiverNote: s.caregiver_note };
     if (!(await canReadTranscript(c.env, actor, s.id))) return c.json(view);

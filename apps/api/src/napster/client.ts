@@ -132,6 +132,31 @@ export function napster(apiKey: string, opts: NapsterOptions = {}) {
   return {
     createCompanion: (b: { description: string; firstName?: string; lastName?: string; pictureUrl?: string; videoUrl?: string; version: 'v1' | 'v2' }) =>
       call<{ id: string }>('POST', '/companions', b),
+    /** Digital twin from a photo (+ optional video/voice): POST /public/digital-twins. Errors: CompanionV2NotEnabled (400), DigitalTwinConsentRequired (403). */
+    createDigitalTwin: (b: {
+      firstName: string;
+      lastName: string;
+      description: string;
+      gender: 'male' | 'female' | 'nonBinary';
+      ethnicity: string;
+      externalClientId: string;
+      pictureUrl?: string;
+      videoUrl?: string;
+      voiceUrl?: string;
+      version: 'v1' | 'v2';
+      tags?: Record<string, string>;
+    }) => call<{ id: string }>('POST', '/digital-twins', b),
+    /** GET /public/companions/ethnicities; tolerates string[], {name|value|id}[] and {items:[...]}. */
+    async listEthnicities(): Promise<string[]> {
+      const r = await call<unknown>('GET', '/companions/ethnicities');
+      const list = Array.isArray(r) ? r : Array.isArray((r as { items?: unknown } | undefined)?.items) ? (r as { items: unknown[] }).items : [];
+      const out: string[] = [];
+      for (const x of list) {
+        const v = typeof x === 'string' ? x : x && typeof x === 'object' ? ((x as Record<string, unknown>).name ?? (x as Record<string, unknown>).value ?? (x as Record<string, unknown>).id) : undefined;
+        if (typeof v === 'string' && v) out.push(v);
+      }
+      return out;
+    },
     getCompanion: (id: string) => call<Record<string, unknown> & { id: string }>('GET', `/companions/${enc(id)}`),
     listStockCompanions: (q: { search?: string; gender?: string; ethnicity?: string; pageIndex?: number; pageSize?: number } = {}) => {
       const qs = new URLSearchParams();

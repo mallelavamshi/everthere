@@ -304,6 +304,47 @@ describe('timers', () => {
   });
 });
 
+describe('goodbye timing', () => {
+  const goodbye = (h: ReturnType<typeof makeSdk>['h']) =>
+    h.inst.sendCommand.mock.calls.map(([c]) => c as { type: string; data?: { text?: string; role?: string; trigger_response?: boolean } }).filter((c) => c.data?.text?.includes('almost time to say goodbye'));
+
+  it('goodbye system message is sent at maxCallMs - 60s, and the call ends at maxCallMs', async () => {
+    vi.useFakeTimers();
+    const start = vi.fn(async () => ({ sessionId: 's1', token: 't', maxCallMs: 300_000 }));
+    const { r, h, request } = await setup({ start });
+    await ready(h);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300_000 - 60_000 - 50);
+    });
+    expect(goodbye(h)).toHaveLength(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    const sent = goodbye(h);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.data).toMatchObject({ role: 'system', trigger_response: true });
+    expect(sent[0]!.data!.text).toBe("It's almost time to say goodbye. Help your little one say a warm goodbye now.");
+    expect(r.result.current.state).toBe('live');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(r.result.current.state).toBe('ended');
+    expect(r.result.current.ctx.endReason).toBe('max');
+    expect(calls(request, '/sessions/s1/end')).toHaveLength(1);
+    expect(goodbye(h)).toHaveLength(1);
+  });
+
+  it('falls back to LIMITS.sessionMaxMs when the start response has no maxCallMs', async () => {
+    vi.useFakeTimers();
+    const { h } = await setup();
+    await ready(h);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIMITS.sessionMaxMs - 60_000 + 10);
+    });
+    expect(goodbye(h)).toHaveLength(1);
+  });
+});
+
 describe('ending', () => {
   it('the Android pause event (e.g. the RECORD_AUDIO permission dialog) does NOT end the call', async () => {
     const { r, h, request } = await setup();

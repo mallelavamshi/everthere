@@ -18,13 +18,6 @@ const TONES: { value: Tone; label: string; icon: string }[] = [
   { value: 'soothing', label: 'Soothing', icon: '🌙' },
 ];
 const sticker = (asset: 'sticker.bunny' | 'sticker.dino' | 'sticker.heart') => <Illustration asset={asset} size={22} alt="" />;
-const FAVORITES: ChipSuggestion[] = [
-  { label: 'Bunny', icon: sticker('sticker.bunny') },
-  { label: 'Dinos', icon: sticker('sticker.dino') },
-  { label: 'Trucks', icon: '🚚' },
-  { label: 'Princesses', icon: '👑' },
-  { label: 'Bubbles', icon: '🫧' },
-];
 const PHRASES: ChipSuggestion[] = [
   { label: "I'm here with you" },
   { label: "You're safe" },
@@ -43,22 +36,18 @@ interface Draft {
   parentTitle: string;
   tone: Tone;
   nicknames: string[];
-  favorites: string[];
   phrases: string[];
   songTitle: string;
   songLyrics: string;
-  neverTopics: string[];
 }
 
 const fromPlan = (p: PlanView): Draft => ({
   parentTitle: p.parentTitle,
   tone: p.tone,
   nicknames: p.nicknames,
-  favorites: p.favorites,
   phrases: p.phrases,
   songTitle: p.songTitle ?? '',
   songLyrics: p.songLyrics ?? '',
-  neverTopics: p.neverTopics,
 });
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
@@ -72,7 +61,7 @@ function validate(d: Draft, childName: string): Errors {
   else if (title.length > LIMITS.parentTitle) e.parentTitle = `Keep it to ${LIMITS.parentTitle} characters.`;
   if (d.songTitle.length > LIMITS.songTitle) e.songTitle = `The title can be up to ${LIMITS.songTitle} characters.`;
   if (d.songLyrics.length > LIMITS.lyrics) e.songLyrics = `Lyrics can be up to ${LIMITS.lyrics} characters (yours has ${d.songLyrics.length}).`;
-  for (const k of ['nicknames', 'favorites', 'phrases', 'neverTopics'] as const) {
+  for (const k of ['nicknames', 'phrases'] as const) {
     if (d[k].length > LIMITS.list || d[k].some((v) => v.length > LIMITS.item)) e[k] = `Up to ${LIMITS.list} chips, ${LIMITS.item} characters each.`;
   }
   return e;
@@ -82,11 +71,9 @@ const toBody = (d: Draft, todayNote: string | null | undefined): PlanInput => ({
   parentTitle: d.parentTitle.trim(),
   tone: d.tone,
   nicknames: d.nicknames,
-  favorites: d.favorites,
   phrases: d.phrases,
   songTitle: d.songTitle.trim() || undefined,
   songLyrics: d.songLyrics.trim() || undefined,
-  neverTopics: d.neverTopics,
   // The PUT replaces everything, so keep today's note as it is.
   todayNote: todayNote ?? undefined,
 });
@@ -264,7 +251,7 @@ function PlanForm({ plan, childId, avatarId, childName, canTest, goBack }: { pla
 
   return (
     <Screen
-      title={`${childName}'s comfort plan`}
+      title={`${childName} & me`}
       back={() => requestLeave(goBack)}
       footer={
         <div className="flex gap-2">
@@ -281,7 +268,7 @@ function PlanForm({ plan, childId, avatarId, childName, canTest, goBack }: { pla
     >
       <div className="flex flex-col gap-5 pb-2">
         <header>
-          <h2 className="text-[22px] font-semibold leading-tight">How do you comfort {childName}?</h2>
+          <h2 className="text-[22px] font-semibold leading-tight">You and {childName}</h2>
           <p className="mt-0.5 text-[14px] text-mutedText">Tap or type. Your avatar learns your little ways.</p>
         </header>
 
@@ -300,8 +287,6 @@ function PlanForm({ plan, childId, avatarId, childName, canTest, goBack }: { pla
             onChange={(v) => set('tone', v)}
           />
         </div>
-
-        <ChipInput label="Favorite things" values={draft.favorites} onChange={(v) => set('favorites', v)} suggestions={FAVORITES} placeholder="Bunnies, trains…" error={err('favorites')} />
 
         <ChipInput label="Comfort phrases" values={draft.phrases} onChange={(v) => set('phrases', v)} suggestions={PHRASES} placeholder="Words you always say" error={err('phrases')} />
 
@@ -328,7 +313,16 @@ function PlanForm({ plan, childId, avatarId, childName, canTest, goBack }: { pla
           />
         </section>
 
-        <ChipInput label="Never talk about" tone="coral" values={draft.neverTopics} onChange={(v) => set('neverTopics', v)} placeholder="Something tender or scary" error={err('neverTopics')} />
+        <button
+          type="button"
+          onClick={() => requestLeave(() => navigate(`/parent/children/${childId}/about`))}
+          className="flex min-h-[44px] w-full items-center justify-between rounded-full border-2 border-ink bg-cream px-4 text-[15px] font-semibold active:bg-sun/40"
+        >
+          <span>
+            <span aria-hidden="true">📝 </span>About {childName}: what {childName} loves, memories, stories
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
 
         <LockedRules />
       </div>
@@ -356,7 +350,7 @@ function PlanForm({ plan, childId, avatarId, childName, canTest, goBack }: { pla
           </div>
         }
       >
-        <p className="pb-2 text-[16px] leading-relaxed">Your changes to {childName}'s comfort plan haven't been saved yet.</p>
+        <p className="pb-2 text-[16px] leading-relaxed">Your changes to {childName} & me haven't been saved yet.</p>
       </Sheet>
     </Screen>
   );
@@ -398,7 +392,7 @@ export function ComfortPlan() {
   }
   if (plan.isPending || children.isPending) {
     return (
-      <Screen title="Comfort plan" back={goBack}>
+      <Screen title="Together" back={goBack}>
         <div className="flex flex-col gap-4 pt-2">
           <Skeleton shape="line" width={240} height={28} />
           <Skeleton shape="chip" count={3} />

@@ -129,6 +129,18 @@ describe('a new visit to the web demo starts signed out', () => {
 });
 
 describe('Welcome puts the demo first', () => {
+  it('hides "Try the demo" when VITE_DEMO_ENABLED is "0" (production build)', async () => {
+    vi.stubEnv('VITE_DEMO_ENABLED', '0');
+    try {
+      auth.userId = null;
+      render(tree());
+      expect(await screen.findByRole('button', { name: /I'm a parent/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Try the demo/ })).toBeNull();
+      expect(screen.queryByTestId('demo-cta')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('signed out: a big "Try the demo" with a pointing finger sits above the parent and daycare doors', async () => {
     auth.userId = null;
     render(tree());

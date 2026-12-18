@@ -1,4 +1,5 @@
-import type { Env } from '../env';
+import type { MiddlewareHandler } from 'hono';
+import type { AppEnv, Env } from '../env';
 import { apiError } from '../http';
 
 type E = Pick<Env, 'DB'>;
@@ -13,6 +14,8 @@ type E = Pick<Env, 'DB'>;
  *    to that same classroom's org;
  *  - admin:   org_member(role=admin) of an org the child has a daycare connection to;
  *  - home:    connection(kind='home', caregiver_user_id = user).
+ * A suspended daycare (org.status) gives its staff no access at all: the teacher and admin paths, isAdminOf and
+ * memberRole all exclude it. Only GET /orgs/:id reads membership with `includeSuspended`, so the app can say why.
  */
 
 // Each SELECT yields (child_id, org_id, ta = transcript_access, kind) for one caregiver path; `?` = user id.
@@ -23,10 +26,12 @@ const TEACHER_PATH = `
   JOIN classroom_child cc ON cc.classroom_id = cl.id
   JOIN connection cn ON cn.child_id = cc.child_id AND cn.kind = 'daycare' AND cn.org_id = cl.org_id
   JOIN org_member om ON om.org_id = cl.org_id AND om.user_id = cs.user_id AND om.role IN ('teacher', 'admin')
+  JOIN org o ON o.id = cl.org_id AND o.status != 'suspended'
   WHERE cs.user_id = ?`;
 const ADMIN_PATH = `
   SELECT cn.child_id AS child_id, cn.org_id AS org_id, cn.transcript_access AS ta, 'daycare' AS kind
   FROM org_member om
+  JOIN org o ON o.id = om.org_id AND o.status != 'suspended'
   JOIN connection cn ON cn.org_id = om.org_id AND cn.kind = 'daycare'
   WHERE om.user_id = ? AND om.role = 'admin'`;
 const HOME_PATH = `
@@ -51,15 +56,24 @@ export function isParentOf(env: E, userId: string, childId: string): Promise<boo
 }
 
 export function isAdminOf(env: E, userId: string, orgId: string): Promise<boolean> {
-  return exists(env, `SELECT 1 FROM org_member WHERE org_id = ? AND user_id = ? AND role = 'admin' LIMIT 1`, orgId, userId);
+  return exists(
+    env,
+    `SELECT 1 FROM org_member om JOIN org o ON o.id = om.org_id AND o.status != 'suspended'
+     WHERE om.org_id = ? AND om.user_id = ? AND om.role = 'admin' LIMIT 1`,
+    orgId,
+    userId,
+  );
 }
 
 export type OrgRole = 'admin' | 'teacher';
 
 /** The user's role in the org, or null when not a member. */
-export async function memberRole(env: E, userId: string, orgId: string): Promise<OrgRole | null> {
+export async function memberRole(env: E, userId: string, orgId: string, includeSuspended = false): Promise<OrgRole | null> {
   const row = await env.DB
-    .prepare('SELECT role FROM org_member WHERE org_id = ? AND user_id = ?')
+    .prepare(
+      `SELECT om.role FROM org_member om JOIN org o ON o.id = om.org_id
+       WHERE om.org_id = ? AND om.user_id = ?${includeSuspended ? '' : " AND o.status != 'suspended'"}`,
+    )
     .bind(orgId, userId)
     .first<{ role: OrgRole }>();
   return row?.role ?? null;
@@ -183,8 +197,8 @@ export async function requireParentOf(env: E, userId: string, childId: string): 
 export async function requireAdminOf(env: E, userId: string, orgId: string): Promise<void> {
   if (!(await isAdminOf(env, userId, orgId))) forbid('Not an admin of this organization');
 }
-export async function requireMemberOf(env: E, userId: string, orgId: string): Promise<OrgRole> {
-  const role = await memberRole(env, userId, orgId);
+export async function requireMemberOf(env: E, userId: string, orgId: string, opts: { includeSuspended?: boolean } = {}): Promise<OrgRole> {
+  const role = await memberRole(env, userId, orgId, opts.includeSuspended);
   if (!role) forbid('Not a member of this organization');
   return role;
 }
@@ -200,3 +214,17 @@ export async function requireReadTranscript(env: E, userId: string, sessionId: s
 export async function requireSeeSummary(env: E, userId: string, sessionId: string): Promise<void> {
   if (!(await canSeeSummary(env, userId, sessionId))) forbid('No access to this session');
 }
+
+/** A parent-made nanny login (has a nanny_login row). */
+export function isNanny(env: E, userId: string): Promise<boolean> {
+  return exists(env, 'SELECT 1 FROM nanny_login WHERE user_id = ? LIMIT 1', userId);
+}
+
+/**
+ * Refuses a nanny login (FORBIDDEN): she looks after the children she was given and nothing more, so she can't make a
+ * family, child, org or avatar, or redeem or send invites (which could make her a parent somewhere).
+ */
+export const forbidNanny: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (await isNanny(c.env, c.var.userId)) throw apiError('FORBIDDEN', "A nanny login can't do that");
+  await next();
+};

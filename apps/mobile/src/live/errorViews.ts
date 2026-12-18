@@ -1,4 +1,5 @@
 import type { AssetKey } from '../assets/manifest';
+import { friendlyMessage } from '../lib/api';
 import type { AppPlatform } from '../lib/platform';
 
 export interface ErrorViewInput {
@@ -7,6 +8,10 @@ export interface ErrorViewInput {
   parentTitle?: string;
   /** Where the app runs: permission help points at the browser, iOS Settings or Android app settings (the default). */
   platform?: AppPlatform;
+  /** The server's own message for the failure, used where it names the child (quiet hours, daily limit) or the test-call cap. */
+  message?: string;
+  /** Who is looking: a parent can fix a plan problem, a nanny can only ask. Defaults to parent for test calls, else nanny. */
+  audience?: 'parent' | 'nanny';
 }
 
 export interface ErrorView {
@@ -51,6 +56,35 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
             body: 'Only one comfort call can run at a time. Check the other tablet or phone, then try again.',
             retry: false,
           };
+    case 'QUIET_HOURS':
+      return {
+        asset: 'empty.resting',
+        title: 'Calls are resting for now',
+        body: who.message?.trim() || `It's quiet hours for ${child === 'This little one' ? 'your little one' : child} right now.`,
+        retry: false,
+      };
+    case 'DAILY_LIMIT':
+      return {
+        asset: 'empty.resting',
+        title: 'That is all the calls for today',
+        body: who.message?.trim() || `${child === 'This little one' ? 'Your little one' : child} has had all the calls set for today.`,
+        retry: false,
+      };
+    // The owner's switches (calls paused, family or avatar off, daily cap, daycare not approved, demo minutes).
+    case 'CALLS_PAUSED':
+      return { asset: 'empty.resting', title: 'Calls are resting for now', body: friendlyMessage(code), retry: true };
+    case 'FAMILY_CALLS_PAUSED':
+      return { asset: 'empty.resting', title: 'Calls are paused', body: friendlyMessage(code), retry: false };
+    case 'AVATAR_DISABLED':
+      return { asset: 'empty.resting', title: 'This avatar is resting', body: friendlyMessage(code), retry: false };
+    case 'FAMILY_DAILY_CAP':
+      return { asset: 'empty.resting', title: "That's all the call time for today", body: friendlyMessage(code), retry: false };
+    case 'DAYCARE_NOT_APPROVED':
+      return { asset: 'empty.resting', title: "Calls can't start yet", body: friendlyMessage(code), retry: false };
+    case 'DEMO_MINUTES_USED':
+      return { asset: 'empty.resting', title: 'Demo minutes are used up', body: who.message?.trim() || friendlyMessage(code), retry: false };
+    case 'ACCOUNT_SUSPENDED':
+      return { asset: 'empty.resting', title: 'This account is paused', body: friendlyMessage(code), retry: false };
     case 'NETWORK':
       return {
         asset: 'empty.offline',
@@ -87,6 +121,34 @@ export function errorView(code: string | undefined, who: ErrorViewInput): ErrorV
             body: `Something in the setup for ${who.parentTitle?.trim() || 'the avatar'} needs a quick look. Try again in a moment, or ask a parent to check the app 💛`,
             retry: true,
           };
+    case 'TEST_CALLS_USED':
+      // The free test calls for this avatar are used: retrying can't help, approving can.
+      return {
+        asset: 'empty.resting',
+        title: 'That was the last test call',
+        body: who.message?.trim() || "You've used your 3 test calls for this avatar. You can approve it now.",
+        retry: false,
+      };
+    case 'NO_SUBSCRIPTION':
+    case 'OUT_OF_MINUTES': {
+      const noPlan = code === 'NO_SUBSCRIPTION';
+      const parent = (who.audience ?? (who.mode === 'test' ? 'parent' : 'nanny')) === 'parent';
+      const owner = who.childName?.trim() ? `${who.childName.trim()}'s` : "the child's";
+      if (!parent) {
+        return {
+          asset: 'empty.resting',
+          title: noPlan ? `Ask ${owner} parent to start the plan` : `Ask ${owner} parent to add minutes`,
+          body: noPlan ? 'Comfort calls need an EverThere plan. Once a parent starts it, calls can begin right away 💛' : "This month's call minutes are all used. A parent can add more in the app 💛",
+          retry: false,
+        };
+      }
+      return {
+        asset: 'empty.resting',
+        title: noPlan ? 'Start your plan to make calls' : 'Out of call minutes',
+        body: noPlan ? 'EverThere Family keeps comfort calls going. See the plans to start one 💛' : 'Add 60 more minutes to keep comfort calls going 💛',
+        retry: false,
+      };
+    }
     case 'NO_CREDITS':
       return {
         asset: 'empty.resting',

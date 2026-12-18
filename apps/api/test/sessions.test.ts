@@ -7,6 +7,7 @@ import { signActingToken, ACTING_TTL_MS } from '../src/auth/acting';
 import { testVerify, testFetchProfile, authAs, seedRows } from './helpers';
 import { childClientId } from '../src/lib/clientIds';
 import { loadCallSituation, TEST_SESSION_CONTEXT } from '../src/services/sessions';
+import { notifyCallStarted } from '../src/services/notify';
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -21,9 +22,9 @@ function fake(conn?: ConnOver) {
 }
 type Fake = ReturnType<typeof fake>;
 
-function setup(f: Fake | Record<string, unknown> = fake()) {
+function setup(f: Fake | Record<string, unknown> = fake(), vars: Partial<Env> = {}) {
   const app = createApp({ verify: testVerify, fetchProfile: testFetchProfile, napster: f as never });
-  const e = env as Env;
+  const e = { ...(env as Env), ...vars } as Env;
   return { f: f as Fake, request: (p: string, init?: RequestInit) => app.request(p, init, e) };
 }
 type S = ReturnType<typeof setup>;
@@ -83,7 +84,7 @@ async function world(p: string) {
       email: `${id(u)}@x`,
       created_at: NOW,
     })),
-    org: [{ id: id('A'), name: 'A' }, { id: id('B'), name: 'B' }],
+    org: [{ id: id('A'), name: 'A', status: 'approved' }, { id: id('B'), name: 'B', status: 'approved' }],
     org_member: [
       { org_id: id('A'), user_id: id('T'), role: 'teacher' },
       { org_id: id('A'), user_id: id('T2'), role: 'teacher' },
@@ -520,6 +521,7 @@ describe('flags', () => {
     const s = setup();
     const { sessionId } = await started(s, w.id('T'), startBody(w));
     expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ category: 'nope' })))).toBe('INVALID');
+    expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ category: 'reported' })))).toBe('INVALID');
     expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ severity: 'huge' })))).toBe('INVALID');
     expect(await errCode(await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, flag({ source: 'post' })))).toBe('INVALID');
     await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
@@ -572,7 +574,6 @@ describe('context', () => {
     expect(res.status).toBe(200);
     const { systemMessage } = await json<{ systemMessage: string }>(res);
     expect(systemMessage).toContain('Mia');
-    expect(systemMessage).toContain('the dog');
     expect(systemMessage).not.toContain('old note');
     // Task 32: it opens with the situation and the plan for the reason.
     expect(systemMessage.split('\n')[0]).toBe('Right now: Mia is at A with their teacher, T, who called you because Mia is missing Mommy.');
@@ -580,6 +581,33 @@ describe('context', () => {
     for (const u of ['AD', 'P', 'OUT']) expect((await call(s, w.id(u), 'GET', path)).status, u).toBe(404);
     await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
     expect(await errCode(await call(s, w.id('T'), 'GET', path))).toBe('INVALID');
+  });
+
+  it("includes the child's stories and the profile's loves; it no longer reads comfort_plan.favorites", async () => {
+    const w = await world('seCp_');
+    await seedRows(env, {
+      child_profile: [{ child_id: w.id('C1'), loves: '["submarines"]', people: '["Nana Rose"]', comfort_things: '[]', words: '[]', never_topics: '["thunder"]', hard_things: 'bedtime', updated_at: NOW }],
+      child_memory: [
+        { id: w.id('m1'), child_id: w.id('C1'), text: 'Saw a whale', created_by: w.id('P'), created_at: NOW - 2000 },
+        { id: w.id('m2'), child_id: w.id('C1'), text: 'Ate pancakes', created_by: w.id('P'), created_at: NOW - 1000 },
+      ],
+      child_story: [{ id: w.id('s1'), child_id: w.id('C1'), title: 'Bear and Moon', body: 'Once a bear met the moon.', created_by: w.id('P'), created_at: NOW }],
+    });
+    const s = setup();
+    const { sessionId } = await started(s, w.id('T'), startBody(w));
+    const body = await json<{ systemMessage: string; stories: { id: string; title: string; body: string }[] }>(
+      await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}/context`),
+    );
+    expect(body.stories).toEqual([{ id: w.id('s1'), title: 'Bear and Moon', body: 'Once a bear met the moon.' }]);
+    expect(body.systemMessage).toContain('submarines');
+    expect(body.systemMessage).toContain('Nana Rose');
+    expect(body.systemMessage).toContain('thunder');
+    expect(body.systemMessage).toContain('Ate pancakes');
+    expect(body.systemMessage.indexOf('Ate pancakes')).toBeLessThan(body.systemMessage.indexOf('Saw a whale'));
+    expect(body.systemMessage).toContain('Bear and Moon');
+    expect(body.systemMessage).not.toContain('Once a bear met the moon');
+    expect(body.systemMessage).not.toContain('dinosaurs'); // comfort_plan.favorites
+    expect(body.systemMessage).not.toContain('the dog'); // comfort_plan.never_topics
   });
 
   it("returns the plan's song (title and lyrics) for the call's song button, also to a caregiver acting in the org", async () => {
@@ -794,5 +822,258 @@ describe('GET /api/sessions and /api/sessions/:id', () => {
     expect((await call(s, w.id('TAB'), 'GET', `/api/sessions/${sessionId}`, undefined, h)).status).toBe(404);
     expect((await call(s, w.id('TAB'), 'GET', `/api/sessions?childId=${w.id('CH')}`, undefined, h)).status).toBe(403);
     expect((await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}`)).status).toBe(200);
+  });
+});
+
+describe('call length and reporting', () => {
+  it('POST /sessions returns maxCallMs = 600000 by default and 300000 when the rule is 5', async () => {
+    const s = setup();
+    const w = await world('mcm_');
+    const a = await json<{ sessionId: string; maxCallMs: number }>(await start(s, w.id('T'), startBody(w)));
+    expect(a.maxCallMs).toBe(600_000); // a daycare call: the default cap
+    expect((await row(a.sessionId))!.max_call_ms).toBe(600_000);
+    await call(s, w.id('T'), 'POST', `/api/sessions/${a.sessionId}/end`);
+    await seedRows(env, { child_rules: [{ child_id: w.id('CH'), max_call_min: 5, calls_per_day: null, notify_on_start: 1 }] });
+    const h = await json<{ sessionId: string; maxCallMs: number }>(await start(s, w.id('T'), startBody(w, 'CH', 'avH')));
+    expect(h.maxCallMs).toBe(300_000);
+    expect((await row(h.sessionId))!.max_call_ms).toBe(300_000);
+  });
+
+  it('report creates a reported flag; a nanny gets NOT_FOUND', async () => {
+    const s = setup();
+    const w = await world('rep_');
+    const { sessionId } = await started(s, w.id('T'), startBody(w, 'CH', 'avH'));
+    await seedRows(env, { nanny_login: [{ user_id: w.id('T'), family_id: w.id('FH'), username: 'n', username_lc: w.id('n'), password_hash: 'x', created_by: w.id('PH'), created_at: NOW }] });
+    const url = `/api/sessions/${sessionId}/report`;
+    expect((await call(s, w.id('T'), 'POST', url, { quote: 'x' })).status).toBe(404);
+    expect((await call(s, w.id('P'), 'POST', url, { quote: 'x' })).status).toBe(404);
+    expect((await call(s, w.id('PH'), 'POST', url, { quote: '' })).status).toBe(400);
+    expect((await call(s, w.id('PH'), 'POST', url, { quote: 'a'.repeat(1001) })).status).toBe(400);
+    expect((await call(s, w.id('PH'), 'POST', url, { quote: 'a', note: 'n'.repeat(501) })).status).toBe(400);
+    const ok = await call(s, w.id('PH'), 'POST', url, { quote: 'She said something odd', note: 'please look' });
+    expect(ok.status).toBe(200);
+    const flags = await all('SELECT * FROM session_flag WHERE session_id = ?', sessionId);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({ source: 'manual', category: 'reported', severity: 'low' });
+    expect(flags[0]!.quote).toContain('She said something odd');
+    expect(flags[0]!.quote).toContain('please look');
+  });
+});
+
+describe('subscription and minutes (BILLING_ENABLED)', () => {
+  const ON = { BILLING_ENABLED: '1' };
+
+  it("NO_SUBSCRIPTION for a family without a subscription, for the daycare teacher's call too; with a plan both start", async () => {
+    const s = setup(fake(), ON);
+    const w = await world('bil1_');
+    // OUT is Mia's nanny at home (a family call); T is her teacher at daycare A.
+    await seedRows(env, { connection: [{ id: w.id('cnN'), child_id: w.id('C1'), kind: 'home', caregiver_user_id: w.id('OUT'), transcript_access: 0 }] });
+    const res = await start(s, w.id('OUT'), startBody(w));
+    expect(res.status).toBe(402);
+    expect(await errCode(res)).toBe('NO_SUBSCRIPTION');
+    expect(s.f.createConnection).not.toHaveBeenCalled();
+    expect(await all('SELECT id FROM comfort_session WHERE child_id = ?', w.id('C1'))).toHaveLength(0);
+    // A daycare has no minutes of its own: the teacher's call needs the family's plan too.
+    const t = await start(s, w.id('T'), startBody(w));
+    expect(t.status).toBe(402);
+    expect(await errCode(t)).toBe('NO_SUBSCRIPTION');
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('F'), status: 'active', is_trial: 0, sub_started_at: NOW - DAY, period_end: NOW + 29 * DAY, updated_at: 1 }],
+    });
+    expect((await start(s, w.id('T'), startBody(w))).status).toBe(200);
+  });
+
+  it('OUT_OF_MINUTES once the month is used up; with billing off the same family may still call', async () => {
+    const w = await world('bil2_');
+    const a = NOW - 5 * DAY;
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('FH'), status: 'active', is_trial: 0, sub_started_at: a, period_end: a + 30 * DAY, updated_at: 1 }],
+      usage_entry: [{ session_id: w.id('old'), family_id: w.id('FH'), seconds: 12000, window_start: a, included_s: 12000, created_at: a }],
+    });
+    const res = await start(setup(fake(), ON), w.id('T'), startBody(w, 'CH', 'avH')); // T: Hugo's home caregiver
+    expect(res.status).toBe(402);
+    expect(await errCode(res)).toBe('OUT_OF_MINUTES');
+    expect((await start(setup(fake()), w.id('T'), startBody(w, 'CH', 'avH'))).status).toBe(200);
+  });
+
+  it('a family on a plan with minutes left starts', async () => {
+    const w = await world('bil3_');
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('FH'), status: 'trial', is_trial: 1, sub_started_at: NOW - DAY, period_end: NOW + 6 * DAY, updated_at: 1 }],
+    });
+    expect((await start(setup(fake(), ON), w.id('T'), startBody(w, 'CH', 'avH'))).status).toBe(200);
+  });
+});
+
+describe('a parent calling their own child is a family call (final review I8)', () => {
+  const ON = { BILLING_ENABLED: '1' };
+
+  it('the exploit: parent makes an org, co-parent links the child to it; the parent\'s calls still need the plan', async () => {
+    const s = setup(fake(), ON);
+    const w = await world('i8a_');
+    // 1. P creates an org (P is its admin) with a classroom and an enrollment code.
+    const org = await json<{ id: string }>(await call(s, w.id('P'), 'POST', '/api/orgs', { name: 'Home Org', address: '', timezone: 'UTC' }));
+    const room = await json<{ id: string }>(await call(s, w.id('P'), 'POST', `/api/orgs/${org.id}/classrooms`, { name: 'Den', emoji: '🏠' }));
+    const en = await json<{ code: string }>(await call(s, w.id('P'), 'POST', `/api/orgs/${org.id}/enrollments`, { classroomId: room.id, childName: 'Mia' }));
+    // 2. Co-parent P2 redeems it for Mia: Mia now has a daycare connection to P's org.
+    expect((await call(s, w.id('P2'), 'POST', '/api/invites/redeem', { code: en.code, existingChildId: w.id('C1') })).status).toBe(200);
+    // 3. P's call to Mia is a family call: no plan -> NO_SUBSCRIPTION, nothing reaches Napster.
+    const res = await start(s, w.id('P'), startBody(w));
+    expect(res.status).toBe(402);
+    expect(await errCode(res)).toBe('NO_SUBSCRIPTION');
+    expect(s.f.createConnection).not.toHaveBeenCalled();
+    // A real teacher's call for Mia needs the family's plan too: a daycare has no minutes of its own.
+    const t = await start(s, w.id('T'), startBody(w));
+    expect(t.status).toBe(402);
+    expect(await errCode(t)).toBe('NO_SUBSCRIPTION');
+  });
+
+  it('a parent who is also the daycare admin: rules apply, the call is counted and the co-parent hears about it', async () => {
+    const w = await world('i8b_');
+    await seedRows(env, {
+      org_member: [{ org_id: w.id('A'), user_id: w.id('P'), role: 'admin' }],
+      child_rules: [{ child_id: w.id('C1'), max_call_min: 5, calls_per_day: null, notify_on_start: 1 }],
+      family_subscription: [{ family_id: w.id('F'), status: 'active', is_trial: 0, sub_started_at: NOW - DAY, period_end: NOW + 29 * DAY, updated_at: 1 }],
+    });
+    const res = await start(setup(fake(), ON), w.id('P'), startBody(w));
+    expect(res.status).toBe(200);
+    const out = await json<{ sessionId: string; maxCallMs: number }>(res);
+    expect(out.maxCallMs).toBe(300_000); // the family's own call-length rule
+    expect((await row(out.sessionId))!.org_id).toBe(w.id('A')); // still recorded for display
+    // The family's calls-per-day count sees it.
+    await env.DB.prepare("UPDATE comfort_session SET status = 'closed', ended_at = ?, duration_s = 60 WHERE id = ?").bind(Date.now(), out.sessionId).run();
+    await env.DB.prepare('UPDATE child_rules SET calls_per_day = 1 WHERE child_id = ?').bind(w.id('C1')).run();
+    const again = await start(setup(fake(), ON), w.id('P'), startBody(w));
+    expect(await errCode(again)).toBe('DAILY_LIMIT');
+    // The co-parent hears that it started.
+    const notify = vi.fn(async (_u: string[], _m: unknown) => undefined);
+    await notifyCallStarted(env as Env, out.sessionId, notify);
+    expect(notify).toHaveBeenCalledWith([w.id('P2')], expect.objectContaining({ data: expect.objectContaining({ kind: 'call_started' }) }));
+  });
+
+  it('acting on a classroom tablet, as a parent of the child or as a real teacher: both need the family plan', async () => {
+    const s = setup(fake(), ON);
+    const w = await world('i8c_');
+    await seedRows(env, { org_member: [{ org_id: w.id('A'), user_id: w.id('P'), role: 'admin' }] });
+    const asParent = await start(s, w.id('TAB'), startBody(w), { 'X-Acting-Token': await w.actingFor(w.id('P')) });
+    expect(asParent.status).toBe(402);
+    expect(await errCode(asParent)).toBe('NO_SUBSCRIPTION');
+    const asTeacher = await start(s, w.id('TAB'), startBody(w), { 'X-Acting-Token': await w.actingFor(w.id('T')) });
+    expect(asTeacher.status).toBe(402);
+    expect(await errCode(asTeacher)).toBe('NO_SUBSCRIPTION');
+  });
+});
+
+describe("a parent's report stays with the family (final review I4)", () => {
+  it('the nanny never sees the report or its note; the parents do', async () => {
+    const s = setup();
+    const w = await world('i4a_');
+    const { sessionId } = await started(s, w.id('T'), startBody(w, 'CH', 'avH')); // T: Hugo's home caregiver
+    await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
+    expect((await call(s, w.id('PH'), 'POST', `/api/sessions/${sessionId}/report`, { quote: 'odd line', note: 'private worry' })).status).toBe(200);
+    const cats = (v: { flags: { category: string }[] }) => v.flags.map((f) => f.category);
+    expect(cats(await json(await call(s, w.id('PH'), 'GET', `/api/sessions/${sessionId}`)))).toEqual(['reported']);
+    const nanny = await call(s, w.id('T'), 'GET', `/api/sessions/${sessionId}`);
+    expect(nanny.status).toBe(200);
+    const nv = await json(nanny);
+    expect(cats(nv)).toEqual([]);
+    expect(JSON.stringify(nv)).not.toContain('private worry');
+    const list = await json<{ items: { flags: { category: string }[] }[] }>(await call(s, w.id('T'), 'GET', `/api/sessions?childId=${w.id('CH')}`));
+    expect(list.items.flatMap(cats)).toEqual([]);
+    const plist = await json<{ items: { flags: { category: string }[] }[] }>(await call(s, w.id('PH'), 'GET', `/api/sessions?childId=${w.id('CH')}`));
+    expect(plist.items.flatMap(cats)).toEqual(['reported']);
+  });
+
+  it("the daycare admin's open concerns never include a parent's report", async () => {
+    const s = setup();
+    const w = await world('i4b_');
+    const { sessionId } = await started(s, w.id('T'), startBody(w)); // a daycare call in org A
+    await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/end`);
+    await call(s, w.id('T'), 'POST', `/api/sessions/${sessionId}/flags`, { source: 'manual', category: 'illness', quote: 'tummy hurts', severity: 'medium' });
+    await call(s, w.id('P'), 'POST', `/api/sessions/${sessionId}/report`, { quote: 'odd', note: 'private worry' });
+    const dash = await json<{ openFlags: { category: string; quote: string }[] }>(await call(s, w.id('AD'), 'GET', `/api/orgs/${w.id('A')}/dashboard`));
+    expect(dash.openFlags.map((f) => f.category)).toEqual(['illness']);
+    expect(JSON.stringify(dash)).not.toContain('private worry');
+    const adminView = await json<{ flags: { category: string }[] }>(await call(s, w.id('AD'), 'GET', `/api/sessions/${sessionId}`));
+    expect(adminView.flags.map((f) => f.category)).toEqual(['illness']);
+  });
+});
+
+describe('calls with a departed parent\'s avatar (final review M1)', () => {
+  it("parentTitle is '' (never a guessed \"Mom\") in the list and the detail", async () => {
+    const s = setup();
+    const w = await world('m1_');
+    await seedRows(env, {
+      comfort_session: [{
+        id: w.id('s'), child_id: w.id('C1'), avatar_id: 'deleted', caregiver_user_id: w.id('T'), org_id: w.id('A'), reason: 'missing_parent',
+        started_at: NOW - 1000, ended_at: NOW, duration_s: 60, status: 'closed', kind: 'child',
+      }],
+    });
+    const d = await json(await call(s, w.id('P'), 'GET', `/api/sessions/${w.id('s')}`));
+    expect(d.parentTitle).toBe('');
+    const list = await json<{ items: { id: string; parentTitle: string }[] }>(await call(s, w.id('P'), 'GET', `/api/sessions?childId=${w.id('C1')}`));
+    expect(list.items.find((i) => i.id === w.id('s'))!.parentTitle).toBe('');
+  });
+});
+
+describe('parents hear when a call is refused for minutes or the plan (final review I7)', () => {
+  const ON = { BILLING_ENABLED: '1' } as Partial<Env>;
+  function withPush() {
+    const push = vi.fn(async (_e: unknown, _u: string[], _m: { title: string; body: string; data?: Record<string, string> }) => undefined);
+    const app = createApp({ verify: testVerify, fetchProfile: testFetchProfile, napster: fake() as never, push: push as never });
+    const e = { ...(env as Env), ...ON } as Env;
+    return { push, request: (p: string, init?: RequestInit) => app.request(p, init, e) } as unknown as S & { push: typeof push };
+  }
+  const alerts = (users: string[]) =>
+    all<{ user_id: string; kind: string; title: string; body: string }>(
+      `SELECT user_id, kind, title, body FROM alert WHERE user_id IN (${users.map(() => '?').join(',')}) ORDER BY user_id`,
+      ...users,
+    );
+
+  it('OUT_OF_MINUTES: one alert per parent per window and one push, routed to buying minutes', async () => {
+    const w = await world('i7a_');
+    const a = NOW - 5 * DAY;
+    await seedRows(env, {
+      family_subscription: [{ family_id: w.id('F'), status: 'active', is_trial: 0, sub_started_at: a, period_end: a + 30 * DAY, updated_at: 1 }],
+      usage_entry: [{ session_id: w.id('old'), family_id: w.id('F'), seconds: 12000, window_start: a, included_s: 12000, created_at: a }],
+      connection: [{ id: w.id('cnN'), child_id: w.id('C1'), kind: 'home', caregiver_user_id: w.id('OUT'), transcript_access: 0 }],
+    });
+    const s = withPush();
+    expect(await errCode(await start(s, w.id('OUT'), startBody(w)))).toBe('OUT_OF_MINUTES');
+    expect(await errCode(await start(s, w.id('OUT'), startBody(w)))).toBe('OUT_OF_MINUTES');
+    const rows = await alerts([w.id('P'), w.id('P2'), w.id('OUT')]);
+    expect(rows.map((r) => [r.user_id, r.kind])).toEqual([[w.id('P'), 'minutes'], [w.id('P2'), 'minutes']]);
+    expect(rows[0]!.body).toBe("OUT couldn't start a call with Mia: this month's minutes are used up. Add 60 more to keep calls going.");
+    expect(s.push).toHaveBeenCalledTimes(1);
+    const [, users, msg] = s.push.mock.calls[0]!;
+    expect(users.sort()).toEqual([w.id('P'), w.id('P2')].sort());
+    expect(msg.data).toMatchObject({ route: '/parent/plan?buy=1', kind: 'minutes' });
+  });
+
+  it('NO_SUBSCRIPTION: plan wording', async () => {
+    const w = await world('i7b_');
+    await seedRows(env, { connection: [{ id: w.id('cnN'), child_id: w.id('C1'), kind: 'home', caregiver_user_id: w.id('OUT'), transcript_access: 0 }] });
+    const s = withPush();
+    expect(await errCode(await start(s, w.id('OUT'), startBody(w)))).toBe('NO_SUBSCRIPTION');
+    const rows = await alerts([w.id('P'), w.id('P2')]);
+    expect(rows.map((r) => r.kind)).toEqual(['plan', 'plan']);
+    expect(rows[0]!.body).toBe("OUT couldn't start a call with Mia: comfort calls need an EverThere plan.");
+    expect(s.push.mock.calls[0]![2].data).toMatchObject({ route: '/parent/plan', kind: 'plan' });
+  });
+
+  it('a daycare teacher refused for the family plan: both parents get the one-tap fix', async () => {
+    const w = await world('i7d_');
+    const s = withPush();
+    expect(await errCode(await start(s, w.id('T'), startBody(w)))).toBe('NO_SUBSCRIPTION');
+    expect((await alerts([w.id('P'), w.id('P2')])).map((r) => r.kind)).toEqual(['plan', 'plan']);
+    expect(s.push.mock.calls[0]![2].data).toMatchObject({ route: '/parent/plan', kind: 'plan' });
+  });
+
+  it('the parent who was refused is not pushed about their own call; the co-parent is', async () => {
+    const w = await world('i7c_');
+    await seedRows(env, { org_member: [{ org_id: w.id('A'), user_id: w.id('P'), role: 'admin' }] });
+    const s = withPush();
+    expect(await errCode(await start(s, w.id('P'), startBody(w)))).toBe('NO_SUBSCRIPTION');
+    expect(s.push.mock.calls[0]![1]).toEqual([w.id('P2')]);
   });
 });

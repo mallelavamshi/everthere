@@ -1,11 +1,17 @@
 import type { Env } from '../env';
 import { newId } from '../lib/ids';
+import type { Notify } from './notify';
 
 type E = Pick<Env, 'DB'>;
 
 export type FlagAlertInput = { category: string; severity: string; quote: string | null };
 
 export const ALERT_BODY_MAX = 140;
+/** A summary is a paragraph; the push shows its start (the app has the rest). */
+export const PUSH_BODY_MAX = 180;
+
+/** Where tapping an alert's push goes (the app ignores any route not starting with '/'). */
+const sessionRoute = (sessionId: string): string => `/parent/sessions/${encodeURIComponent(sessionId)}`;
 
 function clip(s: string, max: number): string {
   const t = s.trim();
@@ -16,7 +22,7 @@ function clip(s: string, max: number): string {
  * One `flag` alert per recipient: every family member (parent) of the session's child, plus every admin of the
  * session's org when it has one. Recipients are de-duplicated. Test sessions (no child) alert no one.
  */
-export async function notifyFlag(env: E, sessionId: string, flag: FlagAlertInput): Promise<number> {
+export async function notifyFlag(env: E, sessionId: string, flag: FlagAlertInput, notify?: Notify): Promise<number> {
   const s = await env.DB
     .prepare(
       `SELECT s.org_id, c.name AS child_name, c.family_id
@@ -45,6 +51,7 @@ export async function notifyFlag(env: E, sessionId: string, flag: FlagAlertInput
         .bind(newId(), u, sessionId, title, body, now),
     ),
   );
+  await notify?.(users, { title, body, data: { route: sessionRoute(sessionId), kind: 'flag', sessionId } });
   return users.length;
 }
 
@@ -56,7 +63,7 @@ const firstName = (name: string): string => name.trim().split(/\s+/)[0] || name;
  * "Summary ready" alerts (kind `summary`, ref = session). Child sessions: every parent of the child, de-duplicated;
  * never the caregiver who ran it or daycare admins. Test sessions: only the avatar's owner.
  */
-export async function notifySummary(env: E, sessionId: string, summary: string): Promise<number> {
+export async function notifySummary(env: E, sessionId: string, summary: string, notify?: Notify): Promise<number> {
   const s = await env.DB
     .prepare(
       `SELECT s.kind, c.name AS child_name, c.family_id, a.user_id AS owner_id
@@ -90,5 +97,6 @@ export async function notifySummary(env: E, sessionId: string, summary: string):
         .bind(newId(), u, sessionId, title, summary, now),
     ),
   );
+  await notify?.(users, { title, body: clip(summary, PUSH_BODY_MAX), data: { route: sessionRoute(sessionId), kind: 'summary', sessionId } });
   return users.length;
 }

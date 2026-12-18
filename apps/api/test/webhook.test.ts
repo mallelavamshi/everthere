@@ -93,6 +93,62 @@ describe('POST /api/webhooks/napster', () => {
     expect(n.getSession).not.toHaveBeenCalled();
   });
 
+  describe('companion webhooks', () => {
+    const companionEv = (eventId: string, eventType: string, companion: Record<string, unknown>) =>
+      JSON.stringify({ eventId, eventType, timestamp: 1790685858, organizationId: 'org', projectId: 'proj', data: { companion } });
+    const seedAvatar = async (p: string, over: { status?: string } = {}) => {
+      await world(p);
+      await env.DB
+        .prepare(`INSERT INTO avatar (id, user_id, napster_companion_id, voice_id, status, parent_title, created_at) VALUES (?, ?, ?, 'ash', ?, 'Mommy', ?)`)
+        .bind(`${p}cav`, `${p}P`, `${p}comp`, over.status ?? 'creating', Date.now())
+        .run();
+      return `${p}comp`;
+    };
+    const avatarRow = (p: string) => env.DB.prepare('SELECT status, napster_agent_id FROM avatar WHERE id = ?').bind(`${p}cav`).first<{ status: string; napster_agent_id: string | null }>();
+
+    it('companion updated webhook advances a creating avatar to ready when Napster reports readyToUse', async () => {
+      const compId = await seedAvatar('wc1');
+      const n = fakeNapster();
+      n.getCompanion.mockResolvedValue({ id: compId, status: 'readyToUse' });
+      const { post } = setup(n);
+      const res = await post(companionEv('wh_comp_ready', 'companion.updated', { id: compId, status: 'readyToUse' }));
+      expect(res.status).toBe(200);
+      expect(n.getCompanion).toHaveBeenCalledWith(compId);
+      expect(await avatarRow('wc1')).toEqual({ status: 'ready', napster_agent_id: 'agent-x' });
+      expect(await eventRow('wh_comp_ready')).not.toBeNull();
+    });
+
+    it('companion.created for a still-pending companion leaves the avatar creating', async () => {
+      const compId = await seedAvatar('wc2');
+      const n = fakeNapster();
+      n.getCompanion.mockResolvedValue({ id: compId, status: 'pending' });
+      const { post } = setup(n);
+      expect((await post(companionEv('wh_comp_pend', 'companion.created', { id: compId, status: 'pending' }))).status).toBe(200);
+      expect((await avatarRow('wc2'))!.status).toBe('creating');
+    });
+
+    it('unknown companion, non-creating avatar, deleted and payload without an id are all 200 no-ops', async () => {
+      const compId = await seedAvatar('wc3', { status: 'ready' });
+      const n = fakeNapster();
+      const { post } = setup(n);
+      expect((await post(companionEv('wh_c_unk', 'companion.updated', { id: 'no-such', status: 'readyToUse' }))).status).toBe(200);
+      expect((await post(companionEv('wh_c_ready', 'companion.updated', { id: compId, status: 'readyToUse' }))).status).toBe(200);
+      expect((await post(companionEv('wh_c_del', 'companion.deleted', { id: compId, status: 'completed' }))).status).toBe(200);
+      expect((await post(companionEv('wh_c_noid', 'companion.updated', {}))).status).toBe(200);
+      expect(n.getCompanion).not.toHaveBeenCalled();
+      expect((await avatarRow('wc3'))!.status).toBe('ready');
+    });
+
+    it('a Napster failure while advancing still acknowledges with 200 (cron retries)', async () => {
+      const compId = await seedAvatar('wc4');
+      const n = fakeNapster();
+      n.getCompanion.mockRejectedValue(new Error('boom'));
+      const { post } = setup(n);
+      expect((await post(companionEv('wh_c_err', 'companion.updated', { id: compId }))).status).toBe(200);
+      expect((await avatarRow('wc4'))!.status).toBe('creating');
+    });
+  });
+
   it('unknown session → 200, no rows touched', async () => {
     const { post, n } = setup();
     const before = (await all('SELECT COUNT(*) AS c FROM alert'))[0]!.c;
